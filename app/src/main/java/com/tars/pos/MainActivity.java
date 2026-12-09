@@ -133,5 +133,23 @@ public class MainActivity extends AppCompatActivity {
  final String k=token;final boolean mode=test;
  new Thread(()->{try{JSONObject j=request("inbox",null,k,mode);runOnUiThread(()->{if(isFinishing()||!tab.equals("Inbox"))return;JSONArray a=j.optJSONArray("conversations");if(a==null||a.length()==0){new MaterialAlertDialogBuilder(this).setTitle("Inbox").setMessage("Sin conversaciones disponibles").setPositiveButton("Cerrar",null).show();return;}String[] labels=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject c=a.optJSONObject(i);labels[i]=c==null?"Conversación":c.optString("name","Cliente");}new MaterialAlertDialogBuilder(this).setTitle("Conversaciones").setItems(labels,(d,w)->showInboxChat(a.optJSONObject(w))).setNegativeButton("Cerrar",null).show();});}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Inbox: "+e.getMessage(),Toast.LENGTH_LONG).show());}}).start();
  }
- void showInboxChat(JSONObject c){if(c==null)return;StringBuilder b=new StringBuilder();JSONArray a=c.optJSONArray("messages");if(a!=null)for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m!=null)b.append(m.optString("direction").equals("in")?"Cliente: ":"TARS: ").append(m.optString("text")).append("\n\n");}new MaterialAlertDialogBuilder(this).setTitle(c.optString("name","Cliente")).setMessage(b.length()==0?"Sin mensajes registrados":b.toString()).setPositiveButton("Cerrar",null).show();}
+ void showInboxChat(JSONObject c){
+ if(c==null)return;
+ LinearLayout l=vertical();l.setPadding(dp(18),dp(8),dp(18),dp(8));
+ StringBuilder b=new StringBuilder();JSONArray a=c.optJSONArray("messages");
+ if(a!=null)for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m!=null)b.append(m.optString("direction").equals("in")?"Cliente: ":"TARS: ").append(m.optString("text")).append("\n\n");}
+ ScrollView history=new ScrollView(this);history.addView(text(b.length()==0?"Sin mensajes registrados":b.toString(),15,INK,false));l.addView(history,new LinearLayout.LayoutParams(-1,dp(220)));
+ EditText reply=new TextInputEditText(this);reply.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);reply.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});l.addView(field("Respuesta",reply));
+ AlertDialog d=new MaterialAlertDialogBuilder(this).setTitle(c.optString("name","Cliente")).setView(l).setNegativeButton("Volver",null).create();
+ final String id=c.optString("id");final String[] requestId={UUID.randomUUID().toString()};final String[] attempted={null};
+ button(l,"Aceptar atención",()->inboxAction(obj("action","claim","id",id),d));
+ button(l,"Enviar respuesta",()->{String msg=reply.getText().toString().trim();if(msg.isEmpty())return;if(attempted[0]!=null&&!attempted[0].equals(msg)){reply.setError("Verifica el envío anterior antes de cambiar el mensaje");return;}attempted[0]=msg;inboxAction(obj("action","reply","id",id,"text",msg,"requestId",requestId[0]),d);});
+ button(l,"Finalizar y reactivar bot",()->confirm("Finalizar atención","TARS recuperará el control de este cliente.",()->inboxAction(obj("action","close","id",id),d)));
+ d.show();
+ }
+ boolean inboxBusy=false;
+ void inboxAction(JSONObject payload,AlertDialog dialog){
+ if(inboxBusy)return;inboxBusy=true;final String k=token;final boolean mode=test;
+ new Thread(()->{try{JSONObject r=request("inbox",payload,k,mode);runOnUiThread(()->{inboxBusy=false;if(isFinishing())return;dialog.dismiss();Toast.makeText(this,r.optString("message"),Toast.LENGTH_LONG).show();if(tab.equals("Inbox"))openInbox();});}catch(Exception e){runOnUiThread(()->{inboxBusy=false;if(!isFinishing())new MaterialAlertDialogBuilder(this).setTitle("Operación no confirmada").setMessage(e.getMessage()+". Verifica el estado antes de repetir.").setPositiveButton("Aceptar",null).show();});}}).start();
+ }
 }
