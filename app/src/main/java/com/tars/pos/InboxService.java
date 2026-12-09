@@ -13,15 +13,16 @@ public class InboxService extends Service {
  synchronized void ensureSocket(String h,String k,boolean mode){
  if(destroyed)return;String identity=h+"|"+k+"|"+mode;if(socket!=null&&identity.equals(socketIdentity))return;if(socket!=null)socket.cancel();socketIdentity=identity;
  socket=client.newWebSocket(new okhttp3.Request.Builder().url("ws://"+h+":8766/api/inbox/ws?mode="+(mode?"test":"real")).header("Authorization","Bearer "+k).build(),new okhttp3.WebSocketListener(){
- @Override public void onMessage(okhttp3.WebSocket w,String raw){try{if(raw.length()<=4194304)consume(raw,h,k,mode);}catch(Exception ignored){}}
+ @Override public void onMessage(okhttp3.WebSocket w,String raw){try{synchronized(InboxService.this){if(socket==w&&raw.length()<=4194304)consume(raw,h,k,mode);}}catch(Exception ignored){}}
  @Override public void onFailure(okhttp3.WebSocket w,Throwable t,okhttp3.Response r){clearSocket(w);}
+ @Override public void onClosing(okhttp3.WebSocket w,int code,String reason){w.close(code,null);clearSocket(w);}
  @Override public void onClosed(okhttp3.WebSocket w,int code,String reason){clearSocket(w);}
  });}
  synchronized void clearSocket(okhttp3.WebSocket w){if(socket==w)socket=null;}
  synchronized void consume(String raw,String h,String k,boolean mode)throws Exception{if(destroyed)return;android.content.SharedPreferences p=getSharedPreferences("MainActivity",0);JSONArray a=new JSONObject(raw).optJSONArray("conversations");if(a==null||!h.equals(p.getString("pilotHost",""))||!k.equals(p.getString("key",""))||mode!=p.getBoolean("test",true))return;android.content.SharedPreferences seen=getSharedPreferences("inbox_seen",0);for(int j=0;j<a.length();j++){JSONObject x=a.optJSONObject(j);if(x==null)continue;String id=x.optString("id");if(id.isEmpty())continue;long at=x.optLong("at");String tag=h+":"+mode+":"+fingerprint(k)+":"+id;if(at<=0||at<=seen.getLong(tag,-1))continue;Notification.Builder nb=builder("inbox_messages").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(mode?"TARS Inbox · Prueba":"TARS Inbox · Atención").setContentText("Conversación pendiente o actualizada").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(launch()).setAutoCancel(true);if(Build.VERSION.SDK_INT>=24)nb.addAction(replyAction(h,k,mode,id,tag,at));Notification n=nb.build();getSystemService(NotificationManager.class).notify(tag,711,n);seen.edit().putLong(tag,at).apply();}}
  Notification.Action replyAction(String h,String k,boolean mode,String id,String tag,long at){
  String rid=java.util.UUID.randomUUID().toString();
- Intent i=new Intent(this,InboxService.class).setAction("com.tars.pos.REPLY").setData(android.net.Uri.parse("tars-inbox://reply/"+rid)).putExtra("host",h).putExtra("identity",fingerprint(k)).putExtra("mode",mode).putExtra("id",id).putExtra("tag",tag).putExtra("rid",rid);
+ Intent i=new Intent(this,InboxService.class).setAction("com.tars.pos.REPLY").setData(android.net.Uri.parse("tars-inbox://reply/"+rid)).putExtra("host",h).putExtra("identity",fingerprint(k)).putExtra("mode",mode).putExtra("id",id).putExtra("tag",tag).putExtra("rid",rid).putExtra("at",at);
  PendingIntent pi=PendingIntent.getService(this,0,i,PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
  return new Notification.Action.Builder(android.R.drawable.ic_menu_send,"Responder",pi).addRemoteInput(new RemoteInput.Builder("reply").setLabel("Respuesta al cliente").build()).build();
  }
@@ -34,7 +35,8 @@ public class InboxService extends Service {
  okhttp3.Request request=new okhttp3.Request.Builder().url("http://"+h+":8766/api/inbox?mode="+(mode?"test":"real")).header("Authorization","Bearer "+k).post(okhttp3.RequestBody.create(payload.toString(),okhttp3.MediaType.get("application/json"))).build();
  try(okhttp3.Response r=client.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(25,TimeUnit.SECONDS).build().newCall(request).execute()){if(r.isSuccessful()&&r.body()!=null){JSONObject response=new JSONObject(r.body().string());if(response.has("message")&&!response.has("error"))result="Respuesta procesada: "+response.optString("message");}}
  }catch(Exception ignored){}
- getSystemService(NotificationManager.class).notify(tag,711,builder("inbox_messages").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("TARS Inbox").setContentText(result).setContentIntent(launch()).setAutoCancel(true).build());
+ synchronized(this){android.content.SharedPreferences current=getSharedPreferences("MainActivity",0);if(destroyed||!current.getString("pilotHost","").equals(i.getStringExtra("host"))||!fingerprint(current.getString("key","")).equals(i.getStringExtra("identity"))||current.getBoolean("test",true)!=i.getBooleanExtra("mode",true)||getSharedPreferences("inbox_seen",0).getLong(tag,-1)!=i.getLongExtra("at",-2))return;
+ getSystemService(NotificationManager.class).notify(tag,711,builder("inbox_messages").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("TARS Inbox").setContentText(result).setContentIntent(launch()).setAutoCancel(true).build());}
  }
  public void onDestroy(){destroyed=true;synchronized(this){if(socket!=null)socket.cancel();socket=null;}client.dispatcher().executorService().shutdown();client.connectionPool().evictAll();if(worker!=null)worker.shutdownNow();super.onDestroy();}
 }
