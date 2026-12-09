@@ -1,13 +1,2 @@
 'use strict';
-const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const root=process.env.TARS_DIR||path.join(process.env.HOME,'TarsXWhatsapp/TarsPOS');
-const dbfile=path.join(root,'data-pos/orders.json'), keyfile=path.join(root,'.tars-app-key');
-if(!fs.existsSync(dbfile))throw Error('No se encuentra orders.json: '+dbfile);
-if(!fs.existsSync(keyfile))fs.writeFileSync(keyfile,crypto.randomBytes(24).toString('hex'),{mode:0o600,flag:'wx'});
-const key=fs.readFileSync(keyfile,'utf8').trim();
-const products=[['Arroz paisa personal',22000],['Arroz paisa media',40000],['Arroz paisa grande',58000]];
-const day=x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'}).format(x);
-function snapshot(db){const orders=Object.values(db.orders||{}).filter(o=>!o.test).map(o=>{const items=(o.items||[]).map(i=>({name:products[i.i]?.[0]||'Producto desconocido',qty:Number(i.q)||0,price:products[i.i]?.[1]||0}));return {id:String(o.id),name:o.recipientName||o.name||'Cliente',stage:o.stage,fulfillment:o.fulfillment||'preparing',payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',printStatus:o.printStatus||'',items,total:items.reduce((n,i)=>n+i.qty*i.price,0)+(Number(o.deliveryFee)||0)};});const confirmed=orders.filter(o=>o.stage==='confirmed'&&(o.payment!=='transfer'||o.verified));const queue=confirmed.filter(o=>['pending','preparing'].includes(o.fulfillment)).sort((a,b)=>(a.confirmedAt||a.createdAt)-(b.confirmedAt||b.createdAt)||Number(a.id)-Number(b.id));const sales=confirmed.filter(o=>o.confirmedAt&&day(o.confirmedAt)===day(Date.now()));return {enabled:!!db.enabled,mode:db.deliveryMode==='auto'?'auto':'manual',sales:sales.reduce((n,o)=>n+o.total,0),salesCount:sales.length,queue:queue.map(o=>o.id),orders:orders.sort((a,b)=>b.createdAt-a.createdAt),updated:Date.now()};}
-function authorized(req){const a=Buffer.from(req.headers.authorization||''),b=Buffer.from('Bearer '+key);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
-const server=http.createServer((req,res)=>{res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Content-Type','application/json; charset=utf-8');const send=(code,obj)=>{res.statusCode=code;res.end(JSON.stringify(obj));};if(req.method!=='GET'||req.url!=='/api/snapshot')return send(404,{error:'Ruta no disponible'});if(!authorized(req))return send(401,{error:'Clave incorrecta'});try{return send(200,snapshot(JSON.parse(fs.readFileSync(dbfile,'utf8'))));}catch{return send(503,{error:'No se pudieron leer los pedidos'});}});
-server.listen(8765,'127.0.0.1',()=>console.log('TARS App API local: 127.0.0.1:8765\nClave de acceso: '+key));
+console.log('TARS POS v0.0.2: la API se inicia dentro del bot. No ejecutes un segundo servidor.');
