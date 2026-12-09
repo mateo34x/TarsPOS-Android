@@ -17,5 +17,5 @@ jobs:
       - run: gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: TARS-POS-Android-0.0.7
+          name: TARS-POS-Android-0.0.8-pilot
           path: app/build/outputs/apk/debug/app-debug.apk
