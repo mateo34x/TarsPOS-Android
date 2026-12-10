@@ -511,14 +511,14 @@ async function emergencyHuman(s,getSocket){
     !Number.isInteger(wait)||wait<60||wait>3600)return;
  const own=[s.user?.id,s.user?.lid].map(individualJid).filter(Boolean);
  if(own.includes(dest))return;
- const entries=Object.entries(humanChats()).filter(([,h])=>h.customerRequested===true&&!h.alerted);
+ const entries=Object.entries(humanChats()).filter(([,h])=>h.customerRequested===true&&!h.alerted&&!h.firstHumanReplyAt);
  const candidates=new Map(entries.map(([chat,h])=>[h.token,{chat,h}]));
  const policy=createEmergencyAlerts({
   adminJid:dest,waitMs:wait*1000,
   eligible:c=>{
    const {chat,h}=candidates.get(c.id);
    const ids=[individualJid(chat),h.chatAlias].filter(Boolean);
-   return getSocket()===s&&!inboxConnected()&&humanChats()[chat]===h&&h.by==='customer'&&
+   return getSocket()===s&&!inboxConnected()&&humanChats()[chat]===h&&h.by==='customer'&&!h.firstHumanReplyAt&&
     !!individualJid(chat)&&!ids.includes(dest)&&ids.every(jid=>!own.includes(jid));
   },
   store:{
@@ -604,8 +604,8 @@ let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remo
 const matches=own?[]:Object.values(db.orders).filter(o=>sameCustomer(o,chat,alias));
 const drafts=matches.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
 let active=db.orders[db.active[chat]]||drafts.find(o=>o.chat===alias)||drafts[0];
-const humanKey=humanChats()[chat]?chat:(!own?Object.keys(humanChats()).find(k=>matches.some(o=>o.id===humanChats()[k].order)):undefined);
-let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanChats()[chat]&&!self){const h=humanChats()[chat];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
+const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sameCustomer(db.orders[humanChats()[k].order],chat,null):matches.some(o=>o.id===humanChats()[k].order));
+let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
 let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?chat+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!admin&&(!own||(own&&self&&active?.test&&db.orders[humanChats()[chat]?.order]?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia';
