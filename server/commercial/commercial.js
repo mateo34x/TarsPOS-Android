@@ -374,7 +374,7 @@ async function groupHandle(m,s,body){
  const c=controls()[quoted(m)];if(!c||c.chat!==j)return true;
  // Never act on free-standing prices or numbers. Use the stored ID, not quoted text.
  remember(mk);const o=c.order?db.orders[c.order]:null;
- if(c.kind==='human'){const h=o&&humanChats()[o.chat];if(!humanRole(who)){await say('Sin permiso.');return true;}if(!h||h.token!==c.token){await say('Esta atención ya terminó.');return true;}if(h.by==='customer'){if(!['si','sí'].includes(t)){await say('Cita con Sí para aceptar.');return true;}h.by=who;h.at=Date.now();save();await control(s,j,`${o.test?'[PRUEBA] ':''}Atención #${o.id} asignada a ${who==='owner'?'cuenta principal':who.split('@')[0]}. Cita este mensaje para responder o escribe Finalizar.`,{kind:'human',order:o.id,token:h.token});await s.sendMessage(o.chat,{text:(o.test?'[PRUEBA] ':'')+'Un encargado ya está disponible para atenderte.'});return true;}if(h.by!==who){await say('Otro encargado está atendiendo este chat.');return true;}if(t==='finalizar'){await finishHuman(s,o.chat,'finalización manual');return true;}if(!body.trim()||t.startsWith('!')){await say('Envía una respuesta de texto.');return true;}await s.sendMessage(o.chat,{text:(o.test?'[PRUEBA · ENCARGADO] ':'')+body});h.at=Date.now();save();await say((o.test?'[PRUEBA] ':'')+'Respuesta enviada.');return true;}
+ if(c.kind==='human'){const h=o&&humanChats()[o.chat];if(!humanRole(who)){await say('Sin permiso.');return true;}if(!h||h.token!==c.token){await say('Esta atención ya terminó.');return true;}if(h.by==='customer'){if(!['si','sí'].includes(t)){await say('Cita con Sí para aceptar.');return true;}h.by=who;h.at=Date.now();save();await control(s,j,`${o.test?'[PRUEBA] ':''}Atención #${o.id} asignada a ${who==='owner'?'cuenta principal':who.split('@')[0]}. Cita este mensaje para responder o escribe Finalizar.`,{kind:'human',order:o.id,token:h.token});await s.sendMessage(o.chat,{text:(o.test?'[PRUEBA] ':'')+'Un encargado ya está disponible para atenderte.'});return true;}if(h.by!==who){await say('Otro encargado está atendiendo este chat.');return true;}if(t==='finalizar'){await finishHuman(s,o.chat,'finalización manual');return true;}if(!body.trim()||t.startsWith('!')){await say('Envía una respuesta de texto.');return true;}await s.sendMessage(o.chat,{text:(o.test?'[PRUEBA · ENCARGADO] ':'')+body});humanReplied(h);h.at=Date.now();save();await say((o.test?'[PRUEBA] ':'')+'Respuesta enviada.');return true;}
  const menuPerm={'1' :'pending','2':'preparing','3':'dispatched','4':'sales','5':'settings','6':'reprint','7':'settings','8':'assign','9':'mine','10':'staff'};
  const perm=c.kind==='menu'?menuPerm[t]:c.kind==='orders'?({pending:'pending',preparing:'preparing',dispatched:'dispatched',reprint:'reprint'})[c.mode]:c.kind==='fulfill'?(c.from==='preparing'?'dispatch':'deliver'):({quote:'quote',proof:'proof',mode:'settings',business:'settings',reprint:'reprint',assignOrder:'assign',assignCourier:'assign',mine:'mine'})[c.kind];
  if(!perm||!can(who,perm)||(c.actor&&c.actor!==who)||(o&&c.kind!=='quote'&&!visible(o,who))){await say('Acción no autorizada. Abre tu propio panel.');return true;}
@@ -415,6 +415,9 @@ async function groupHandle(m,s,body){
 async function finalizeOrder(s,o){o.stage='confirmed';o.fulfillment='preparing';o.confirmedAt=Date.now();o.printStatus='sending';delete db.active[o.chat];save();try{await print(receipt(o));o.printStatus='sent';}catch(e){o.printStatus='uncertain';console.error('[POS impresión]',e.message);}save();let msg=`✅ Pedido #${o.id} registrado.\n${summary(o)}\n${o.payment==='transfer'?(o.verified?'Pago por transferencia verificado.':'Comprobante recibido. Pago pendiente de verificación.'):'Pago en efectivo al recibir o recoger.'}`;msg+=queueText(o);if(o.test)msg='[PRUEBA] '+msg;await s.sendMessage(o.chat,{text:msg});await adminNotice(s,`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id} registrado. ${o.printStatus==='sent'?'En preparación; recibo enviado.':'Revisa la impresora antes de preparar.'}`);if(o.printStatus!=='sent')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);if(o.payment==='transfer'&&!o.test&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);}
 const humanChats=()=>db.humanChats??(db.humanChats={});
 const HUMAN_MS=600000;
+const HUMAN_REMINDER_MS=60000,HUMAN_OWNER_MS=180000,HUMAN_APOLOGY_MS=300000;
+const awaitingHuman=h=>h.escalationVersion===1&&h.customerRequested===true&&!h.firstHumanReplyAt;
+function humanReplied(h){h.firstHumanReplyAt??=Date.now();delete h.reminderAt;}
 const archiveKey=(chat,test)=>(test?'test:':'real:')+chat;
 function inboxLog(h,direction,text,id){h.messages??=[];if(id&&h.messages.some(m=>m.id===id))return;h.messages.push({id:id||humanToken(),direction,text:String(text).slice(0,4000),at:Date.now()});if(h.messages.length>200)h.messages.splice(0,h.messages.length-200);}
 function inboxList(test){
@@ -426,6 +429,7 @@ function inboxList(test){
     .sort((a,b)=>a.at-b.at).slice(-200);
   return {id:h.token,order:h.order,name:db.orders[h.order].recipientName||db.orders[h.order].name||'Cliente',
    assigned:h.by,at:Math.max(h.at,messages.at(-1)?.at||0),messages,
+   reminderAt:!test&&awaitingHuman(h)?h.reminderAt||0:0,
    activeOrder:orders.length===1 ? smart.card(orders[0]) : null, multipleOrders:orders.length>1};
  }).sort((a,b)=>b.at-a.at);
 }
@@ -472,7 +476,7 @@ async function inboxAction(s,a,test,actor){const entry=Object.entries(humanChats
   throw Error('Envío incierto: verifica WhatsApp antes de repetir');
  }
  h.outbox[a.requestId].state='sent';
- inboxLog(h,'out',text,a.requestId);
+ humanReplied(h);inboxLog(h,'out',text,a.requestId);
  h.at=Date.now();
  save();
  return 'Respuesta enviada';
@@ -534,11 +538,47 @@ async function emergencyHuman(s,getSocket){
  await policy.tick(entries.map(([chat,h])=>({id:h.token,test:db.orders[h.order]?.test,
   assigned:h.by,createdAt:h.createdAt,jid:individualJid(chat)})));
 }
+// One durable reservation per stage. Uncertain sends are not retried automatically.
+async function humanEscalationNotice(s,h,field,jid,message,logCustomer=false){
+ if(h[field]||!individualJid(jid))return;
+ h[field]='pending';save();
+ const sent=await sendDraftNotice(s,jid,message);
+ h[field]=sent?'sent':'uncertain';
+ if(sent&&logCustomer)inboxLog(h,'out',message,'automatic:'+h.token+':'+field);
+ save();
+}
+async function escalateHuman(s,chat,h,getSocket){
+ const age=Date.now()-h.createdAt;
+ if(!Number.isFinite(age)||age<0||getSocket()!==s)return;
+ const own=[s.user?.id,s.user?.lid].map(individualJid).filter(Boolean);
+ const customer=individualJid(chat);
+ if(!customer||own.includes(customer)||own.includes(h.chatAlias))return;
+ // If a human reply was attempted but its outcome is uncertain, keep the thread for review.
+ const uncertain=Object.values(h.outbox||{}).some(v=>v?.state==='pending'||v?.state==='uncertain');
+ if(age>=HUMAN_MS&&!uncertain){
+   await humanEscalationNotice(s,h,'fallbackNotice',customer,
+    'Lamentamos no haber podido atenderte personalmente. Soy TARS, tu asistente virtual. Puedo seguir ayudándote con tu pedido.',true);
+   await finishHuman(s,chat,'sin respuesta humana');return;
+ }
+ if(age>=HUMAN_REMINDER_MS&&!h.reminderAt){h.reminderAt=Date.now();save();}
+ if(age>=HUMAN_OWNER_MS&&own.length){
+   await humanEscalationNotice(s,h,'ownerReminder',own[0],
+    'TARS POS: tienes una solicitud de atención humana pendiente. Abre Inbox para atenderla.');
+ }
+ if(age>=HUMAN_APOLOGY_MS&&!uncertain&&getSocket()===s){
+   await humanEscalationNotice(s,h,'apologyNotice',customer,
+    'Disculpa la demora. Nuestros encargados están ocupados en este momento. Agradecemos tu paciencia. 🙏',true);
+ }
+}
 async function expireHuman(s,getSocket){
  if(!s||getSocket()!==s)return;
  await emergencyHuman(s,getSocket);
  const {enabled,wait}=emergencyConfig();
  for(const [chat,h] of Object.entries(humanChats())){
+  if(awaitingHuman(h)){
+   try{await escalateHuman(s,chat,h,getSocket);}catch(e){console.error('[POS humano] Escalado no confirmado');}
+   continue;
+  }
   if(String(h.by).startsWith('app:'))continue;
   const pendingAlert=enabled&&h.by==='customer'&&h.customerRequested===true&&db.orders[h.order]?.test===false
    &&Number.isInteger(wait)&&wait>=60&&wait<=3600;
@@ -552,6 +592,7 @@ async function expireHuman(s,getSocket){
 async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finishHuman(s,o.chat,'finalización manual');return;}const existing=humanChats()[o.chat];if(existing&&existing.by!=='customer'&&existing.by!==who)return;if(existing&&pause)return;
  const customerRequested=who==='customer'&&inbound?.fromMe===false;
  const h={createdAt:Date.now(),at:Date.now(),by:who,order:o.id,token:humanToken(),messages:[...(db.inboxArchive?.[archiveKey(o.chat,!!o.test)]?.messages||[])],customerRequested,
+  escalationVersion:customerRequested&&!o.test?1:0,
   chatAlias:customerRequested?(inboundAlias(inbound,o.chat)||individualJid(o.whatsappAlias)||((inboundAlias(inbound,inbound.remoteJid)===individualJid(o.chat))?individualJid(inbound.remoteJid):null)):null};
  if(customerRequested)inboxLog(h,'in',message||'Solicitud de atención humana',inbound.id);
  humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
@@ -564,7 +605,7 @@ const matches=own?[]:Object.values(db.orders).filter(o=>sameCustomer(o,chat,alia
 const drafts=matches.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
 let active=db.orders[db.active[chat]]||drafts.find(o=>o.chat===alias)||drafts[0];
 const humanKey=humanChats()[chat]?chat:(!own?Object.keys(humanChats()).find(k=>matches.some(o=>o.id===humanChats()[k].order)):undefined);
-let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanChats()[chat]&&!self){humanChats()[chat].at=Date.now();save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
+let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanChats()[chat]&&!self){const h=humanChats()[chat];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
 let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?chat+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!admin&&(!own||(own&&self&&active?.test&&db.orders[humanChats()[chat]?.order]?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia';
@@ -813,7 +854,7 @@ function serial(operation) {
 }
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 let recoveredAlerts=false;
-for(const h of Object.values(humanChats()))if(h.alerted==='pending'){h.alerted='uncertain';recoveredAlerts=true;}
+for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 if(recoveredAlerts)save();
 return {
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
