@@ -359,3 +359,42 @@ test('Solo una intención de compra abre un pedido; consultar menú o saludar no
   await f.customerMessage(pos,other,'dos personales');
   assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
 });
+
+test('Cliente con pedido activo: identidad LID/teléfono, cortesía, cambio y compra adicional explícita',async t=>{
+  const f=fixture(t),phone='573000000099@s.whatsapp.net';
+  const {pos,req}=await api(t,f,()=>f.socket);
+  await req('action',{action:'enabled',value:true});
+  await pickup(f,pos);
+  const first=Object.values(f.read().orders)[0];
+  const inbound=(jid,text,alternate)=>pos.handle({
+    key:{remoteJid:jid,remoteJidAlt:alternate,fromMe:false,id:randomUUID()},
+    message:{conversation:text},messageTimestamp:Math.floor(Date.now()/1000)
+  },f.socket,text);
+  await inbound(customer,'cómo va mi pedido',phone);
+  assert.equal(f.read().orders[first.id].whatsappAlias,phone);
+  const before=f.read().next;
+  for(const message of ['Hola','Okey gracias','Menú','Quiero hacer un pedido','una personal','¿Cómo va mi pedido?']){
+    const start=f.messages.length;
+    await inbound(phone,message);
+    assert.equal(f.read().next,before,message);
+    assert.ok(f.messages.slice(start).every(m=>!m.text.includes('Nuestro menú')),message);
+  }
+  await inbound(phone,'puedo pedir cambiar mi orden');
+  const [chat]=pos.inboxList(false);
+  assert.equal(chat.order,first.id);
+  assert.equal(f.read().orders[first.id].stage,'confirmed');
+  assert.deepEqual(f.read().orders[first.id].items,first.items);
+  assert.equal(f.read().next,before);
+  await req('inbox',{action:'claim',id:chat.id});
+  assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
+  await inbound(phone,'quiero otro arroz');
+  const second=f.read().active[phone];
+  assert.ok(second&&second!==first.id);
+  assert.equal(f.read().orders[second].additionalTo,first.id);
+  await inbound(phone,'una media');
+  assert.equal(f.read().orders[second].stage,'cart');
+  assert.equal(f.read().orders[first.id].stage,'confirmed');
+  assert.equal(f.read().next,before+1);
+  await f.customerMessage(pos,other,'una personal');
+  assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
+});
