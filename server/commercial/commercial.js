@@ -912,7 +912,8 @@ if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
   if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
   if(acknowledgement(p)||!p)return true;
-  if(menuIntent(p)||/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p)){await reply(menu);return true;}
+  if(menuIntent(p)){await draftFlow.sendMenu(s,chat);return true;}
+  if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p)){await reply(menu);return true;}
   const details=analyzeOrder(body,PRODUCTS);
   const supplied=Object.keys(details.values).some(k=>k==='items'||k==='delivery');
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
@@ -937,13 +938,14 @@ if(draftStore.isDraft(active)){
    await changeHuman(s,active,true,'customer',m.key,body);await reply('Un encargado revisará la solicitud. El pago queda pendiente de verificación.');return true;
   }
   if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
+  if(menuIntent(p)&&!ongoing.length&&!['proof','verify_transfer'].includes(active.stage)){await draftFlow.sendMenu(s,chat,active);return true;}
   if(menuIntent(p)||greeting(p)){await reply(stagePrompt(active));return true;}
   return draftFlow.handle(s,active,body,msgContent(m),m.key.id);
 }
 let o=active;
 if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
 if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.stage==='confirm'&&no(p))){if(o.stage==='verify_transfer'){await changeHuman(s,o,true,'customer',m.key,body);await reply('Un encargado revisará la cancelación y el pago contigo.');await notice(`⚠️ Solicitud de cancelación con comprobante pendiente #${o.id}. No se canceló automáticamente.`);return true;}o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');return true;}
-if(menuIntent(p)){await reply(menu+'\n\n'+(o.stage==='items'?'':stagePrompt(o)));return true;}
+if(menuIntent(p)){if(!ongoing.length&&!['proof','verify_transfer'].includes(o.stage))await draftFlow.sendMenu(s,chat);else await reply(stagePrompt(o));return true;}
 if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
 if(greeting(p)){await reply('¡Hola de nuevo! 😊 '+stagePrompt(o));return true;}
 if(o.stage==='items'){let items=parseItems(body);if(!items){await reply('Cuéntanos el tamaño y la cantidad que deseas.\n\n'+menu);return true;}o.items=items;o.stage='cart';save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;}
