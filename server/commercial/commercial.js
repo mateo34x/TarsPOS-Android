@@ -421,7 +421,7 @@ const humanRole=id=>['admin','cajero'].includes(role(id));
 const humanToken=()=>require('node:crypto').randomUUID();
 async function finishHuman(s,chat,reason){const h=humanChats()[chat];if(!h)return;const test=!!db.orders[h.order]?.test;const archive=db.inboxArchive??={};
  archive[archiveKey(chat,test)]={messages:(h.messages||[]).slice(-200),at:Date.now()};
- delete humanChats()[chat];save();const prefix=test?'[PRUEBA] ':'';await adminNotice(s,`${prefix}Atención #${h.order} finalizada: ${reason}. TARS recuperó el control.`);if(!test&&!service().open){await s.sendMessage(chat,{text:service().message});}else if(db.enabled||test)await s.sendMessage(chat,{text:prefix+'Continuamos con la atención automática. '+stagePrompt(db.orders[db.active[chat]])});}
+ delete humanChats()[chat];save();const prefix=test?'[PRUEBA] ':'';await adminNotice(s,`${prefix}Atención #${h.order} finalizada: ${reason}. TARS recuperó el control.`);/* Retomar en silencio: conservar el pedido y esperar el siguiente mensaje del cliente. */}
 const inboxLeases=new Map();
 function inboxConnected(){
  for(const [key,lease] of inboxLeases){
