@@ -142,9 +142,12 @@ public class MainActivity extends AppCompatActivity {
  void showInboxChat(JSONObject c){
  if(c==null)return;
  LinearLayout l=vertical();l.setPadding(dp(18),dp(8),dp(18),dp(8));
- StringBuilder b=new StringBuilder();JSONArray a=c.optJSONArray("messages");
- if(a!=null)for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m!=null)b.append(m.optString("direction").equals("in")?"Cliente: ":"TARS: ").append(m.optString("text")).append("\n\n");}
- ScrollView history=new ScrollView(this);history.addView(text(b.length()==0?"Sin mensajes registrados":b.toString(),15,INK,false));l.addView(history,new LinearLayout.LayoutParams(-1,dp(220)));
+ TextView state=text("customer".equals(c.optString("assigned"))?"Atención pendiente":"Atención asignada",13,MUTED,true);l.addView(state);
+ ScrollView history=new ScrollView(this);history.setFillViewport(false);LinearLayout messages=vertical();messages.setPadding(dp(4),dp(8),dp(4),dp(8));history.addView(messages);
+ JSONArray a=c.optJSONArray("messages");
+ if(a==null||a.length()==0)messages.addView(text("Sin mensajes registrados",14,MUTED,false));
+ else for(int i=Math.max(0,a.length()-200);i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m==null)continue;boolean incoming="in".equals(m.optString("direction"));LinearLayout bubble=vertical();bubble.setBackground(bg(incoming?PANEL:0xff514267,16));bubble.setPadding(dp(12),dp(7),dp(12),dp(7));TextView message=text(m.optString("text"),15,INK,false);message.setMaxWidth((int)(getResources().getDisplayMetrics().widthPixels*0.60));message.setTextIsSelectable(true);bubble.addView(message);long at=m.optLong("at");if(at>0){TextView stamp=text(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(at)),11,MUTED,false);stamp.setGravity(Gravity.END);bubble.addView(stamp);}LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.gravity=incoming?Gravity.START:Gravity.END;bp.bottomMargin=dp(8);messages.addView(bubble,bp);}
+ l.addView(history,new LinearLayout.LayoutParams(-1,dp(260)));history.post(()->history.fullScroll(View.FOCUS_DOWN));
  EditText reply=new TextInputEditText(this);reply.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);reply.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});l.addView(field("Respuesta",reply));
  AlertDialog d=new MaterialAlertDialogBuilder(this).setTitle(c.optString("name","Cliente")).setView(l).setNegativeButton("Volver",null).create();
  final String id=c.optString("id");final String[] requestId={UUID.randomUUID().toString()};final String[] attempted={null};
