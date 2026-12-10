@@ -475,3 +475,68 @@ test('Inactividad no cancela pagos, cotizaciones, pedidos confirmados ni atenci�
  assert.deepEqual(Object.values(f.read().orders).map(o=>o.stage),stages);
  assert.equal(f.messages.length,0);
 });
+
+test('Escalado humano persistente: recordatorio Inbox, chat propio, disculpa y regreso al bot',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await pickup(f,pos);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const initial=f.read(),id=initial.humanChats[customer].order,order=initial.orders[id];
+ // Claim alone is not a reply. Keep an authenticated Inbox connection.
+ const [chat]=pos.inboxList(false);
+ await pos.inboxAction(f.socket,{action:'claim',id:chat.id},false,'admin');
+ const baseline=f.messages.length;
+ const advance=async seconds=>{
+  const d=f.read();d.humanChats[customer].createdAt=Date.now()-seconds*1000;f.write(d);
+  const restarted=f.make();restarted.inboxContact(false,'connected',()=>true);
+  await restarted.tick(f.socket);await restarted.tick(f.socket);
+  return restarted;
+ };
+ let current=await advance(61);
+ assert.ok(current.inboxList(false)[0].reminderAt>0);
+ assert.equal(f.messages.length,baseline);
+ current=await advance(181);
+ assert.equal(f.messages.slice(baseline).filter(m=>m.jid===owner&&/solicitud de atención humana pendiente/.test(m.text)).length,1);
+ current=await advance(301);
+ assert.equal(f.messages.slice(baseline).filter(m=>m.jid===customer&&/Disculpa la demora/.test(m.text)).length,1);
+ current=await advance(601);
+ assert.equal(current.inboxList(false).length,0);
+ assert.equal(f.messages.slice(baseline).filter(m=>m.jid===customer&&/Lamentamos no haber podido/.test(m.text)).length,1);
+ assert.ok(f.messages.slice(baseline).every(m=>!m.text.includes('Nuestro menú')));
+ assert.deepEqual(f.read().orders[id],order);
+ await f.customerMessage(current,customer,'cómo va mi pedido');
+ assert.match(f.messages.at(-1).text,/preparación/i);
+ assert.equal(f.read().next,initial.next);
+});
+
+test('Escalado se detiene con respuesta humana real; los ecos del bot no cuentan',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await pickup(f,pos);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const [chat]=pos.inboxList(false);
+ await pos.inboxAction(f.socket,{action:'claim',id:chat.id},false,'admin');
+ const message={key:{remoteJid:customer,fromMe:true,id:randomUUID()},message:{conversation:'Mensaje automático'},messageTimestamp:Math.floor(Date.now()/1000)};
+ await pos.handle(message,f.socket,'Mensaje automático',()=>true);
+ assert.equal(f.read().humanChats[customer].firstHumanReplyAt,undefined);
+ await pos.inboxAction(f.socket,{action:'reply',id:chat.id,text:'Hola, te atiendo',requestId:randomUUID()},false,'admin');
+ const d=f.read();assert.ok(d.humanChats[customer].firstHumanReplyAt);
+ d.humanChats[customer].createdAt=Date.now()-650000;f.write(d);
+ const restarted=f.make(),before=f.messages.length;
+ await restarted.tick(f.socket);
+ assert.equal(f.messages.length,before);assert.equal(restarted.inboxList(false).length,1);
+ assert.equal(restarted.inboxList(false)[0].reminderAt,0);
+});
+
+test('Respuesta manual de WhatsApp también detiene avisos pendientes',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await pickup(f,pos);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ await pos.handle({key:{remoteJid:customer,fromMe:true,id:randomUUID()},message:{conversation:'Hola, soy el encargado'},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'Hola, soy el encargado');
+ const d=f.read();assert.ok(d.humanChats[customer].firstHumanReplyAt);
+ d.humanChats[customer].createdAt=Date.now()-650000;f.write(d);
+ const restarted=f.make(),before=f.messages.length;
+ await restarted.tick(f.socket);
+ assert.equal(f.messages.length,before);assert.equal(restarted.inboxList(false).length,1);
+});
