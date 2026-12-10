@@ -55,19 +55,28 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    draft.reviewReady=true;
    save();
  }
+ async function sendMenu(socket,chat,draft){
+   const image=settings.image();
+   if(image){
+     try{
+       await socket.sendMessage(chat,{image:image.bytes,mimetype:image.mime});
+       console.info('[POS menú] Imagen enviada');
+       return;
+     }catch(e){
+       // Do not expose error payloads which could contain customer or media data.
+       console.warn('[POS menú] Envío de imagen falló; se usa catálogo textual');
+     }
+   }else console.info('[POS menú] Sin imagen configurada; se usa catálogo textual');
+   if(draft)await reply(socket,draft,menuText);
+   else await socket.sendMessage(chat,{text:menuText});
+ }
  async function greet(socket,draft,{returning=false}={}){
    if(draft.greeted)return;
    draft.greeted=true;
    save();
    const config=settings.view();
    if(!returning)await reply(socket,draft,config.welcome);
-   if(!returning&&config.enabled){
-     const image=settings.image();
-     if(image){
-       try{await socket.sendMessage(draft.chat,{image:image.bytes,mimetype:image.mime});}
-       catch{await reply(socket,draft,menuText);}
-     }else await reply(socket,draft,menuText);
-   }
+   if(!returning&&config.enabled)await sendMenu(socket,draft.chat,draft);
    await reply(socket,draft,settings.view().deliveryQuestion);
  }
  function apply(draft,details){
@@ -244,7 +253,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    await advance(socket,draft,{chosen,invalid:details.invalid});
    return true;
  }
- return {greet,handle,offer,prompt,summary};
+ return {greet,handle,offer,prompt,summary,sendMenu};
 }
 
 module.exports={createDraftFlow};
