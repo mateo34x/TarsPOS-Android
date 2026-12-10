@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {createSessionGuard}=require('../session-guard');
+let t=1000;
+const g=createSessionGuard({now:()=>t});
+g.open();assert.equal(g.snapshot().state,'connected_unverified');
+g.outgoing();assert.equal(g.snapshot().state,'connected_unverified');
+g.incoming();assert.equal(g.snapshot().state,'receiving');
+for(let i=0;i<3;i++)g.error(new Error('No matching sessions found for message'));
+assert.equal(g.snapshot().state,'degraded');
+t+=120001;assert.equal(g.snapshot().state,'receiving');
+g.close();assert.equal(g.snapshot().state,'disconnected');
+for(let i=0;i<100;i++)g.close();
+assert.equal(g.retryDelay(),60000);
+g.close({requiresPairing:true});assert.equal(g.snapshot().state,'pairing_required');
+g.open();assert.equal(g.snapshot().state,'connected_unverified');
+console.log('PASS session guard transitions');
