@@ -24,7 +24,9 @@ const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:es
 const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
 const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
 const greeting = t=>/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hola buenas(?: tardes| noches)?|hola buenos dias|como estas)$/.test(t);
-const thanks = t=>/^(?:gracias|muchas gracias|mil gracias|vale gracias|listo gracias|ok gracias)$/.test(t);
+const thanks = t=>/^(?:(?:(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno) )?(?:gracias|muchas gracias|mil gracias|gracias por (?:la|tu) informacion)|(?:gracias|muchas gracias) (?:ok(?:ey|ay)?|vale|listo|perfecto))$/.test(t);
+const acknowledgement = t=>/^(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno|si|no|dale|correcto|genial|excelente|muchas gracias|hasta luego|chao|adios|feliz dia|feliz noche)$/.test(t);
+const newOrderIntent = t=>/^(?:(?:hola|buenas(?: tardes| noches)?|buenos dias) )?(?:(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:hacer|realizar|colocar|poner) (?:un|otro|mi|nuevo|un nuevo) pedido|(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:pedir|comprar|ordenar)|(?:quiero|quisiera|deseo|necesito) (?:un|otro|nuevo|un nuevo) pedido|(?:hacer|realizar|nuevo|otro|un nuevo) (?:un )?pedido|pedido nuevo|pedido|quiero pedir algo)(?: por favor)?$/.test(t);
 const modifyIntent=t=>/^(?:2|modificar(?: (?:mi|el) pedido)?|cambiar(?: (?:mi|el) pedido)?|quiero (?:modificar|cambiar)(?: (?:mi|el) pedido)?)$/.test(t);
 const finishItems=t=>/^(?:1|eso(?: es| seria)? todo|nada mas|solo eso|terminar|finalizar(?: (?:mi|el) pedido)?|continuar|listo|no(?: gracias)?|confirmo|si(?: gracias)?)$/.test(t);
 const itemWords = {un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12};
@@ -554,15 +556,29 @@ if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primer
 if(statusIntent(p)){const target=active||latest;await reply(target?`Tu pedido #${target.id}: ${status(target)}.${queueText(target)} ${active?stagePrompt(active):''}`:'¡Hola! Todavía no tienes un pedido registrado.\n\n'+menu);return true;}
 if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
-  if(latest&&thanks(p)){await reply('¡Con mucho gusto! Gracias por elegir PAICHIN. 😊');return true;}
-  if(latest&&greeting(p)&&latest.fulfillment!=='delivered'){await reply(`¡Hola de nuevo! 😊 Tu pedido #${latest.id} está ${status(latest).toLowerCase()}. Si quieres hacer otro pedido, cuéntanos qué deseas.\n\n`+menu);return true;}
-  active=begin(false);await reply(welcome);const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}return true;
+  if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
+  if(acknowledgement(p)||!p)return true;
+  if(menuIntent(p)){await reply(menu);return true;}
+  if(greeting(p)){
+    await reply(latest&&latest.fulfillment!=='delivered'?'¡Hola de nuevo! 😊 Tu pedido #'+latest.id+' está '+status(latest).toLowerCase()+'. ¿En qué podemos ayudarte?':welcome);
+    return true;
+  }
+  const items=parseItems(body,{numeric:false});
+  if(!items&&!newOrderIntent(p)){
+    await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
+    return true;
+  }
+  active=begin(false);
+  if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}
+  else await reply(welcome);
+  return true;
 }
 let o=active;
 if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
 if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.stage==='confirm'&&no(p))){if(o.stage==='verify_transfer'){await changeHuman(s,o,true,'customer',m.key,body);await reply('Un encargado revisará la cancelación y el pago contigo.');await notice(`⚠️ Solicitud de cancelación con comprobante pendiente #${o.id}. No se canceló automáticamente.`);return true;}o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');return true;}
 if(menuIntent(p)){await reply(menu+'\n\n'+(o.stage==='items'?'':stagePrompt(o)));return true;}
-if(greeting(p)||thanks(p)){await reply((greeting(p)?'¡Hola de nuevo! 😊 ':'¡Con gusto! ')+stagePrompt(o));return true;}
+if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
+if(greeting(p)){await reply('¡Hola de nuevo! 😊 '+stagePrompt(o));return true;}
 if(o.stage==='items'){let items=parseItems(body);if(!items){await reply('Cuéntanos el tamaño y la cantidad que deseas.\n\n'+menu);return true;}o.items=items;o.stage='cart';save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;}
 if(o.stage==='cart'){
   if(finishItems(p)){o.stage='recipient_name';save();await reply('¡Perfecto! ¿Cuál es el nombre de la persona que recibirá o recogerá el pedido?');return true;}
