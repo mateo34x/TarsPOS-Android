@@ -116,7 +116,7 @@ async function handle(message, s) {
   if (key.fromMe && sent.has(key.id)) return;
   let commercialBody = '';
   try { commercialBody = getMessageContent(message) || ''; } catch {}
-  if (await commercial.handle(message, s, commercialBody)) return;
+  if (await commercial.handle(message, s, commercialBody, () => key.fromMe && sent.has(key.id))) return;
   const body = getMessageContent(message), cmd = body.split(/\s+/, 1)[0].toLowerCase();
   const plugin = commands.get(cmd);
   if (!plugin && !LIGHT.has(cmd)) return;
