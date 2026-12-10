@@ -813,3 +813,29 @@ test('Domicilio con coordenadas válidas usa la tarifa del proveedor y recalcula
  assert.equal(f.prints(),1);
  assert.equal(restarted.appPage({test:false,online:true}).salesCount,1);
 });
+
+test('Petición explícita de menú usa imagen actual sin abrir pedidos y conserva el borrador',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCb8AAAAASUVORK5CYII=';
+ const initial=pos.menuSettings();
+ await pos.updateMenu({revision:initial.revision,image,enabled:true});
+ await f.customerMessage(pos,customer,'Menú');
+ assert.equal(f.messages.length,1);
+ assert.equal(f.messages[0].image.toString('base64'),image);
+ assert.equal(f.read().next,1);
+ assert.equal(Object.keys(f.read().whatsappDrafts||{}).length,0);
+ await f.customerMessage(pos,customer,'Hola');
+ const id=f.read().active[customer];
+ await f.customerMessage(pos,customer,'Menú');
+ assert.equal(f.messages.at(-1).image.toString('base64'),image);
+ assert.equal(f.read().active[customer],id);
+ assert.equal(f.read().next,1);
+ await f.customerMessage(pos,customer,'Hola');
+ assert.equal(f.messages.filter(m=>m.image).length,3);
+ const send=f.socket.sendMessage;
+ f.socket.sendMessage=async function(jid,payload){if(payload.image)throw Error('simulated media failure');return send.call(this,jid,payload);};
+ await f.customerMessage(pos,other,'Menú');
+ assert.match(f.messages.at(-1).text,/menú/i);
+ assert.equal(f.read().active[other],undefined);
+});
