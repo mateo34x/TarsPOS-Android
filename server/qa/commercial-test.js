@@ -78,6 +78,7 @@ test('WhatsApp real simulado → Pedidos e Inbox → outbox y reconexión',async
   await f.customerMessage(pos,customer,'quiero hablar con un humano');
   const [inbox]=(await (await req('inbox')).json()).conversations;
   assert.equal(inbox.assigned,'customer');
+  assert.match(inbox.messages.at(-1).text,/hablar con un humano/);
   assert.equal(inbox.activeOrder.id,order.id);
   const fromInbox={action:'orderState',id:inbox.id,orderId:order.id,expected:'preparing',revision:0,next:'dispatched'};
   const fromOrders={action:'state',id:order.id,expected:'preparing',revision:0,value:'dispatched'};
@@ -207,6 +208,24 @@ test('Emergencia se reserva una vez, ignora TEST y respeta el contacto autentica
   assert.doesNotMatch(f.messages[0].text,/#|Cliente/);
   await f.make().tick(f.socket);
   assert.equal(f.messages.length,1);
+});
+
+test('La atención pendiente espera alertas configuradas después de diez minutos',async t=>{
+  const f=fixture(t);
+  const now=Date.now(),previous=process.env.TARS_INBOX_ALERT_JID;
+  process.env.TARS_INBOX_ALERT_JID=administrator;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.TARS_INBOX_ALERT_JID;
+    else process.env.TARS_INBOX_ALERT_JID=previous;
+  });
+  f.write({enabled:true,next:2,orders:{'0001':{id:'0001',test:false,chat:customer,stage:'items',items:[]}},
+    active:{},seen:[],humanChats:{[customer]:{order:'0001',token:'pending',by:'customer',
+      customerRequested:true,createdAt:now-650000,at:now-650000}}});
+  const pos=f.make();
+  await pos.updateEmergency({enabled:true,waitSeconds:700});
+  await pos.tick(f.socket);
+  assert.equal(pos.inboxList(false).length,1);
+  assert.equal(f.messages.length,0);
 });
 
 test('Estrés HTTP aislado: 25, 50 y 100 ventas simuladas; 8 clientes concurrentes',async t=>{

@@ -417,10 +417,6 @@ const humanRole=id=>['admin','cajero'].includes(role(id));
 const humanToken=()=>require('node:crypto').randomUUID();
 async function finishHuman(s,chat,reason){const h=humanChats()[chat];if(!h)return;const test=!!db.orders[h.order]?.test;const archive=db.inboxArchive??={};
  archive[archiveKey(chat,test)]={messages:(h.messages||[]).slice(-200),at:Date.now()};
- if(Object.keys(archive).length>200){
-  const oldest=Object.keys(archive).sort((a,b)=>archive[a].at-archive[b].at)[0];
-  delete archive[oldest];
- }
  delete humanChats()[chat];save();const prefix=test?'[PRUEBA] ':'';await adminNotice(s,`${prefix}Atención #${h.order} finalizada: ${reason}. TARS recuperó el control.`);if(!test&&!service().open){await s.sendMessage(chat,{text:service().message});}else if(db.enabled||test)await s.sendMessage(chat,{text:prefix+'Continuamos con la atención automática. '+stagePrompt(db.orders[db.active[chat]])});}
 const inboxLeases=new Map();
 function inboxConnected(){
@@ -473,11 +469,27 @@ async function emergencyHuman(s,getSocket){
  await policy.tick(entries.map(([chat,h])=>({id:h.token,test:db.orders[h.order]?.test,
   assigned:h.by,createdAt:h.createdAt,jid:individualJid(chat)})));
 }
-async function expireHuman(s,getSocket){if(!s||getSocket()!==s)return;await emergencyHuman(s,getSocket);for(const [chat,h] of Object.entries(humanChats()))if(!String(h.by).startsWith("app:")&&Date.now()-h.at>=HUMAN_MS){try{await finishHuman(s,chat,'10 minutos de inactividad');}catch(e){console.error('[POS humano]',e.message);}}}
-async function changeHuman(s,o,pause,who,inbound){if(!pause){await finishHuman(s,o.chat,'finalización manual');return;}const existing=humanChats()[o.chat];if(existing&&existing.by!=='customer'&&existing.by!==who)return;if(existing&&pause)return;
+async function expireHuman(s,getSocket){
+ if(!s||getSocket()!==s)return;
+ await emergencyHuman(s,getSocket);
+ const {enabled,wait}=emergencyConfig();
+ for(const [chat,h] of Object.entries(humanChats())){
+  if(String(h.by).startsWith('app:'))continue;
+  const pendingAlert=enabled&&h.by==='customer'&&h.customerRequested===true&&db.orders[h.order]?.test===false
+   &&Number.isInteger(wait)&&wait>=60&&wait<=3600;
+  const idle=pendingAlert?Math.max(HUMAN_MS,wait*1000+25000):HUMAN_MS;
+  if(Date.now()-h.at<idle)continue;
+  if(getSocket()!==s)return;
+  try{await finishHuman(s,chat,'inactividad');}
+  catch{console.error('[POS humano] Cierre o aviso no confirmado');}
+ }
+}
+async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finishHuman(s,o.chat,'finalización manual');return;}const existing=humanChats()[o.chat];if(existing&&existing.by!=='customer'&&existing.by!==who)return;if(existing&&pause)return;
  const customerRequested=who==='customer'&&inbound?.fromMe===false;
  const h={createdAt:Date.now(),at:Date.now(),by:who,order:o.id,token:humanToken(),messages:[...(db.inboxArchive?.[archiveKey(o.chat,!!o.test)]?.messages||[])],customerRequested,
-  chatAlias:customerRequested?inboundAlias(inbound,o.chat):null};humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
+  chatAlias:customerRequested?inboundAlias(inbound,o.chat):null};
+ if(customerRequested)inboxLog(h,'in',message||'Solicitud de atención humana',inbound.id);
+ humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
 async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)return false;h.at=Date.now();inboxLog(h,"in",body||"[Archivo multimedia]",m.key?.id);save();if(db.adminGroup){await control(s,db.adminGroup,`💬 ${db.orders[h.order]?.test?'[PRUEBA] ':''}Cliente #${h.order}\n${body||'[Archivo multimedia: consultar chat original]'}\n${h.by==='customer'?'Cita con Sí para atender.':'Cita para responder o escribe Finalizar.'}`,{kind:'human',order:h.order,token:h.token});}return true;}
 function stagePrompt(o){if(!o)return menu;switch(o.stage){case 'items':return menu;case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu;}}
 const CLOSED_DEFAULT='¡Hola! 😊 Gracias por comunicarte con PAICHIN.\n\nHoy no tendremos servicio. Agradecemos tu comprensión y esperamos atenderte pronto. ❤️';
@@ -515,7 +527,7 @@ if(cmd==='!posdemo'){
   if(h){delete humanChats()[chat];}
   save();if(h)await adminNotice(s,`[PRUEBA] Atención #${h.order} finalizada: nueva demostración.`);
   const demo=begin(true);
-  if(mode==='humano'){await changeHuman(s,demo,true,'customer',m.key);await reply('[PRUEBA] Solicitud enviada al grupo. Cita la alerta con Sí; luego escribe aquí como cliente.');}
+  if(mode==='humano'){await changeHuman(s,demo,true,'customer',m.key,body);await reply('[PRUEBA] Solicitud enviada al grupo. Cita la alerta con Sí; luego escribe aquí como cliente.');}
   else await reply('[PRUEBA - imprime recibo real si confirmas un pedido]\n'+menu+'\n\nPara probar atención humana escribe: Quiero hablar con una persona. Para salir: !posdemo salir.');
   return true;
 }
@@ -530,21 +542,21 @@ if(!own&&!service().open){
   const protectedPayment=active&&['proof','verify_transfer'].includes(active.stage);
   if(!protectedPayment){
     if(latest&&statusIntent(p)){await reply(service().message+'\n\nTu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest));return true;}
-    if(latest&&(cancelIntent(p)||humanIntent(p))){await reply(service().message+'\n\nUn encargado revisará tu pedido registrado.');await changeHuman(s,latest,true,'customer',m.key);return true;}
+    if(latest&&(cancelIntent(p)||humanIntent(p))){await reply(service().message+'\n\nUn encargado revisará tu pedido registrado.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
     await reply(service().message);return true;
   }
 }
-if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=active||latest||begin(false);await changeHuman(s,target,true,'customer',m.key);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
+if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=active||latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
 if(statusIntent(p)){const target=active||latest;await reply(target?`Tu pedido #${target.id}: ${status(target)}.${queueText(target)} ${active?stagePrompt(active):''}`:'¡Hola! Todavía no tienes un pedido registrado.\n\n'+menu);return true;}
 if(!active){
-  if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
+  if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
   if(latest&&thanks(p)){await reply('¡Con mucho gusto! Gracias por elegir PAICHIN. 😊');return true;}
   if(latest&&greeting(p)&&latest.fulfillment!=='delivered'){await reply(`¡Hola de nuevo! 😊 Tu pedido #${latest.id} está ${status(latest).toLowerCase()}. Si quieres hacer otro pedido, cuéntanos qué deseas.\n\n`+menu);return true;}
   active=begin(false);await reply(welcome);const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}return true;
 }
 let o=active;
 if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
-if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.stage==='confirm'&&no(p))){if(o.stage==='verify_transfer'){await changeHuman(s,o,true,'customer',m.key);await reply('Un encargado revisará la cancelación y el pago contigo.');await notice(`⚠️ Solicitud de cancelación con comprobante pendiente #${o.id}. No se canceló automáticamente.`);return true;}o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');return true;}
+if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.stage==='confirm'&&no(p))){if(o.stage==='verify_transfer'){await changeHuman(s,o,true,'customer',m.key,body);await reply('Un encargado revisará la cancelación y el pago contigo.');await notice(`⚠️ Solicitud de cancelación con comprobante pendiente #${o.id}. No se canceló automáticamente.`);return true;}o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');return true;}
 if(menuIntent(p)){await reply(menu+'\n\n'+(o.stage==='items'?'':stagePrompt(o)));return true;}
 if(greeting(p)||thanks(p)){await reply((greeting(p)?'¡Hola de nuevo! 😊 ':'¡Con gusto! ')+stagePrompt(o));return true;}
 if(o.stage==='items'){let items=parseItems(body);if(!items){await reply('Cuéntanos el tamaño y la cantidad que deseas.\n\n'+menu);return true;}o.items=items;o.stage='cart';save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;}

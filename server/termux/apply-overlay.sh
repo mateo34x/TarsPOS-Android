@@ -12,6 +12,7 @@ backup="$(cd "${2:?Indica el respaldo del bot detenido}" && pwd -P)"
  cd "$backup"
  sha256sum -c SHA256SUMS
  # Reject a backup from another tree or earlier commercial state.
+ tar -xOf bot.tar ./index.js | cmp -s - "$base/index.js"
  tar -xOf bot.tar ./data-pos/orders.json | cmp -s - "$base/data-pos/orders.json"
  tar -xOf bot.tar ./baileys_auth_info/creds.json | cmp -s - "$base/baileys_auth_info/creds.json"
 )
