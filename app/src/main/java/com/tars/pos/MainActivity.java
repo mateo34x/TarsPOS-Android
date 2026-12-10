@@ -155,9 +155,7 @@ public class MainActivity extends AppCompatActivity {
  l.addView(text(c.optString("name","Cliente"),20,INK,true));
  TextView state=text("customer".equals(c.optString("assigned"))?"Atención pendiente":"Atención asignada",13,MUTED,true);l.addView(state);
  ScrollView history=new ScrollView(this);history.setFillViewport(false);LinearLayout messages=vertical();messages.setPadding(dp(4),dp(8),dp(4),dp(8));history.addView(messages);
- JSONArray a=c.optJSONArray("messages");
- if(a==null||a.length()==0)messages.addView(text("Sin mensajes registrados",14,MUTED,false));
- else for(int i=Math.max(0,a.length()-200);i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m==null)continue;boolean incoming="in".equals(m.optString("direction"));LinearLayout bubble=vertical();bubble.setBackground(bg(incoming?PANEL:0xff514267,16));bubble.setPadding(dp(12),dp(7),dp(12),dp(7));TextView message=text(m.optString("text"),15,INK,false);message.setMaxWidth((int)(getResources().getDisplayMetrics().widthPixels*0.60));message.setTextIsSelectable(true);bubble.addView(message);long at=m.optLong("at");if(at>0){TextView stamp=text(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(at)),11,MUTED,false);stamp.setGravity(Gravity.END);bubble.addView(stamp);}LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.gravity=incoming?Gravity.START:Gravity.END;bp.bottomMargin=dp(8);messages.addView(bubble,bp);}
+ JSONArray a=c.optJSONArray("messages");renderChatMessages(messages,a);
  l.addView(history,new LinearLayout.LayoutParams(-1,0,1));history.post(()->history.fullScroll(View.FOCUS_DOWN));
  EditText reply=new TextInputEditText(this);reply.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);reply.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});reply.setMaxLines(4);l.addView(field("Respuesta",reply));
  AlertDialog d=new MaterialAlertDialogBuilder(this).create();d.setView(l,0,0,0,0);if(inboxChatDialog!=null)inboxChatDialog.dismiss();inboxChatDialog=d;d.setOnDismissListener(x->{if(inboxChatDialog==d)inboxChatDialog=null;});
@@ -166,6 +164,18 @@ public class MainActivity extends AppCompatActivity {
  button(l,"Enviar respuesta",()->{String msg=reply.getText().toString().trim();if(msg.isEmpty())return;if(attempted[0]!=null&&!attempted[0].equals(msg)){reply.setError("Verifica el envío anterior antes de cambiar el mensaje");return;}attempted[0]=msg;inboxAction(obj("action","reply","id",id,"text",msg,"requestId",requestId[0]),d);});
  button(l,"Finalizar y reactivar bot",()->confirm("Finalizar atención","TARS recuperará el control de este cliente.",()->inboxAction(obj("action","close","id",id),d)));
  d.show();if(d.getWindow()!=null){d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);d.getWindow().setLayout(-1,-1);d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);}
+ pollChat(d,id,messages,history,state,String.valueOf(a));
+ }
+ void renderChatMessages(LinearLayout messages,JSONArray a){
+ messages.removeAllViews();
+ if(a==null||a.length()==0)messages.addView(text("Sin mensajes registrados",14,MUTED,false));
+ else for(int i=Math.max(0,a.length()-200);i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m==null)continue;boolean incoming="in".equals(m.optString("direction"));LinearLayout bubble=vertical();bubble.setBackground(bg(incoming?PANEL:0xff514267,16));bubble.setPadding(dp(12),dp(7),dp(12),dp(7));TextView message=text(m.optString("text"),15,INK,false);message.setMaxWidth((int)(getResources().getDisplayMetrics().widthPixels*0.60));message.setTextIsSelectable(true);bubble.addView(message);long at=m.optLong("at");if(at>0){TextView stamp=text(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(at)),11,MUTED,false);stamp.setGravity(Gravity.END);bubble.addView(stamp);}LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.gravity=incoming?Gravity.START:Gravity.END;bp.bottomMargin=dp(8);messages.addView(bubble,bp);}
+
+ }
+ void pollChat(AlertDialog d,String id,LinearLayout messages,ScrollView history,TextView state,String initial){
+ final String k=token,h=serverHost;final boolean mode=test;final String[] previous={initial};
+ Runnable poll=new Runnable(){public void run(){if(isFinishing()||isDestroyed()||inboxChatDialog!=d||!d.isShowing()||!k.equals(token)||!h.equals(serverHost)||mode!=test)return;if(!active||inboxBusy){timer.postDelayed(this,4000);return;}new Thread(()->{JSONObject found=null;boolean ok=false;try{JSONObject j=request("inbox",null,k,mode);JSONArray list=j.optJSONArray("conversations");if(list!=null){ok=true;for(int i=0;i<list.length();i++){JSONObject c=list.optJSONObject(i);if(c!=null&&id.equals(c.optString("id"))){found=c;break;}}}}catch(Exception ignored){}final JSONObject c=found;final boolean success=ok;runOnUiThread(()->{if(isFinishing()||isDestroyed()||inboxChatDialog!=d||!d.isShowing()||!k.equals(token)||!h.equals(serverHost)||mode!=test)return;if(success&&c!=null){state.setText("customer".equals(c.optString("assigned"))?"Atención pendiente":"Atención asignada");JSONArray a=c.optJSONArray("messages");String next=String.valueOf(a);if(!next.equals(previous[0])){previous[0]=next;int y=history.getScrollY();boolean bottom=!history.canScrollVertically(1);renderChatMessages(messages,a);history.post(()->{if(bottom)history.fullScroll(View.FOCUS_DOWN);else history.scrollTo(0,y);});}}else state.setText(success?"Conversación no disponible":"Sin actualización · reintentando");timer.postDelayed(this,4000);});}).start();}};
+ timer.postDelayed(poll,4000);
  }
  boolean inboxBusy=false;
  void inboxAction(JSONObject payload,AlertDialog dialog){
