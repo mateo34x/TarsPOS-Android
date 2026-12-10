@@ -142,6 +142,15 @@ test('Domicilio comercial, respuesta de Inbox y regreso al bot',async t=>{
   assert.deepEqual(f.read().orders[order.id],savedOrder);
   await f.customerMessage(pos,customer,'cómo va mi pedido');
   assert.match(f.messages.at(-1).text,/despachado/i);
+  const afterHandoff=f.read();
+  for(const message of ['Okey gracias','Okay gracias','Ok gracias','Perfecto','Entendido','Hola','Gracias por la información','¿Me confirmas?']){
+    const before=f.messages.length;
+    await f.customerMessage(pos,customer,message);
+    assert.equal(f.read().next,afterHandoff.next,message);
+    assert.deepEqual(f.read().orders,afterHandoff.orders,message);
+    assert.deepEqual(f.read().active,afterHandoff.active,message);
+    assert.ok(f.messages.slice(before).every(m=>!m.text.includes('Nuestro menú')),message);
+  }
   const report=(await (await req('dashboard')).json()).report;
   assert.equal(report.salesCount,1);
   assert.equal(report.cashSales,50000);
@@ -322,4 +331,31 @@ test('Retomar atención con carrito pendiente sin mensajes automáticos',async t
   await f.customerMessage(pos,customer,'finalizar');
   assert.equal(f.read().orders[id].stage,'recipient_name');
   assert.match(f.messages.at(-1).text,/nombre/i);
+});
+
+test('Solo una intención de compra abre un pedido; consultar menú o saludar no crea registros',async t=>{
+  const f=fixture(t);
+  const {pos,req}=await api(t,f,()=>f.socket);
+  await req('action',{action:'enabled',value:true});
+  const initial=f.read().next;
+  for(const message of ['Hola','Menú','Okey gracias','👍','No entiendo','¿Cuánto cuesta una personal?']){
+    await f.customerMessage(pos,customer,message);
+    assert.equal(f.read().next,initial,message);
+    assert.equal(Object.keys(f.read().orders).length,0,message);
+  }
+  await f.customerMessage(pos,customer,'Hola, quiero hacer un pedido');
+  const id=f.read().active[customer];
+  assert.equal(f.read().orders[id].stage,'items');
+  await f.customerMessage(pos,customer,'una personal');
+  assert.equal(f.read().orders[id].stage,'cart');
+  const count=f.read().next;
+  const before=f.messages.length;
+  await f.customerMessage(pos,customer,'Okey gracias');
+  assert.equal(f.read().next,count);
+  assert.equal(f.read().orders[id].stage,'cart');
+  assert.ok(f.messages.slice(before).every(m=>!m.text.includes('Nuestro menú')));
+  await f.customerMessage(pos,customer,'finalizar');
+  assert.equal(f.read().orders[id].stage,'recipient_name');
+  await f.customerMessage(pos,other,'dos personales');
+  assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
 });
