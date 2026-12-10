@@ -264,14 +264,14 @@ const dashboardCache=new Map();
 function save(){dashboardCache.clear();persist();}
 const draftTimers=()=>db.draftTimers??={};
 const cancellableDraft=o=>!!o&&!o.test&&(!o.source||o.source==='whatsapp')&&
- ['items','cart','recipient_name','recipient_phone','delivery','address','location','accept_total','payment','cash','confirm'].includes(o.stage)&&
+ ['items','cart','recipient_name','recipient_phone','delivery','address','location','quote','accept_total','payment','cash','confirm'].includes(o.stage)&&
  !o.proof&&!o.verified&&o.payment!=='transfer'&&!o.confirmedAt&&db.active[o.chat]===o.id;
-function trackDraft(o){if(cancellableDraft(o))draftTimers()[o.id]={at:Date.now()};}
+function trackDraft(o){if(cancellableDraft(o)&&o.stage!=='quote')draftTimers()[o.id]={at:Date.now()};}
 function closeDraft(o,reason){
  if(!cancellableDraft(o))return false;
- o.stage='cancelled';delete o.cancelRequested;delete db.active[o.chat];delete draftTimers()[o.id];
+ const previous=o.stage;o.stage='cancelled';delete o.cancelRequested;delete db.active[o.chat];delete draftTimers()[o.id];
  o.stateRevision=(o.stateRevision||0)+1;
- (o.appHistory??=[]).push({from:'draft',to:'cancelled',at:Date.now(),actor:'bot:'+reason});
+ (o.appHistory??=[]).push({from:previous,to:'cancelled',at:Date.now(),actor:'bot:'+reason});
  o.cancelReason=reason;save();return true;
 }
 function draftHasHuman(o){return Object.entries(humanChats()).some(([jid,h])=>h.order===o.id||sameCustomer(o,jid,h.chatAlias));}
@@ -280,9 +280,9 @@ async function expireDrafts(s,getSocket){
  for(const [id,timer] of Object.entries(draftTimers())){
   if(getSocket()!==s)return;
   const o=db.orders[id];
+  // Never run a customer inactivity timer while awaiting a merchant quote.
+  if(o?.stage==='quote')continue;
   if(!cancellableDraft(o)){
-   // Keep timing state during a merchant quote; the actual offer starts a fresh interval.
-   if(o?.stage==='quote')continue;
    delete draftTimers()[id];save();continue;
   }
   if(draftHasHuman(o))continue;
@@ -635,20 +635,20 @@ if(!own&&!service().open){
     await reply(service().message);return true;
   }
 }
-if(!own&&(declining||leaving||feedback||(!active&&simpleDecline(p)))){
+if(!own&&(declining||leaving||feedback||((!active||active.stage==='items')&&simpleDecline(p)))){
  if(declining&&active&&!cancellableDraft(active)){
   await changeHuman(s,active,true,'customer',m.key,body);
   await reply('Un encargado revisará tu solicitud. No hemos cambiado ningún pago ni pedido confirmado.');return true;
  }
- if(declining&&active&&closeDraft(active,'customer-declined')){
+ if((declining||(active?.stage==='items'&&simpleDecline(p)))&&active&&closeDraft(active,'customer-declined')){
   await reply('Entendido, cerramos tu solicitud de compra. Gracias por contactarnos. 😊');return true;
  }
- if(active&&cancellableDraft(active)){trackDraft(active);save();}
+ if(active&&draftTimers()[active.id]&&cancellableDraft(active)){trackDraft(active);save();}
  if(feedback&&recentDelivery){await reply('¡Nos alegra que hayas disfrutado tu pedido! Gracias por elegir PAICHIN. 😊');return true;}
  if(leaving){await reply(recentDelivery?politeClose:'¡Hasta luego! Gracias por contactarnos. 😊');return true;}
  if(declining||simpleDecline(p)){await reply('Entendido, gracias por contactarnos. 😊');return true;}
 }
-if(!own&&active&&cancellableDraft(active)){
+if(!own&&active&&cancellableDraft(active)&&(!emptyDraft||(!ongoing.length&&!recentDelivery)||draftTimers()[active.id])){
  const reminded=draftTimers()[active.id]?.state==='sent';
  trackDraft(active);save();
  if(reminded&&simpleDecline(p)){closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;}
@@ -659,6 +659,7 @@ if(!own&&active&&cancellableDraft(active)){
 if(!own&&recentDelivery&&!ongoing.length&&(!active||emptyDraft)){
  if(thanks(courtesy)){await reply('¡Gracias a ti por elegir PAICHIN! 😊');return true;}
  if(acknowledgement(courtesy)||!courtesy)return true;
+ if(greeting(p)){await reply('¡Hola de nuevo! 😊 Esperamos que hayas disfrutado tu pedido.');return true;}
 }
 if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=(emptyDraft&&ongoing.length?latest:active)||latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
 if(statusIntent(p)){
