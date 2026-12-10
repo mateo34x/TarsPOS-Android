@@ -26,6 +26,12 @@ const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|
 const greeting = t=>/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hola buenas(?: tardes| noches)?|hola buenos dias|como estas)$/.test(t);
 const thanks = t=>/^(?:(?:(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno) )?(?:gracias|muchas gracias|mil gracias|gracias por (?:la|tu) informacion)|(?:gracias|muchas gracias) (?:ok(?:ey|ay)?|vale|listo|perfecto))$/.test(t);
 const acknowledgement = t=>/^(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno|si|no|dale|correcto|genial|excelente|muchas gracias|hasta luego|chao|adios|feliz dia|feliz noche)$/.test(t);
+const courtesyText=t=>t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,' ').replace(/\s+/g,' ').trim();
+const farewell=t=>/^(?:(?:muchas |mil )?gracias? )?(?:hasta luego|hasta pronto|nos vemos|chao|chau|adios|feliz dia|feliz noche|buen dia|que tengas (?:un )?(?:buen|excelente) dia)(?: (?:muchas )?gracias?)?$/.test(courtesyText(t));
+const declinePurchase=t=>/^(?:(?:no )?nada(?: mas)?(?: (?:muchas )?gracias?)?|(?:ya )?no (?:quiero|deseo|necesito|voy a pedir|voy a comprar) (?:nada|nada mas|pedir|comprar)(?: (?:muchas )?gracias?)?|(?:no )?por ahora no(?: gracias?)?|no (?:necesito|quiero) (?:nada|mas)(?: gracias?)?|(?:mejor|por el momento) no(?: gracias?)?)$/.test(courtesyText(t));
+const simpleDecline=t=>/^(?:no|no gracias?|no por ahora)$/.test(courtesyText(t));
+const positiveFeedback=t=>/^(?:(?:muchas )?gracias? )?(?:(?:estaba|estuvo|quedo|esta) (?:muy )?(?:delicioso|rico|sabroso|bueno|excelente)|(?:muy )?(?:rico|delicioso|sabroso)|todo (?:muy )?(?:rico|delicioso|bien|excelente)|me gusto(?: mucho)?|nos gusto(?: mucho)?)(?: gracias?)?$/.test(courtesyText(t));
+const RECENT_DELIVERY_MS=24*60*60*1000, DRAFT_WAIT_MS=10*60*1000;
 const newOrderIntent = t=>/^(?:(?:hola|buenas(?: tardes| noches)?|buenos dias) )?(?:(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:hacer|realizar|colocar|poner) (?:un|otro|mi|nuevo|un nuevo) pedido|(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:pedir|comprar|ordenar)|(?:quiero|quisiera|deseo|necesito) (?:un|otro|nuevo|un nuevo) pedido|(?:hacer|realizar|nuevo|otro|un nuevo) (?:un )?pedido|pedido nuevo|pedido|quiero pedir algo)(?: por favor)?$/.test(t);
 const modifyIntent=t=>/^(?:2|modificar(?: (?:mi|el) pedido)?|cambiar(?: (?:mi|el) pedido)?|quiero (?:modificar|cambiar)(?: (?:mi|el) pedido)?)$/.test(t);
 const finishItems=t=>/^(?:1|eso(?: es| seria)? todo|nada mas|solo eso|terminar|finalizar(?: (?:mi|el) pedido)?|continuar|listo|no(?: gracias)?|confirmo|si(?: gracias)?)$/.test(t);
@@ -256,6 +262,49 @@ async function printer(bytes) {
 function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 const dashboardCache=new Map();
 function save(){dashboardCache.clear();persist();}
+const draftTimers=()=>db.draftTimers??={};
+const cancellableDraft=o=>!!o&&!o.test&&(!o.source||o.source==='whatsapp')&&
+ ['items','cart','recipient_name','recipient_phone','delivery','address','location','accept_total','payment','cash','confirm'].includes(o.stage)&&
+ !o.proof&&!o.verified&&o.payment!=='transfer'&&!o.confirmedAt&&db.active[o.chat]===o.id;
+function trackDraft(o){if(cancellableDraft(o))draftTimers()[o.id]={at:Date.now()};}
+function closeDraft(o,reason){
+ if(!cancellableDraft(o))return false;
+ o.stage='cancelled';delete o.cancelRequested;delete db.active[o.chat];delete draftTimers()[o.id];
+ o.stateRevision=(o.stateRevision||0)+1;
+ (o.appHistory??=[]).push({from:'draft',to:'cancelled',at:Date.now(),actor:'bot:'+reason});
+ o.cancelReason=reason;save();return true;
+}
+function draftHasHuman(o){return Object.entries(humanChats()).some(([jid,h])=>h.order===o.id||sameCustomer(o,jid,h.chatAlias));}
+async function expireDrafts(s,getSocket){
+ if(!s||getSocket()!==s||!db.enabled||!service().open)return;
+ for(const [id,timer] of Object.entries(draftTimers())){
+  if(getSocket()!==s)return;
+  const o=db.orders[id];
+  if(!cancellableDraft(o)){
+   // Keep timing state during a merchant quote; the actual offer starts a fresh interval.
+   if(o?.stage==='quote')continue;
+   delete draftTimers()[id];save();continue;
+  }
+  if(draftHasHuman(o))continue;
+  const jid=individualJid(o.chat),own=[s.user?.id,s.user?.lid].map(individualJid);
+  if(!jid||own.includes(jid)||own.includes(o.whatsappAlias))continue;
+  if(timer.state==='sending'){timer.state='uncertain';save();continue;}
+  if(timer.state==='uncertain')continue;
+  if(timer.state==='sent'){
+   if(Date.now()-timer.sentAt<DRAFT_WAIT_MS)continue;
+   if(closeDraft(o,'inactivity'))await sendDraftNotice(s,jid,'Cerramos tu solicitud por falta de respuesta. No se confirmó ningún pedido. Si deseas comprar más adelante, estaremos atentos. 😊');
+  }else if(Number.isFinite(timer.at)&&Date.now()-timer.at>=DRAFT_WAIT_MS){
+   timer.state='sending';save();
+   const sent=await sendDraftNotice(s,jid,'¿Aún deseas continuar con tu pedido? Responde sí para continuar o no si ya no deseas pedir. Si no recibimos respuesta en 10 minutos, cerraremos esta solicitud.');
+   timer.state=sent?'sent':'uncertain';if(sent)timer.sentAt=Date.now();save();
+  }
+ }
+}
+async function sendDraftNotice(s,jid,text){
+ let timeout;
+ try{await Promise.race([s.sendMessage(jid,{text}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Aviso no confirmado')),10000);})]);return true;}
+ catch{console.warn('[POS solicitud] Aviso no confirmado');return false;}finally{clearTimeout(timeout);}
+}
 // PAICHIN_DELIVERY_MODE_V1
 const deliveryMode=()=>db.deliveryMode==='auto'?'auto':'manual';
 let seen=new Set(db.seen);function remember(k){if(!k)return;seen.add(k);db.seen.push(k);if(db.seen.length>3000)seen.delete(db.seen.shift());save();}
@@ -274,7 +323,7 @@ async function control(s,chat,text,action){
 function quoteText(o){return `🟠 ${o.test?'[PRUEBA] ':''}DOMICILIO PENDIENTE #${o.id}\nCliente: ${o.recipientName||o.name||'Cliente'}${o.recipientPhone?' | '+o.recipientPhone:''}\nDirección: ${o.address}\n${o.coords?'Ubicación: https://www.google.com/maps?q='+o.coords.lat+','+o.coords.lng:'Sin GPS'}\nProductos: ${cop(total(o)-(o.deliveryFee||0))}\nResponde citando ESTE mensaje con el valor del domicilio (ej. 6000).`;}
 async function quoteNotice(s,o){const j=adminTarget(s);if(!j)return;try{if(db.adminGroup)await control(s,j,quoteText(o),{kind:'quote',order:o.id});else await s.sendMessage(j,{text:quoteText(o)+`\nMientras vinculas el grupo: !posprecio ${o.id} VALOR`});}catch(e){console.error('[POS aviso]',e.message);const own=jidNorm(s.user?.id||s.user?.lid);if(own&&own!==j)await s.sendMessage(own,{text:`No se pudo avisar al grupo. Pedido #${o.id}. Usa !posprecio ${o.id} VALOR`});}}
 async function proofNotice(s,o){const j=adminTarget(s);if(!j)return;const text=`💳 ${o.test?'[PRUEBA] ':''}TRANSFERENCIA #${o.id}\nCliente: ${o.recipientName||o.name}\nTotal: ${cop(total(o))}\nComprueba el abono en el banco y el comprobante en el chat del cliente. Responde citando este mensaje: 1 Verificar, 2 Solicitar otro comprobante.`;if(db.adminGroup)await control(s,j,text,{kind:'proof',order:o.id});else await s.sendMessage(j,{text:text+`\n!pospago ${o.id}`});}
-async function offer(s,o){o.stage='accept_total';o.offerAt=Date.now();save();const route=o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'';await s.sendMessage(o.chat,{text:`${o.test?'[PRUEBA] ':''}*Resumen de tu pedido #${o.id}*\n\n${route}${summary(o)}\n\n${o.cancelRequested?'Habías solicitado cancelar. ¿Seguro que deseas cancelar? Responde sí o no.':'¿Confirmas tu pedido?\n1. Confirmar\n2. Modificar\n3. Cancelar'}`});}
+async function offer(s,o){o.stage='accept_total';o.offerAt=Date.now();trackDraft(o);save();const route=o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'';await s.sendMessage(o.chat,{text:`${o.test?'[PRUEBA] ':''}*Resumen de tu pedido #${o.id}*\n\n${route}${summary(o)}\n\n${o.cancelRequested?'Habías solicitado cancelar. ¿Seguro que deseas cancelar? Responde sí o no.':'¿Confirmas tu pedido?\n1. Confirmar\n2. Modificar\n3. Cancelar'}`});}
 async function verifyNew(s,o){if(o.stage!=='verify_transfer'||!o.proof)return false;o.verified=true;save();await finalizeOrder(s,o);return true;}
 function queueOrders(test=false){return Object.values(db.orders).filter(o=>!!o.test===!!test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(o.payment!=='transfer'||o.verified)).sort((a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id));}
 function queueText(o){const i=queueOrders(o.test).findIndex(x=>x.id===o.id);return i<0?'':`\n${i===0?'No hay pedidos delante del tuyo.':`Hay ${i} pedido${i===1?'':'s'} delante del tuyo.`} Posición actual: ${i+1}.`;}
@@ -433,7 +482,7 @@ const humanRole=id=>['admin','cajero'].includes(role(id));
 const humanToken=()=>require('node:crypto').randomUUID();
 async function finishHuman(s,chat,reason){const h=humanChats()[chat];if(!h)return;const test=!!db.orders[h.order]?.test;const archive=db.inboxArchive??={};
  archive[archiveKey(chat,test)]={messages:(h.messages||[]).slice(-200),at:Date.now()};
- delete humanChats()[chat];save();const prefix=test?'[PRUEBA] ':'';await adminNotice(s,`${prefix}Atención #${h.order} finalizada: ${reason}. TARS recuperó el control.`);/* Retomar en silencio: conservar el pedido y esperar el siguiente mensaje del cliente. */}
+ delete humanChats()[chat];for(const o of Object.values(db.orders))if(draftTimers()[o.id]&&sameCustomer(o,chat,h.chatAlias))trackDraft(o);save();const prefix=test?'[PRUEBA] ':'';await adminNotice(s,`${prefix}Atención #${h.order} finalizada: ${reason}. TARS recuperó el control.`);/* Retomar en silencio: conservar el pedido y esperar el siguiente mensaje del cliente. */}
 const inboxLeases=new Map();
 function inboxConnected(){
  for(const [key,lease] of inboxLeases){
@@ -562,6 +611,10 @@ const p=phrase(body);
 const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
 const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
 const latest=ongoing[0]||confirmed[0];
+const recentDelivery=confirmed.find(o=>o.fulfillment==='delivered'&&Date.now()-(o.deliveredAt||o.appHistory?.findLast(h=>h.to==='delivered')?.at||o.confirmedAt||0)<=RECENT_DELIVERY_MS);
+const courtesy=courtesyText(p);
+const leaving=farewell(p), declining=declinePurchase(p), feedback=positiveFeedback(p);
+const politeClose='¡Gracias por elegir PAICHIN! Que tengas un excelente día. 😊';
 const additional=additionalOrderIntent(p);
 const changes=changeOrderIntent(p);
 const emptyDraft=active&&active.stage==='items'&&!active.items?.length&&!active.additionalTo;
@@ -582,6 +635,31 @@ if(!own&&!service().open){
     await reply(service().message);return true;
   }
 }
+if(!own&&(declining||leaving||feedback||(!active&&simpleDecline(p)))){
+ if(declining&&active&&!cancellableDraft(active)){
+  await changeHuman(s,active,true,'customer',m.key,body);
+  await reply('Un encargado revisará tu solicitud. No hemos cambiado ningún pago ni pedido confirmado.');return true;
+ }
+ if(declining&&active&&closeDraft(active,'customer-declined')){
+  await reply('Entendido, cerramos tu solicitud de compra. Gracias por contactarnos. 😊');return true;
+ }
+ if(active&&cancellableDraft(active)){trackDraft(active);save();}
+ if(feedback&&recentDelivery){await reply('¡Nos alegra que hayas disfrutado tu pedido! Gracias por elegir PAICHIN. 😊');return true;}
+ if(leaving){await reply(recentDelivery?politeClose:'¡Hasta luego! Gracias por contactarnos. 😊');return true;}
+ if(declining||simpleDecline(p)){await reply('Entendido, gracias por contactarnos. 😊');return true;}
+}
+if(!own&&active&&cancellableDraft(active)){
+ const reminded=draftTimers()[active.id]?.state==='sent';
+ trackDraft(active);save();
+ if(reminded&&simpleDecline(p)){closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;}
+ if(reminded&&/^(?:si|si gracias|si por favor|continuar|quiero continuar|si quiero continuar)$/.test(courtesy)){
+  await reply('¡Perfecto! Continuemos. '+stagePrompt(active));return true;
+ }
+}
+if(!own&&recentDelivery&&!ongoing.length&&(!active||emptyDraft)){
+ if(thanks(courtesy)){await reply('¡Gracias a ti por elegir PAICHIN! 😊');return true;}
+ if(acknowledgement(courtesy)||!courtesy)return true;
+}
 if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=(emptyDraft&&ongoing.length?latest:active)||latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
 if(statusIntent(p)){
  if(ongoing.length){await reply(statusText());return true;}
@@ -600,7 +678,7 @@ if(!own&&ongoing.length&&(!active||emptyDraft)){
    await reply(statusText()+'\nSi deseas otro pedido, escribe «Quiero otro arroz». Si deseas cambiar tu orden, escribe «Quiero modificar mi pedido».');return true;
  }
  // Reuse an existing empty draft rather than creating another; never alter the confirmed order.
- if(active){active.additionalTo=latest.id;const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else{save();await reply(menu);}return true;}
+ if(active){active.additionalTo=latest.id;trackDraft(active);const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else{save();await reply(menu);}return true;}
 }
 if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
@@ -613,11 +691,13 @@ if(!active){
   }
   const items=parseItems(body,{numeric:false});
   if(!items&&!newOrderIntent(p)&&!additional){
+    if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
   active=begin(false);
-  if(ongoing.length&&additional){active.additionalTo=latest.id;save();}
+  if(ongoing.length&&additional)active.additionalTo=latest.id;
+  trackDraft(active);save();
   if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}
   else await reply(welcome);
   return true;
@@ -738,7 +818,7 @@ return {
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),
- async tick(s,getSocket=()=>s){await serial(()=>expireHuman(s,getSocket));await smart.drain(getSocket);},
+ async tick(s,getSocket=()=>s){await serial(async()=>{await expireHuman(s,getSocket);await expireDrafts(s,getSocket);});await smart.drain(getSocket);},
  handle:(m,s,body)=>serial(()=>handle(m,s,body))
 };}
 module.exports={createPOS,receipt,parseItems,money,preparePrinter,startUsbMonitor};
