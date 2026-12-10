@@ -1,0 +1,4 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {createAlertStore}=require('../emergency-alert-store');
+(async()=>{const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tars-alert-'));try{const a=await createAlertStore(dir),b=await createAlertStore(dir);const results=await Promise.all(Array.from({length:100},(_,i)=>(i%2?a:b).reserve('same')));assert.equal(results.filter(Boolean).length,1);await a.finish('same','sent');assert.equal(await (await createAlertStore(dir)).reserve('same'),false);assert.equal(await a.reserve('other'),true);await a.release('other');assert.equal(await b.reserve('other'),true);assert.equal(await a.reserve('other'),false);console.log('PASS persistent alert store');}finally{await fs.rm(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});
