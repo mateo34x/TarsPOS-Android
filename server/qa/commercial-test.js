@@ -398,3 +398,80 @@ test('Cliente con pedido activo: identidad LID/teléfono, cortesía, cambio y co
   await f.customerMessage(pos,other,'una personal');
   assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
 });
+
+test('Tras recoger, agradecimientos, despedidas y negativa no abren otra solicitud',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});await pickup(f,pos);
+ const id=Object.values(f.read().orders)[0].id;
+ await pos.appAction(f.socket,{action:'state',id,expected:'preparing',revision:0,value:'dispatched'},false,'admin');
+ await pos.appAction(f.socket,{action:'state',id,expected:'dispatched',revision:1,value:'delivered'},false,'admin');
+ const saved=f.read();
+ for(const [message,expected] of [
+  ['Gracias hasta luego',/gracias por elegir/i],['No nada gracia',/entendido/i],
+  ['Okey gracias',/gracias/i],['Gracias estaba delicioso',/disfrutado/i],['Hola',/disfrutado/i]
+ ]){
+  const count=f.messages.length;
+  await f.customerMessage(pos,customer,message);
+  assert.equal(f.messages.length,count+1,message);
+  assert.match(f.messages.at(-1).text,expected);
+  assert.doesNotMatch(f.messages.at(-1).text,/Nuestro menú|En qué podemos ayudarte/i);
+  assert.equal(f.read().next,saved.next);assert.deepEqual(f.read().orders,saved.orders);
+ }
+ await f.customerMessage(pos,customer,'Quiero otro arroz');
+ assert.equal(f.read().next,saved.next+1);
+});
+
+test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras aviso confirmado',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'quiero hacer un pedido');
+ const id=f.read().active[customer],db=f.read();
+ db.draftTimers[id].at=Date.now()-601000;f.write(db);
+ const restarted=f.make(),before=f.messages.length;
+ await restarted.tick(f.socket);
+ assert.equal(f.messages.length,before+1);assert.match(f.messages.at(-1).text,/Aún deseas continuar/);
+ assert.equal(f.read().draftTimers[id].state,'sent');
+ await restarted.tick(f.socket);assert.equal(f.messages.length,before+1);
+ const after=f.read();after.draftTimers[id].sentAt=Date.now()-601000;f.write(after);
+ const again=f.make();await again.tick(f.socket);
+ assert.equal(f.read().orders[id].stage,'cancelled');
+ assert.equal(f.read().orders[id].cancelReason,'inactivity');
+ assert.equal(f.read().active[customer],undefined);
+ assert.match(f.messages.at(-1).text,/falta de respuesta/);
+ await again.tick(f.socket);assert.equal(f.messages.length,before+2);
+ assert.equal(f.prints(),0);
+});
+
+test('Respuesta a recordatorio no confirma venta; negativa explícita cierra solicitud',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ for(const message of ['una personal','finalizar','Cliente QA','3000000001','recoger','sí','efectivo'])
+  await f.customerMessage(pos,customer,message);
+ const db=f.read(),id=db.active[customer];
+ assert.equal(db.orders[id].stage,'confirm');
+ db.draftTimers[id]={at:Date.now()-601000,state:'sent',sentAt:Date.now()};f.write(db);
+ const restarted=f.make();
+ await f.customerMessage(restarted,customer,'sí');
+ assert.equal(f.read().orders[id].stage,'confirm');assert.equal(f.prints(),0);
+ await f.customerMessage(restarted,customer,'No nada gracia');
+ assert.equal(f.read().orders[id].stage,'cancelled');assert.equal(f.prints(),0);
+ assert.match(f.messages.at(-1).text,/cerramos tu solicitud/i);
+});
+
+test('Inactividad no cancela pagos, cotizaciones, pedidos confirmados ni atención humana',async t=>{
+ const f=fixture(t),now=Date.now(),orders={},active={},draftTimers={},humanChats={};
+ const stages=['proof','verify_transfer','quote','confirmed','cart','items'];
+ for(let i=0;i<stages.length;i++){
+  const id=String(i+1).padStart(4,'0'),chat=String(10000000010+i)+'@lid';
+  orders[id]={id,chat,test:false,stage:stages[i],items:[],createdAt:now-2000000};
+  if(stages[i]==='proof'||stages[i]==='verify_transfer')orders[id].payment='transfer';
+  if(stages[i]==='verify_transfer')orders[id].proof={id:'proof'};
+  if(stages[i]==='confirmed')orders[id].fulfillment='preparing';else active[chat]=id;
+  if(stages[i]==='cart')humanChats[chat]={order:id,by:'app:admin',token:'human',at:now};
+  draftTimers[id]={at:now-2000000,state:i===5?'uncertain':'sent',sentAt:now-1000000};
+ }
+ f.write({enabled:true,next:7,orders,active,seen:[],draftTimers,humanChats});
+ await f.make().tick(f.socket);
+ assert.deepEqual(Object.values(f.read().orders).map(o=>o.stage),stages);
+ assert.equal(f.messages.length,0);
+});
