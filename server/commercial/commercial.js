@@ -564,7 +564,15 @@ const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
 const latest=ongoing[0]||confirmed[0];
 const additional=additionalOrderIntent(p);
 const changes=changeOrderIntent(p);
-const emptyDraft=active&&active.stage==='items'&&!active.items?.length;
+const emptyDraft=active&&active.stage==='items'&&!active.items?.length&&!active.additionalTo;
+if(alias&&matches.length){
+ let learned=false;
+ for(const o of matches){
+  if(!o.whatsappAlias&&individualJid(o.chat)===individualJid(chat)){o.whatsappAlias=alias;learned=true;}
+  else if(!o.whatsappAlias&&individualJid(o.chat)===alias){o.whatsappAlias=individualJid(chat);learned=true;}
+ }
+ if(learned)save();
+}
 const statusText=()=>ongoing.map(o=>'Tu pedido #'+o.id+': '+status(o)+'.'+queueText(o)).join('\n\n');
 if(!own&&!service().open){
   const protectedPayment=active&&['proof','verify_transfer'].includes(active.stage);
@@ -592,7 +600,7 @@ if(!own&&ongoing.length&&(!active||emptyDraft)){
    await reply(statusText()+'\nSi deseas otro pedido, escribe «Quiero otro arroz». Si deseas cambiar tu orden, escribe «Quiero modificar mi pedido».');return true;
  }
  // Reuse an existing empty draft rather than creating another; never alter the confirmed order.
- if(active){const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else await reply(menu);return true;}
+ if(active){active.additionalTo=latest.id;const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else{save();await reply(menu);}return true;}
 }
 if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
@@ -609,6 +617,7 @@ if(!active){
     return true;
   }
   active=begin(false);
+  if(ongoing.length&&additional){active.additionalTo=latest.id;save();}
   if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}
   else await reply(welcome);
   return true;
