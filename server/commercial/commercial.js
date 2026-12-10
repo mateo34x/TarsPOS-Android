@@ -46,6 +46,16 @@ function money(s){let v=norm(s).replace(/^\$\s*/,'').replace(/\bpesos\b/g,'').tr
 function msgContent(m){let x=m.message||{};for(let i=0;i<5;i++){const y=x.ephemeralMessage?.message||x.documentWithCaptionMessage?.message;if(!y)break;x=y;}return x;}
 function customerContent(m){const c=msgContent(m);const fields=['conversation','extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage','locationMessage','liveLocationMessage','contactMessage','contactsArrayMessage'];if(!fields.some(k=>c[k]!=null))return null;return String(c.conversation??c.extendedTextMessage?.text??c.imageMessage?.caption??c.videoMessage?.caption??c.documentMessage?.caption??'');}
 function jidNorm(s){return String(s||'').replace(/:\d+@/,'@');}
+// Compare only WhatsApp identities supplied by the transport, never recipient names or manually entered phones.
+function sameCustomer(order,chat,alias){
+ const primary=individualJid(chat),alternate=individualJid(alias),stored=individualJid(order?.chat),storedAlias=individualJid(order?.whatsappAlias);
+ if(!primary||!stored||!order||order.test|| (order.source&&order.source!=='whatsapp'))return false;
+ if(stored===primary)return true;
+ if(stored===alternate)return !storedAlias||storedAlias===primary;
+ return storedAlias===primary&&(!alternate||alternate===stored);
+}
+const changeOrderIntent=t=>/^(?:(?:quiero|quisiera|necesito|deseo|puedo|podria|me gustaria|puedo pedir|quisiera pedir) )?(?:cambiar|modificar|corregir|ajustar|agregar|anadir|sumar|quitar)(?: .+)?$/.test(t);
+const additionalOrderIntent=t=>/^(?:(?:hola|buenas) )?(?:(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podria|me das|me regalas|dame) )?(?:(?:pedir|comprar|hacer|realizar) )?(?:otro|otra|otros|otras|un nuevo|una nueva|nuevo|nueva) (?:pedido|arroz(?: paisa| chino)?|personal(?:es)?|media(?:s)?|grande(?:s)?|porcion(?:es)?)(?: (?:personal|media|grande|por favor|adicional))*$/.test(t);
 function receipt(o,copy=false){
   // JAVA_FX_RECEIPT_V1: layout inspired by Print_Ex and actualizarProductosArea.
   const parts=[];
@@ -493,15 +503,20 @@ async function expireHuman(s,getSocket){
 async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finishHuman(s,o.chat,'finalización manual');return;}const existing=humanChats()[o.chat];if(existing&&existing.by!=='customer'&&existing.by!==who)return;if(existing&&pause)return;
  const customerRequested=who==='customer'&&inbound?.fromMe===false;
  const h={createdAt:Date.now(),at:Date.now(),by:who,order:o.id,token:humanToken(),messages:[...(db.inboxArchive?.[archiveKey(o.chat,!!o.test)]?.messages||[])],customerRequested,
-  chatAlias:customerRequested?inboundAlias(inbound,o.chat):null};
+  chatAlias:customerRequested?(inboundAlias(inbound,o.chat)||individualJid(o.whatsappAlias)||((inboundAlias(inbound,inbound.remoteJid)===individualJid(o.chat))?individualJid(inbound.remoteJid):null)):null};
  if(customerRequested)inboxLog(h,'in',message||'Solicitud de atención humana',inbound.id);
  humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
 async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)return false;h.at=Date.now();inboxLog(h,"in",body||"[Archivo multimedia]",m.key?.id);save();if(db.adminGroup){await control(s,db.adminGroup,`💬 ${db.orders[h.order]?.test?'[PRUEBA] ':''}Cliente #${h.order}\n${body||'[Archivo multimedia: consultar chat original]'}\n${h.by==='customer'?'Cita con Sí para atender.':'Cita para responder o escribe Finalizar.'}`,{kind:'human',order:h.order,token:h.token});}return true;}
 function stagePrompt(o){if(!o)return menu;switch(o.stage){case 'items':return menu;case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu;}}
 const CLOSED_DEFAULT='¡Hola! 😊 Gracias por comunicarte con PAICHIN.\n\nHoy no tendremos servicio. Agradecemos tu comprensión y esperamos atenderte pronto. ❤️';
 function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||CLOSED_DEFAULT};}
-let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remoteJid;if(!chat)return false;if(chat.endsWith('@g.us'))return groupHandle(m,s,body);if(!(/@(?:s\.whatsapp\.net|lid)$/.test(chat)))return false;let own=!!m.key.fromMe;let selfIds=[s.user?.id,s.user?.lid].map(jidNorm).filter(Boolean);let self=[chat,m.key.remoteJidAlt].map(jidNorm).some(j=>selfIds.includes(j));let active=db.orders[db.active[chat]];let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanChats()[chat]&&!self){humanChats()[chat].at=Date.now();save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
-let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?chat+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!admin&&(!own||(own&&self&&active?.test&&db.orders[humanChats()[chat]?.order]?.test))&&await humanIncoming(m,s,chat,body))return true;const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
+let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remoteJid;if(!chat)return false;if(chat.endsWith('@g.us'))return groupHandle(m,s,body);if(!(/@(?:s\.whatsapp\.net|lid)$/.test(chat)))return false;let own=!!m.key.fromMe;let selfIds=[s.user?.id,s.user?.lid].map(jidNorm).filter(Boolean);let self=[chat,m.key.remoteJidAlt].map(jidNorm).some(j=>selfIds.includes(j));const alias=inboundAlias(m.key,chat);
+const matches=own?[]:Object.values(db.orders).filter(o=>sameCustomer(o,chat,alias));
+const drafts=matches.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
+let active=db.orders[db.active[chat]]||drafts.find(o=>o.chat===alias)||drafts[0];
+const humanKey=humanChats()[chat]?chat:(!own?Object.keys(humanChats()).find(k=>matches.some(o=>o.id===humanChats()[k].order)):undefined);
+let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanChats()[chat]&&!self){humanChats()[chat].at=Date.now();save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
+let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?chat+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!admin&&(!own||(own&&self&&active?.test&&db.orders[humanChats()[chat]?.order]?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia';
 async function payment(o){await offer(s,o);}
@@ -543,17 +558,42 @@ if(cmd==='!posprecio'){let fee=money(a.slice(2).join(' '));if(o.stage!=='quote'|
 if(cmd==='!pospago'){if(o.stage==='verify_transfer'&&o.proof){await verifyNew(s,o);await reply('Pago verificado.');return true;}if(o.stage!=='confirmed'||o.payment!=='transfer'||!o.proof){await reply('No hay transferencia pendiente en ese pedido.');return true;}if(!o.verified){o.verified=true;save();await send(o.chat,`✅ Pago del pedido #${o.id} verificado.`);}await reply('Pago marcado como verificado.');return true;}
 if(cmd==='!poshumano'||cmd==='!posretomar'){if(o.test){await reply('No aplica a pedidos de prueba.');return true;}await changeHuman(s,o,cmd==='!poshumano','owner');await reply(cmd==='!poshumano'?'Atención humana activa para #'+o.id:'Atención automática reanudada para #'+o.id);return true;}
 if(cmd==='!posreimprimir'){if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
-const p=phrase(body);const latest=Object.values(db.orders).filter(x=>x.chat===chat&&!x.test&&x.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0))[0];
+const p=phrase(body);
+const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
+const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
+const latest=ongoing[0]||confirmed[0];
+const additional=additionalOrderIntent(p);
+const changes=changeOrderIntent(p);
+const emptyDraft=active&&active.stage==='items'&&!active.items?.length;
+const statusText=()=>ongoing.map(o=>'Tu pedido #'+o.id+': '+status(o)+'.'+queueText(o)).join('\n\n');
 if(!own&&!service().open){
   const protectedPayment=active&&['proof','verify_transfer'].includes(active.stage);
   if(!protectedPayment){
     if(latest&&statusIntent(p)){await reply(service().message+'\n\nTu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest));return true;}
-    if(latest&&(cancelIntent(p)||humanIntent(p))){await reply(service().message+'\n\nUn encargado revisará tu pedido registrado.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
+    if(latest&&(cancelIntent(p)||humanIntent(p)||changes)){await reply(service().message+'\n\nUn encargado revisará tu pedido registrado.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
     await reply(service().message);return true;
   }
 }
-if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=active||latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
-if(statusIntent(p)){const target=active||latest;await reply(target?`Tu pedido #${target.id}: ${status(target)}.${queueText(target)} ${active?stagePrompt(active):''}`:'¡Hola! Todavía no tienes un pedido registrado.\n\n'+menu);return true;}
+if(humanIntent(p)){if(active?.test&&!db.adminGroup){await reply('[PRUEBA] Primero vincula el grupo administrativo con !posgrupo dentro del grupo.');return true;}const target=(emptyDraft&&ongoing.length?latest:active)||latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply((target.test?'[PRUEBA] ':'')+'Claro, un encargado continuará atendiéndote por este chat.');/* await notice(`🙋 Atención humana solicitada · #${target.id}\nCliente: ${target.recipientName||target.name}\nAbre su chat: ${chat.endsWith('@s.whatsapp.net')?'https://wa.me/'+chat.split('@')[0]:'Identificador WhatsApp: '+chat}\nPara reactivar el bot, usa !posretomar ${target.id} desde el chat propio de la cuenta vinculada.`); */ return true;}
+if(statusIntent(p)){
+ if(ongoing.length){await reply(statusText());return true;}
+ const target=active||latest;
+ await reply(target?'Tu pedido #'+target.id+': '+status(target)+'.'+queueText(target)+(active?' '+stagePrompt(active):''):'¡Hola! Todavía no tienes un pedido registrado.');return true;
+}
+if(!own&&ongoing.length&&(!active||emptyDraft)){
+ if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
+ if(acknowledgement(p)||!p)return true;
+ if(changes||cancelIntent(p)){
+   await changeHuman(s,latest,true,'customer',m.key,body);
+   await reply('Un encargado revisará tu solicitud de '+(cancelIntent(p)?'cancelación':'cambio')+' del pedido #'+latest.id+'. No hemos modificado tu pedido ni su valor.');
+   return true;
+ }
+ if(!additional){
+   await reply(statusText()+'\nSi deseas otro pedido, escribe «Quiero otro arroz». Si deseas cambiar tu orden, escribe «Quiero modificar mi pedido».');return true;
+ }
+ // Reuse an existing empty draft rather than creating another; never alter the confirmed order.
+ if(active){const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else await reply(menu);return true;}
+}
 if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);await notice(`⚠️ Solicitud de cancelación del pedido confirmado #${latest.id}. Revisar manualmente; no se canceló automáticamente.`);return true;}
   if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
@@ -564,7 +604,7 @@ if(!active){
     return true;
   }
   const items=parseItems(body,{numeric:false});
-  if(!items&&!newOrderIntent(p)){
+  if(!items&&!newOrderIntent(p)&&!additional){
     await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
@@ -574,7 +614,7 @@ if(!active){
   return true;
 }
 let o=active;
-if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
+if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
 if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.stage==='confirm'&&no(p))){if(o.stage==='verify_transfer'){await changeHuman(s,o,true,'customer',m.key,body);await reply('Un encargado revisará la cancelación y el pago contigo.');await notice(`⚠️ Solicitud de cancelación con comprobante pendiente #${o.id}. No se canceló automáticamente.`);return true;}o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');return true;}
 if(menuIntent(p)){await reply(menu+'\n\n'+(o.stage==='items'?'':stagePrompt(o)));return true;}
 if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
@@ -616,7 +656,7 @@ if(o.stage==='accept_total'){
 if(o.stage==='verify_transfer'){await reply('Estamos verificando tu transferencia. Te avisaremos cuando quede confirmada.');return true;}
 if(o.stage==='payment'){if(/^(?:1|(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:en |con )?efectivo|efectivo|en efectivo|contraentrega)$/.test(p)){o.payment='cash';o.stage=o.delivery==='delivery'?'cash':'confirm';save();await reply(o.stage==='cash'?'¿Con cuánto vas a pagar? Escribe el monto o exacto.':summary(o)+'\n¿Confirmas tu pedido? Responde sí o no.');}else if(/^(?:2|(?:(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:por |con |en )?)?(?:transferencia|nequi|daviplata|bancolombia)|por transferencia)$/.test(p)){o.payment='transfer';o.stage='proof';save();await reply(summary(o)+'\n'+(process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.')+'\nEnvía la foto o el PDF del comprobante para registrar el pedido.');}else await reply('Responde 1 para efectivo o 2 para transferencia.');return true;}
 if(o.stage==='cash'){let amount=t.replace(/^(?:pago con|pagare con|voy a pagar con|te pago con|tengo|con)\s+/,'');let val=/^(?:exacto|justo|lo justo|valor exacto)$/.test(amount)?total(o):money(amount);if(val===null){const mil=amount.match(/^(\d{1,3})\s*mil(?: pesos)?$/);if(mil)val=Number(mil[1])*1000;}if(val==null||val<total(o)){await reply(`Escribe un valor de al menos ${cop(total(o))}, o exacto.`);return true;}o.cash=val;o.stage='confirm';save();await reply(summary(o)+`\nPagas con: ${cop(val)}\nCambio: ${cop(val-total(o))}\n¿Confirmas? Responde sí o no.`);return true;}
-if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='cancelled';delete db.active[chat];save();await reply('Pedido cancelado.');}else await reply('Responde sí para confirmar o no para cancelar.');return true;}
+if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado.');}else await reply('Responde sí para confirmar o no para cancelar.');return true;}
 if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
 // TARS_ANDROID_V002: all writes use the same serial chain as WhatsApp.
 const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
