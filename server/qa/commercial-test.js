@@ -540,3 +540,90 @@ test('Respuesta manual de WhatsApp también detiene avisos pendientes',async t=>
  await restarted.tick(f.socket);
  assert.equal(f.messages.length,before);assert.equal(restarted.inboxList(false).length,1);
 });
+
+function assistedPayload(chat,draft,extra={}){
+ return {action:'takeOrder',id:chat.id,orderId:draft?.id||'',expected:draft?.stage||'',revision:draft?.stateRevision||0,
+  requestId:randomUUID(),items:[{i:2,q:1}],name:'Cliente QA',phone:'3000000001',delivery:'delivery',address:'Dirección QA, barrio prueba',fee:5000,payment:'cash',additional:false,...extra};
+}
+test('Pedido asistido desde Inbox reutiliza borrador, confirma por WhatsApp e imprime una sola vez',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ let chat=pos.inboxList(false)[0],draft=chat.draftOrder;
+ assert.ok(draft&&chat.canTakeOrder);assert.equal(draft.id,chat.order);
+ const payload=assistedPayload(chat,draft);
+ assert.equal((await req('inbox',payload)).status,409);
+ await req('inbox',{action:'claim',id:chat.id});
+ const before=f.read().next;
+ assert.equal((await req('inbox',payload)).status,200);
+ assert.equal(f.read().next,before);assert.equal(pos.inboxList(false).length,0);
+ assert.equal(f.read().orders[draft.id].stage,'accept_total');assert.equal(f.prints(),0);
+ assert.equal((await req('inbox',payload)).status,409);
+ assert.equal(f.read().next,before);
+ assert.ok(f.messages.some(m=>m.jid===customer&&m.text.includes('63.000')&&m.text.includes('Resumen')));
+ for(const msg of ['sí','efectivo','exacto','sí'])await f.customerMessage(pos,customer,msg);
+ const order=f.read().orders[draft.id];
+ assert.equal(order.stage,'confirmed');assert.equal(order.delivery,'delivery');assert.equal(order.deliveryFee,5000);
+ assert.equal(f.prints(),1);assert.equal(f.read().next,before);
+ const report=(await (await req('dashboard')).json());
+ assert.equal(report.whatsappSales,63000);assert.equal(report.posSales,0);
+});
+test('Pedido asistido de transferencia no se contabiliza sin comprobante verificado',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const chat=pos.inboxList(false)[0],draft=chat.draftOrder;
+ await req('inbox',{action:'claim',id:chat.id});
+ assert.equal((await req('inbox',assistedPayload(chat,draft,{delivery:'pickup',payment:'transfer'}))).status,200);
+ for(const msg of ['sí','transferencia'])await f.customerMessage(pos,customer,msg);
+ assert.equal(f.read().orders[draft.id].stage,'proof');assert.equal(f.prints(),0);
+ assert.equal((await (await req('dashboard')).json()).salesCount,0);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const protectedChat=pos.inboxList(false)[0];
+ assert.equal(protectedChat.canTakeOrder,false);
+ await req('inbox',{action:'claim',id:protectedChat.id});
+ assert.equal((await req('inbox',assistedPayload(protectedChat,protectedChat.draftOrder))).status,409);
+ assert.equal(f.read().orders[draft.id].stage,'proof');
+});
+test('Cambio de pedido en efectivo requiere código del cliente, cocina y cobro sin recibir',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});await pickup(f,pos);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const chat=pos.inboxList(false)[0],order=chat.activeOrder;
+ assert.ok(order.canModify);await req('inbox',{action:'claim',id:chat.id});
+ const propose={action:'proposeChange',id:chat.id,orderId:order.id,revision:order.stateRevision,items:[{i:1,q:1}],requestId:randomUUID(),kitchenConfirmed:true,cashUncollected:true};
+ assert.equal((await req('inbox',{...propose,cashUncollected:false})).status,409);
+ assert.equal((await req('inbox',propose)).status,200);
+ const p=pos.inboxList(false)[0].activeOrder.change;
+ assert.equal(p.state,'pending');assert.equal(f.prints(),1);
+ const apply={action:'applyChange',id:chat.id,orderId:order.id,revision:order.stateRevision,code:p.code,kitchenConfirmed:true,cashUncollected:true};
+ assert.equal((await req('inbox',apply)).status,409);
+ await f.customerMessage(pos,other,'CONFIRMO CAMBIO '+p.code);
+ assert.equal(pos.inboxList(false)[0].activeOrder.change.state,'pending');
+ await f.customerMessage(pos,customer,'CONFIRMO CAMBIO '+p.code);
+ assert.equal(pos.inboxList(false)[0].activeOrder.change.state,'accepted');
+ assert.equal((await req('inbox',apply)).status,200);
+ assert.equal((await req('inbox',apply)).status,409);
+ assert.equal(f.prints(),2);
+ const saved=f.read();assert.equal(Object.keys(saved.orders).length,1);assert.equal(saved.orders[order.id].stage,'confirmed');
+ assert.deepEqual(saved.orders[order.id].items,[{i:1,q:1}]);
+ assert.equal(saved.orders[order.id].changeHistory[0].oldTotal,22000);
+ assert.equal(saved.orders[order.id].changeHistory[0].newTotal,40000);
+ const dashboard=await (await req('dashboard')).json();assert.equal(dashboard.salesCount,1);assert.equal(dashboard.whatsappSales,40000);
+});
+test('Propuesta de cambio no modifica pedido despachado y no admite transferencias',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});await pickup(f,pos);
+ await f.customerMessage(pos,customer,'quiero hablar con un humano');
+ const chat=pos.inboxList(false)[0],o=chat.activeOrder;
+ await req('inbox',{action:'claim',id:chat.id});
+ const payload={action:'proposeChange',id:chat.id,orderId:o.id,revision:0,items:[{i:2,q:1}],requestId:randomUUID(),kitchenConfirmed:true,cashUncollected:true};
+ assert.equal((await req('inbox',payload)).status,200);
+ const code=pos.inboxList(false)[0].activeOrder.change.code;
+ await pos.appAction(f.socket,{action:'state',id:o.id,expected:'preparing',revision:0,value:'dispatched'},false,'admin');
+ await f.customerMessage(pos,customer,'CONFIRMO CAMBIO '+code);
+ assert.equal((await req('inbox',{...payload,action:'applyChange',revision:1,code})).status,409);
+ assert.deepEqual(f.read().orders[o.id].items,[{i:0,q:1}]);
+ const d=f.read();d.orders[o.id].fulfillment='preparing';d.orders[o.id].payment='transfer';d.orders[o.id].verified=true;f.write(d);
+ const restarted=f.make();assert.equal(restarted.inboxList(false)[0].activeOrder.canModify,false);
+});
