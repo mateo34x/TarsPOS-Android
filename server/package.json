@@ -1,0 +1,10 @@
+{
+  "name": "tars-pos-server-qa",
+  "private": true,
+  "dependencies": {
+    "ws": "8.21.0"
+  },
+  "scripts": {
+    "test": "node qa/session-guard-test.js && node qa/reconnect-policy-test.js && node qa/emergency-alert-test.js && node qa/emergency-alert-store-test.js && node qa/emergency-alert-adapter-test.js && node --test qa/commercial-test.js"
+  }
+}

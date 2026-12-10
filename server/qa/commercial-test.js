@@ -1,0 +1,247 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {randomUUID,createHash} = require('node:crypto');
+const {once} = require('node:events');
+const {performance,monitorEventLoopDelay} = require('node:perf_hooks');
+const {createPOS} = require('../commercial/commercial');
+const {start} = require('../commercial/app-api');
+const access = require('../commercial/access');
+const {inspect,restore} = require('../commercial/recovery-store');
+
+const customer = '10000000001@lid';
+const other = '10000000002@lid';
+const owner = '10000000003@s.whatsapp.net';
+const administrator = '10000000004@s.whatsapp.net';
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'tars-commercial-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'orders.json');
+  const messages=[];
+  let prints=0;
+  const socket={user:{id:owner},async sendMessage(jid,{text}) {
+    messages.push({jid,text});
+    return {key:{id:randomUUID()}};
+  }};
+  const options={dir:root,print:async()=>{prints++;},quote:async()=>null};
+  const read=()=>JSON.parse(fs.readFileSync(file,'utf8'));
+  const write=db=>fs.writeFileSync(file,JSON.stringify(db),{mode:0o600});
+  const make=()=>createPOS(options);
+  const customerMessage=(pos,jid,text,id=randomUUID())=>pos.handle({
+    key:{remoteJid:jid,fromMe:false,id},message:{conversation:text},messageTimestamp:Math.floor(Date.now()/1000)
+  },socket,text);
+  return {root,file,read,write,make,socket,messages,prints:()=>prints,customerMessage};
+}
+
+async function pickup(f,pos,jid=customer) {
+  for(const message of ['una personal','finalizar','Cliente QA','3000000001','recoger','sí','efectivo','sí']) {
+    await f.customerMessage(pos,jid,message);
+  }
+}
+
+async function api(t,f,getSocket) {
+  const pos=f.make(),token=access.issue(f.root,'principal');
+  const server=start({commercial:pos,getSocket,root:f.root,port:0});
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  await once(server,'listening');
+  const origin='127.0.0.1:'+server.address().port;
+  function req(route,body,mode='real',key=token,headers={}) {
+    return fetch('http://'+origin+'/api/'+route+(mode?'?mode='+mode:''),{
+      method:body===undefined?'GET':'POST',
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',...headers},
+      body:body===undefined?undefined:JSON.stringify(body)
+    });
+  }
+  return {pos,token,req,origin};
+}
+
+test('WhatsApp real simulado → Pedidos e Inbox → outbox y reconexión',async t=>{
+  const f=fixture(t);
+  let current;
+  const {pos,req}=await api(t,f,()=>current);
+  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
+  await pickup(f,pos);
+  assert.equal(f.prints(),1);
+  const dashboard=await req('dashboard');
+  const snapshot=await dashboard.json();
+  assert.equal(snapshot.salesCount,1);
+  assert.equal(snapshot.sales,22000);
+  assert.equal(snapshot.report.units[0],1);
+  assert.equal((await req('dashboard',undefined,'real',undefined,{'If-None-Match':dashboard.headers.get('etag')})).status,304);
+  const order=snapshot.orders[0];
+  assert.equal(order.stage,'confirmed');
+  await f.customerMessage(pos,customer,'quiero hablar con un humano');
+  const [inbox]=(await (await req('inbox')).json()).conversations;
+  assert.equal(inbox.assigned,'customer');
+  assert.equal(inbox.activeOrder.id,order.id);
+  const fromInbox={action:'orderState',id:inbox.id,orderId:order.id,expected:'preparing',revision:0,next:'dispatched'};
+  const fromOrders={action:'state',id:order.id,expected:'preparing',revision:0,value:'dispatched'};
+  const wrong={...fromInbox,orderId:'999999'};
+  assert.equal((await req('inbox',wrong)).status,409);
+  assert.equal((await req('inbox',fromInbox,'test')).status,409);
+  assert.equal((await req('action',{...fromOrders,value:'delivered'})).status,409);
+  const before=f.messages.length;
+  const updates=await Promise.all([req('inbox',fromInbox),req('action',fromOrders)]);
+  assert.deepEqual(updates.map(r=>r.status),[200,200]);
+  assert.equal(f.messages.length,before);
+  assert.equal(Object.values(f.read().orderNotices).length,1);
+  assert.equal(f.read().orders[order.id].appHistory.length,1);
+  const restarted=f.make();
+  current=f.socket;
+  await Promise.all(Array.from({length:8},()=>restarted.tick(f.socket,()=>current)));
+  const notices=f.messages.slice(before);
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].jid,customer);
+  assert.match(notices[0].text,/listo para recoger/);
+  const [updated]=restarted.inboxList(false);
+  assert.equal(updated.assigned,'customer');
+  assert.equal(updated.activeOrder.fulfillment,'dispatched');
+  assert.equal(updated.messages.filter(m=>m.text===notices[0].text).length,1);
+  assert.equal(restarted.appPage({test:false,online:true}).salesCount,1);
+  assert.equal(restarted.inboxList(true).length,0);
+  await f.make().tick(f.socket);
+  assert.equal(f.messages.length,before+1);
+});
+
+test('Ambigüedad, contactos ajenos, pedidos de caja y recuperación incierta',async t=>{
+  const f=fixture(t);
+  const now=Date.now();
+  const order=(id,chat,extra={})=>({id,chat,test:false,delivery:'delivery',fulfillment:'preparing',
+    stage:'confirmed',items:[{i:0,q:1}],payment:'cash',confirmedAt:now,createdAt:now,...extra});
+  f.write({enabled:true,next:8,orders:{
+    '0001':order('0001',customer),'0002':order('0002',customer),'0003':order('0003',other),
+    '0004':order('0004',customer,{source:'pos',delivery:'pickup'}),
+    '0005':order('0005','10000000005@g.us'),
+    '0006':order('0006',other,{source:'pos',whatsappRecipient:{jid:other,verified:true,consent:false}}),
+    '0007':order('0007',other,{source:'pos',whatsappRecipient:{jid:other,verified:true,consent:true}})
+  },active:{},seen:[],humanChats:{[customer]:{order:'0001',token:'same',by:'app:another',at:now}}});
+  const pos=f.make();
+  assert.equal(pos.inboxList(false)[0].multipleOrders,true);
+  assert.equal(pos.inboxList(false)[0].activeOrder,null);
+  await assert.rejects(pos.inboxAction(f.socket,{action:'claim',id:'same'},false,'admin'),/otro encargado/);
+  await assert.rejects(pos.inboxAction(f.socket,{action:'orderState',id:'same',orderId:'0003',expected:'preparing',revision:0,next:'dispatched'},false,'admin'),/pedido exacto/);
+  const move=(id,value)=>pos.appAction(undefined,{action:'state',id,expected:'preparing',revision:0,value},false,'admin');
+  assert.match(await move('0002','cancelled'),/confirmado/);
+  const [unique]=pos.inboxList(false);
+  assert.equal(unique.activeOrder.id,'0001');
+  await pos.inboxAction(undefined,{action:'orderState',id:'same',orderId:'0001',expected:'preparing',revision:0,next:'dispatched'},false,'admin');
+  assert.equal(pos.inboxList(false)[0].assigned,'app:another');
+  for(const id of ['0004','0005','0006','0007']) await move(id,'dispatched');
+  const db=f.read();
+  assert.deepEqual(Object.values(db.orderNotices).map(n=>n.orderId),['0002','0001','0007']);
+  Object.values(db.orderNotices)[0].status='sending';
+  f.write(db);
+  const restarted=f.make();
+  const failure={...f.socket,async sendMessage(){throw Error('simulated lost provider response');}};
+  await restarted.tick(failure);
+  await f.make().tick(f.socket);
+  assert.equal(f.messages.length,0);
+  assert.deepEqual(Object.values(f.read().orderNotices).map(n=>n.status),['uncertain','uncertain','uncertain']);
+  assert.equal(inspect(f.file).primary.valid,true);
+  fs.writeFileSync(f.file,'{');
+  assert.throws(()=>f.make(),/Base principal no disponible/);
+  assert.equal(restore(f.file).primary.valid,true);
+});
+
+test('HTTP y WebSocket autenticados, revocación, TEST y panel de alerta',async t=>{
+  const {WebSocket}=require('ws');
+  const f=fixture(t);
+  const {req,origin,token,pos}=await api(t,f,()=>f.socket);
+  assert.equal((await req('dashboard',undefined,null)).status,400);
+  assert.equal((await req('action',{action:'create'},'real','invalid')).status,401);
+  const accessPath=path.join(f.root,'.tars-app-admins.json');
+  const accessData=JSON.parse(fs.readFileSync(accessPath));
+  const disabled='a'.repeat(64);
+  accessData.disabled={role:'disabled',digest:createHash('sha256').update(disabled).digest('hex')};
+  fs.writeFileSync(accessPath,JSON.stringify(accessData),{mode:0o600});
+  assert.equal((await req('inbox',undefined,'real',disabled)).status,403);
+  assert.equal((await req('action',{action:'enabled',value:true},'test')).status,409);
+  assert.equal((await req('emergency-alert',{enabled:true,waitSeconds:60},'test')).status,400);
+  assert.equal((await req('emergency-alert',{enabled:true,waitSeconds:60})).status,409);
+  const ws=new WebSocket('ws://'+origin+'/api/inbox/ws?mode=real',{headers:{Authorization:'Bearer '+token}});
+  t.after(()=>ws.terminate());
+  const [first]=await once(ws,'message');
+  assert.deepEqual(JSON.parse(first),{conversations:[],online:true});
+  for(let attempt=0;attempt<20&&!pos.emergencyStatus().inboxConnected;attempt++) {
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(pos.emergencyStatus().inboxConnected,true);
+  access.revoke(f.root,'principal');
+  assert.equal(pos.emergencyStatus().inboxConnected,false);
+  assert.equal((await req('inbox')).status,401);
+  await once(ws,'close');
+});
+
+test('Emergencia se reserva una vez, ignora TEST y respeta el contacto autenticado',async t=>{
+  const f=fixture(t),now=Date.now();
+  const previous=process.env.TARS_INBOX_ALERT_JID;
+  process.env.TARS_INBOX_ALERT_JID=administrator;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.TARS_INBOX_ALERT_JID;
+    else process.env.TARS_INBOX_ALERT_JID=previous;
+  });
+  const orders={},humanChats={};
+  for(const [i,chat] of [customer,other,administrator,owner].entries()){
+    const id=String(i+1).padStart(4,'0');
+    orders[id]={id,chat,test:i===1,stage:'items',items:[]};
+    humanChats[chat]={order:id,token:id,by:'customer',customerRequested:true,createdAt:now-70000,at:now-70000};
+  }
+  f.write({enabled:true,next:5,orders,active:{},seen:[],humanChats});
+  const pos=f.make();
+  assert.equal(pos.emergencyStatus().enabled,false);
+  await pos.updateEmergency({enabled:true,waitSeconds:60});
+  let authorized=true;
+  pos.inboxContact(false,'admin',()=>authorized);
+  await pos.tick(f.socket);
+  assert.equal(f.messages.length,0);
+  authorized=false;
+  pos.inboxContact(true,'test',()=>true);
+  await Promise.all(Array.from({length:8},()=>pos.tick(f.socket)));
+  assert.equal(f.messages.length,1);
+  assert.equal(f.messages[0].jid,administrator);
+  assert.doesNotMatch(f.messages[0].text,/#|Cliente/);
+  await f.make().tick(f.socket);
+  assert.equal(f.messages.length,1);
+});
+
+test('Estrés HTTP aislado: 25, 50 y 100 ventas simuladas; 8 clientes concurrentes',async t=>{
+  const f=fixture(t);
+  const {req}=await api(t,f,()=>null);
+  const delays=monitorEventLoopDelay({resolution:10});
+  delays.enable();
+  let total=0;
+  for(const operations of [25,50,100]){
+    delays.reset();
+    const cpu=process.cpuUsage(), latency=[];
+    let next=0;
+    await Promise.all(Array.from({length:8},async()=>{
+      while(next++<operations){
+        const a={action:'create',requestId:randomUUID(),items:[{i:0,q:1}],payment:'cash',cash:22000};
+        const begin=performance.now();
+        const response=await req('action',a,'test');
+        assert.equal(response.status,200);
+        await response.json();
+        latency.push(performance.now()-begin);
+        assert.equal((await req('action',a,'test')).status,200);
+      }
+    }));
+    total+=operations;
+    latency.sort((a,b)=>a-b);
+    const pct=p=>Number(latency[Math.ceil(latency.length*p)-1].toFixed(2));
+    const usage=process.cpuUsage(cpu);
+    console.log(JSON.stringify({operations,concurrency:8,p50Ms:pct(.5),p95Ms:pct(.95),p99Ms:pct(.99),
+      cpuMs:(usage.user+usage.system)/1000,rssMiB:Math.round(process.memoryUsage().rss/1048576),
+      maxEventLoopMs:Number((delays.max/1e6).toFixed(2)),errors:0}));
+    assert.equal((await (await req('dashboard',undefined,'test')).json()).salesCount,total);
+    assert.equal((await (await req('dashboard')).json()).salesCount,0);
+  }
+  delays.disable();
+  assert.equal(f.prints(),0);
+  assert.equal(Object.keys(f.read().orders).length,total);
+  assert.equal(f.messages.length,0);
+});

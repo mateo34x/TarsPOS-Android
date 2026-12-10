@@ -1,0 +1,9 @@
+.gradle/
+**/build/
+local.properties
+node_modules/
+.env
+.env.*
+.tars-app-admins.json
+baileys_auth*/
+data-pos/

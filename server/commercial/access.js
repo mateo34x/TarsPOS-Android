@@ -1,0 +1,12 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const file=root=>path.join(root,'.tars-app-admins.json');
+const hash=t=>crypto.createHash('sha256').update(t).digest('hex');
+function read(root){if(!fs.existsSync(file(root)))return {};const d=JSON.parse(fs.readFileSync(file(root),'utf8'));if(!d||Array.isArray(d)||typeof d!=='object'||Object.entries(d).some(([n,v])=>!valid(n)||!v||!(/^[a-f0-9]{64}$/).test(v.digest)))throw Error('Registro de acceso inválido');return d;}
+function valid(n){return typeof n==='string'&&/^[a-zA-Z0-9_-]{1,40}$/.test(n)&&!['__proto__','constructor','prototype'].includes(n);}
+function save(root,d){const tmp=file(root)+'.'+crypto.randomBytes(8).toString('hex');let fd;try{fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,JSON.stringify(d,null,2));fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(tmp,file(root));}finally{if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp)}catch(e){if(e.code!=='ENOENT')throw e;}}}
+function issue(root,name){if(!valid(name))throw Error('Nombre inválido');const d=read(root),token=crypto.randomBytes(32).toString('hex');d[name]={digest:hash(token),createdAt:Date.now()};save(root,d);return token;}
+function revoke(root,name){if(!valid(name))throw Error('Nombre inválido');const d=read(root);if(!Object.hasOwn(d,name))return false;delete d[name];save(root,d);return true;}
+function identify(root,authorization){if(typeof authorization!=='string'||!/^Bearer [a-f0-9]{64}$/.test(authorization))return null;const digest=Buffer.from(hash(authorization.slice(7)),'hex');for(const [name,v] of Object.entries(read(root)))if(crypto.timingSafeEqual(digest,Buffer.from(v.digest,'hex')))return {name,role:v.role??'admin'};return null;}
+module.exports={issue,revoke,identify,read};
+if(require.main===module){try{const [cmd,root,name]=process.argv.slice(2);if(!root||!['crear','revocar','listar'].includes(cmd))throw Error('Uso: node access.js crear|revocar|listar /ruta/entorno [nombre]');const p=path.resolve(root);if(!fs.statSync(p).isDirectory())throw Error('Carpeta inválida');if(cmd==='crear'){console.log('Clave individual (no compartir ni enviar al chat):\n'+issue(p,name));}else if(cmd==='revocar')console.log(revoke(p,name)?'Revocada':'No existe');else console.log(Object.keys(read(p)).join('\n')||'Sin administradores');}catch(e){console.error(e.message);process.exitCode=1;}}

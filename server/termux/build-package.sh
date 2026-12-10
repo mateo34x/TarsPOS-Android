@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+output="$(realpath -m "${1:?Indica el archivo .tar.gz de destino}")"
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+stage="$temp/TARS-POS-servidor-1.0.0-rc.1"
+mkdir -p "$stage/overlay" "$stage/deps"
+for name in access app-api auth-store commercial emergency-alert index read-model reconnect-policy recovery-store session-guard smart-orders; do
+ cp "$here/../commercial/$name.js" "$stage/overlay/"
+done
+cp "$here/../package.json" "$here/../package-lock.json" "$stage/deps/"
+cp "$here"/{README.md,preflight.sh,backup.sh,apply-overlay.sh,rollback-code.sh,start.sh} "$stage/"
+(
+ cd "$stage"
+ find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$temp/SHA256SUMS"
+ mv "$temp/SHA256SUMS" .
+)
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$temp" -cf - "${stage##*/}" | gzip -n > "$output"
