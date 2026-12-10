@@ -134,8 +134,12 @@ test('Domicilio comercial, respuesta de Inbox y regreso al bot',async t=>{
   assert.equal((await req('inbox',reply)).status,200);
   assert.equal((await req('inbox',{...reply,text:'Otra respuesta'})).status,409);
   assert.equal(f.messages.filter(m=>m.text===reply.text).length,1);
+  const beforeClose=f.messages.length;
+  const savedOrder=f.read().orders[order.id];
   assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
   assert.equal(pos.inboxList(false).length,0);
+  assert.equal(f.messages.slice(beforeClose).filter(m=>m.jid===customer).length,0);
+  assert.deepEqual(f.read().orders[order.id],savedOrder);
   await f.customerMessage(pos,customer,'cómo va mi pedido');
   assert.match(f.messages.at(-1).text,/despachado/i);
   const report=(await (await req('dashboard')).json()).report;
@@ -298,4 +302,24 @@ test('Estrés HTTP aislado: 25, 50 y 100 ventas simuladas; 8 clientes concurrent
   assert.equal(f.prints(),0);
   assert.equal(Object.keys(f.read().orders).length,total);
   assert.equal(f.messages.length,0);
+});
+
+test('Retomar atención con carrito pendiente sin mensajes automáticos',async t=>{
+  const f=fixture(t);
+  const {pos,req}=await api(t,f,()=>f.socket);
+  await req('action',{action:'enabled',value:true});
+  await f.customerMessage(pos,customer,'una personal');
+  await f.customerMessage(pos,customer,'quiero hablar con un humano');
+  const [chat]=pos.inboxList(false);
+  const before=f.read(), id=before.active[customer];
+  assert.equal(before.orders[id].stage,'cart');
+  assert.equal((await req('inbox',{action:'claim',id:chat.id})).status,200);
+  const count=f.messages.length;
+  assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
+  assert.equal(f.messages.slice(count).filter(m=>m.jid===customer).length,0);
+  assert.deepEqual(f.read().orders[id],before.orders[id]);
+  assert.equal(f.read().active[customer],id);
+  await f.customerMessage(pos,customer,'finalizar');
+  assert.equal(f.read().orders[id].stage,'recipient_name');
+  assert.match(f.messages.at(-1).text,/nombre/i);
 });
