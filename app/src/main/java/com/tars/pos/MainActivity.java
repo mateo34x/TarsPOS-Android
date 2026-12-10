@@ -144,10 +144,15 @@ public class MainActivity extends AppCompatActivity {
  body.removeAllViews();section("Inbox");button(body,"Actualizar conversaciones",()->openInbox());
  EditText search=new TextInputEditText(this);search.setSingleLine(true);body.addView(field("Buscar conversación",search));
  Spinner filters=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"Todas","Pendientes","Asignadas"});choices.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);filters.setAdapter(choices);body.addView(filters,new LinearLayout.LayoutParams(-1,dp(48)));
- LinearLayout list=vertical();body.addView(list);Runnable redraw=()->renderInboxCards(list,a,search.getText().toString(),filters.getSelectedItemPosition());
+ LinearLayout list=vertical();body.addView(list);final JSONArray[] snapshot={a};Runnable redraw=()->renderInboxCards(list,snapshot[0],search.getText().toString(),filters.getSelectedItemPosition());
  search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence x,int st,int count,int after){}public void onTextChanged(CharSequence x,int st,int before,int count){redraw.run();}public void afterTextChanged(android.text.Editable x){}});
  filters.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){redraw.run();}public void onNothingSelected(android.widget.AdapterView<?> parent){}});
- redraw.run();button(body,"Configuración de Inbox",()->render());
+ redraw.run();button(body,"Configuración de Inbox",()->render());pollInboxList(list,snapshot,redraw);
+ }
+ void pollInboxList(LinearLayout list,JSONArray[] snapshot,Runnable redraw){
+ final String k=token,h=serverHost;final boolean mode=test;
+ Runnable poll=new Runnable(){boolean valid(){return !isFinishing()&&!isDestroyed()&&"Inbox".equals(tab)&&list.getParent()==body&&k.equals(token)&&h.equals(serverHost)&&mode==test;}public void run(){if(!valid())return;if(!active||inboxBusy||inboxChatDialog!=null){timer.postDelayed(this,5000);return;}new Thread(()->{JSONArray next=null;try{next=request("inbox",null,k,mode).optJSONArray("conversations");}catch(Exception ignored){}final JSONArray result=next;runOnUiThread(()->{if(!valid())return;if(result!=null&&inboxChatDialog==null&&!String.valueOf(result).equals(String.valueOf(snapshot[0]))){int y=scroll.getScrollY();snapshot[0]=result;redraw.run();scroll.post(()->{if(valid())scroll.scrollTo(0,y);});}timer.postDelayed(this,5000);});}).start();}};
+ timer.postDelayed(poll,5000);
  }
  void renderInboxCards(LinearLayout list,JSONArray a,String query,int filter){
  list.removeAllViews();
