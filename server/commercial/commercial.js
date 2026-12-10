@@ -286,7 +286,7 @@ async function expireDrafts(s,getSocket){
    delete draftTimers()[id];save();continue;
   }
   if(draftHasHuman(o))continue;
-  const jid=individualJid(o.chat),own=[s.user?.id,s.user?.lid].map(individualJid);
+  const jid=individualJid(o.chat),own=[s.user?.id,s.user?.lid].map(individualJid).filter(Boolean);
   if(!jid||own.includes(jid)||own.includes(o.whatsappAlias))continue;
   if(timer.state==='sending'){timer.state='uncertain';save();continue;}
   if(timer.state==='uncertain')continue;
