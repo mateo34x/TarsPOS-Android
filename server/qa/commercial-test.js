@@ -109,6 +109,41 @@ test('WhatsApp real simulado → Pedidos e Inbox → outbox y reconexión',async
   assert.equal(f.messages.length,before+1);
 });
 
+test('Domicilio comercial, respuesta de Inbox y regreso al bot',async t=>{
+  const f=fixture(t);
+  const {pos,req}=await api(t,f,()=>f.socket);
+  const command=body=>req('action',body);
+  await command({action:'enabled',value:true});
+  for(const message of ['dos personales','finalizar','Cliente QA','3000000001','domicilio',
+     'Dirección QA, barrio de prueba','sin ubicacion'])await f.customerMessage(pos,customer,message);
+  const [order]=(await (await req('dashboard')).json()).orders;
+  assert.equal(order.stage,'quote');
+  assert.equal((await command({action:'quote',id:order.id,expected:'quote',value:6000})).status,200);
+  for(const message of ['sí','efectivo','exacto','sí'])await f.customerMessage(pos,customer,message);
+  await f.customerMessage(pos,customer,'atención humana');
+  const [chat]=pos.inboxList(false);
+  assert.equal(chat.activeOrder.total,50000);
+  assert.equal(chat.activeOrder.delivery,'delivery');
+  const revision=chat.activeOrder.stateRevision;
+  assert.equal((await req('inbox',{action:'orderState',id:chat.id,orderId:order.id,expected:'preparing',
+    next:'dispatched',revision})).status,200);
+  await pos.tick(f.socket);
+  assert.equal(f.messages.filter(m=>m.jid===customer&&m.text.includes('en camino')).length,1);
+  const reply={action:'reply',id:chat.id,text:'Confirmación de prueba',requestId:randomUUID()};
+  assert.equal((await req('inbox',reply)).status,200);
+  assert.equal((await req('inbox',reply)).status,200);
+  assert.equal((await req('inbox',{...reply,text:'Otra respuesta'})).status,409);
+  assert.equal(f.messages.filter(m=>m.text===reply.text).length,1);
+  assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
+  assert.equal(pos.inboxList(false).length,0);
+  await f.customerMessage(pos,customer,'cómo va mi pedido');
+  assert.match(f.messages.at(-1).text,/despachado/i);
+  const report=(await (await req('dashboard')).json()).report;
+  assert.equal(report.salesCount,1);
+  assert.equal(report.cashSales,50000);
+  assert.equal(report.units[0],2);
+});
+
 test('Ambigüedad, contactos ajenos, pedidos de caja y recuperación incierta',async t=>{
   const f=fixture(t);
   const now=Date.now();

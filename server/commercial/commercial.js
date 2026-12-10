@@ -4,6 +4,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const { execFile } = require('node:child_process');
 const {createEmergencyAlerts} = require('./emergency-alert');
+const readModel=require('./read-model');
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
@@ -240,7 +241,10 @@ async function printer(bytes) {
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save,assertWritable}=require('./recovery-store').store(file);// PAICHIN_DELIVERY_MODE_V1
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+const dashboardCache=new Map();
+function save(){dashboardCache.clear();persist();}
+// PAICHIN_DELIVERY_MODE_V1
 const deliveryMode=()=>db.deliveryMode==='auto'?'auto':'manual';
 let seen=new Set(db.seen);function remember(k){if(!k)return;seen.add(k);db.seen.push(k);if(db.seen.length>3000)seen.delete(db.seen.shift());save();}
 // PAICHIN_PRIVATE_PANEL_V1
@@ -600,7 +604,15 @@ if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='c
 if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
 // TARS_ANDROID_V002: all writes use the same serial chain as WhatsApp.
 const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
-function appPage(options){assertWritable();return require('./read-model').build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS,address:ADDRESS,service});}
+function appPage(options){
+ assertWritable();
+ const key=JSON.stringify([readModel.dayKey(Date.now()),options]);
+ if(dashboardCache.has(key))return dashboardCache.get(key);
+ const page=readModel.build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS,address:ADDRESS,service});
+ if(dashboardCache.size>=32)dashboardCache.delete(dashboardCache.keys().next().value);
+ dashboardCache.set(key,page);
+ return page;
+}
 function appSnapshot(test,online){
  const orders=Object.values(db.orders).filter(o=>!!o.test===test).map(projectOrder);
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'});const confirmed=orders.filter(o=>o.stage==='confirmed'&&(o.payment!=='transfer'||o.verified)&&o.confirmedAt&&today.format(o.confirmedAt)===today.format(Date.now()));
@@ -625,7 +637,10 @@ async function appAction(s,a,test,actor){
   const o={source:'pos',requestId:a.requestId,test,items:a.items.map(x=>({i:x.i,q:x.q})),name:String(a.name||'Consumidor final').slice(0,80),delivery:'pickup',deliveryFee:0,createdAt:Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',payment:a.payment,printStatus:'sending'};
   if(a.payment==='cash'){if(!Number.isSafeInteger(a.cash)||a.cash<total(o)||a.cash>99999999)fail('Efectivo insuficiente o inválido');o.cash=a.cash;}
   else if(a.payment==='transfer'){if(a.verified!==true||typeof a.photo!=='string'||a.photo.length>2000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.photo))fail('Se requiere foto y verificación bancaria');const bytes=Buffer.from(a.photo,'base64');if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)fail('Foto JPEG inválida');const folder=path.join(dir,'proofs');fs.mkdirSync(folder,{recursive:true,mode:0o700});o.posPhoto=a.requestId+'.jpg';fs.writeFileSync(path.join(folder,o.posPhoto),bytes,{mode:0o600});o.verified=true;}else fail('Método inválido');
-  o.id=String(db.next++).padStart(4,'0');db.orders[o.id]=o;save();if(test){o.printStatus='simulated';save();return 'Pedido #'+o.id+' registrado · impresión simulada';}
+  o.id=String(db.next++).padStart(4,'0');
+  if(test)o.printStatus='simulated';
+  db.orders[o.id]=o;save();
+  if(test)return 'Pedido #'+o.id+' registrado · impresión simulada';
   try{await print(receipt(o));o.printStatus='sent';}catch(e){o.printStatus='uncertain';}save();return 'Pedido #'+o.id+' registrado · '+(o.printStatus==='sent'?'recibo enviado':'impresión no confirmada');
  }
  const o=db.orders[String(a.id||'')];if(!o||!!o.test!==test)fail('Pedido no disponible en este modo');
