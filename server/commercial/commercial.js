@@ -861,6 +861,6 @@ return {
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),
  async tick(s,getSocket=()=>s){await serial(async()=>{await expireHuman(s,getSocket);await expireDrafts(s,getSocket);});await smart.drain(getSocket);},
- handle:(m,s,body)=>serial(()=>handle(m,s,body))
+ handle:(m,s,body,isBotMessage)=>serial(()=>isBotMessage?.()?true:handle(m,s,body))
 };}
 module.exports={createPOS,receipt,parseItems,money,preparePrinter,startUsbMonitor};
