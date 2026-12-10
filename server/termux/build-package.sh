@@ -4,9 +4,9 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 output="$(realpath -m "${1:?Indica el archivo .tar.gz de destino}")"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
-stage="$temp/TARS-POS-servidor-1.0.0-rc.1"
+stage="$temp/TARS-POS-servidor-1.0.0-rc.2"
 mkdir -p "$stage/overlay" "$stage/deps"
-for name in access app-api auth-store commercial emergency-alert index read-model reconnect-policy recovery-store session-guard smart-orders; do
+for name in access app-api auth-store commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert index read-model reconnect-policy recovery-store session-guard smart-orders; do
  cp "$here/../commercial/$name.js" "$stage/overlay/"
 done
 cp "$here/../package.json" "$here/../package-lock.json" "$stage/deps/"

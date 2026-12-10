@@ -3,7 +3,7 @@ set -euo pipefail
 base="$(cd "${1:?Uso: bash preflight.sh RUTA_BOT}" && pwd -P)"
 here="$(cd "$(dirname "$0")" && pwd -P)"
 export NODE_PATH="$here/deps/node_modules${NODE_PATH:+:$NODE_PATH}"
-node - "$base" <<'JS'
+node - "$base" "$here" <<'JS'
 const fs=require('node:fs');
 const path=require('node:path');
 const root=process.argv[2];
@@ -18,12 +18,14 @@ const required=[
  'data-pos/orders.json','baileys_auth_info/creds.json'
 ];
 const missing=required.filter(f=>!fs.statSync(path.join(root,f),{throwIfNoEntry:false})?.isFile());
-for(const dep of ['pino','ws','@whiskeysockets/baileys']){
+const expected=require(path.join(process.argv[3],'deps','package.json')).dependencies.ws;
+try{
+ const ws=require(path.join(process.argv[3],'deps','node_modules','ws','package.json'));
+ if(ws.version!==expected)throw Error();
+}catch{missing.push('ws '+expected+' (ejecuta npm ci --omit=dev --prefix deps)');}
+for(const dep of ['pino','@whiskeysockets/baileys']){
  try{require.resolve(dep,{paths:[root]});}
- catch{
-  try{if(dep!=='ws')throw Error();require.resolve(dep);}
-  catch{missing.push(dep+' (dependencia Node)');}
- }
+ catch{missing.push(dep+' (dependencia Node)');}
 }
 if(missing.length){
  console.error('Faltan componentes: '+missing.join(', '));

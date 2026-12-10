@@ -69,6 +69,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
           contact(req,test);
           return send(200,inbox(test));
         }
+        if (route === '/api/whatsapp-menu') return send(200,commercial.menuSettings());
         if (route === '/api/emergency-alert') return send(200,{...commercial.emergencyStatus(),online:!test && !!getSocket()});
         if (route === '/api/session-health') return send(200,test ? {state:'test'} : sessionHealth());
         if (route !== '/api/dashboard') return send(404,{error:'Ruta no disponible'});
@@ -85,19 +86,23 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
         return res.end(body);
       }
-      if (req.method !== 'POST' || !['/api/inbox','/api/action','/api/emergency-alert'].includes(route)) {
+      if (req.method !== 'POST' || !['/api/inbox','/api/action','/api/emergency-alert','/api/whatsapp-menu'].includes(route)) {
         return send(404,{error:'Ruta no disponible'});
       }
       if (pending >= 32) return send(503,{error:'Servidor ocupado'});
       pending++;
       try {
-        const data = await readBody(req,route === '/api/action' ? 2100000 : route === '/api/inbox' ? 24000 : 2048);
+        const data = await readBody(req,route === '/api/whatsapp-menu' ? 1430000 : route === '/api/action' ? 2100000 : route === '/api/inbox' ? 24000 : 2048);
         const authorize = () => {
           const current = authenticate(req);
           if (!current || current.name !== actor.name || current.role !== 'admin') {
             throw new RequestError(401,'Acceso revocado');
           }
         };
+        if (route === '/api/whatsapp-menu') {
+          if (test) return send(400,{error:'Configuración reservada al modo real'});
+          return send(200,await commercial.updateMenu(data,authorize));
+        }
         if (route === '/api/emergency-alert') {
           if (test) return send(400,{error:'Configuración reservada al modo real'});
           if (Object.keys(data).some(k => !['enabled','waitSeconds'].includes(k))) {
@@ -107,7 +112,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         }
         const socket = test ? undefined : getSocket();
         if (route === '/api/inbox') {
-          if (!['claim','reply','close','orderState','takeOrder','proposeChange','applyChange','discardChange'].includes(data.action) ||
+          if (!['claim','reply','close','orderState','takeOrder','proposeChange','applyChange','discardChange','draftQuote','draftProof'].includes(data.action) ||
               typeof data.id !== 'string' || !data.id || data.id.length > 128) {
             return send(400,{error:'Solicitud inválida'});
           }
@@ -124,7 +129,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
 
   let wsServer;
   try {
-    const {WebSocketServer} = require('ws');
+    const {WebSocketServer} = require(process.env.TARS_WS_PATH||'ws');
     wsServer = new WebSocketServer({noServer:true,maxPayload:4096});
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;

@@ -24,7 +24,7 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unzip -tq "$apk"
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.pilot' versionCode='10' versionName='1.0.0-rc.1'"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.pilot' versionCode='11' versionName='1.0.0-rc.2'"
           "$tools/apksigner" verify --print-certs "$apk"
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4

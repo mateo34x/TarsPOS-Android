@@ -24,22 +24,23 @@ function fixture(t) {
   const file=path.join(root,'orders.json');
   const messages=[];
   let prints=0;
-  const socket={user:{id:owner},async sendMessage(jid,{text}) {
-    messages.push({jid,text});
+  const socket={user:{id:owner},async sendMessage(jid,{text,image,mimetype}) {
+    messages.push(image?{jid,image,mimetype}:{jid,text});
     return {key:{id:randomUUID()}};
   }};
   const options={dir:root,print:async()=>{prints++;},quote:async()=>null};
   const read=()=>JSON.parse(fs.readFileSync(file,'utf8'));
   const write=db=>fs.writeFileSync(file,JSON.stringify(db),{mode:0o600});
-  const make=()=>createPOS(options);
+  const make=(overrides={})=>createPOS({...options,...overrides});
+  const get=id=>read().orders[id]||read().whatsappDrafts?.[id];
   const customerMessage=(pos,jid,text,id=randomUUID())=>pos.handle({
     key:{remoteJid:jid,fromMe:false,id},message:{conversation:text},messageTimestamp:Math.floor(Date.now()/1000)
   },socket,text);
-  return {root,file,read,write,make,socket,messages,prints:()=>prints,customerMessage};
+  return {root,file,read,write,make,get,socket,messages,prints:()=>prints,customerMessage};
 }
 
 async function pickup(f,pos,jid=customer) {
-  for(const message of ['una personal','finalizar','Cliente QA','3000000001','recoger','sí','efectivo','sí']) {
+  for(const message of ['recoger','Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo','sí']) {
     await f.customerMessage(pos,jid,message);
   }
 }
@@ -114,12 +115,13 @@ test('Domicilio comercial, respuesta de Inbox y regreso al bot',async t=>{
   const {pos,req}=await api(t,f,()=>f.socket);
   const command=body=>req('action',body);
   await command({action:'enabled',value:true});
-  for(const message of ['dos personales','finalizar','Cliente QA','3000000001','domicilio',
-     'Dirección QA, barrio de prueba','sin ubicacion'])await f.customerMessage(pos,customer,message);
+  for(const message of ['domicilio','Pedido: dos personales\nNombre: Cliente QA\nTeléfono: 3000000001\nDirección: Barrio de prueba casa 15\nPago: efectivo',
+     'sin ubicacion'])await f.customerMessage(pos,customer,message);
+  const [pending]=pos.inboxList(false);
+  assert.equal(pending.draftOrder.stage,'quote');
+  assert.equal((await req('inbox',{action:'draftQuote',id:pending.id,orderId:pending.draftOrder.id,revision:pending.draftOrder.stateRevision,value:6000})).status,200);
+  for(const message of ['sí','exacto','sí'])await f.customerMessage(pos,customer,message);
   const [order]=(await (await req('dashboard')).json()).orders;
-  assert.equal(order.stage,'quote');
-  assert.equal((await command({action:'quote',id:order.id,expected:'quote',value:6000})).status,200);
-  for(const message of ['sí','efectivo','exacto','sí'])await f.customerMessage(pos,customer,message);
   await f.customerMessage(pos,customer,'atención humana');
   const [chat]=pos.inboxList(false);
   assert.equal(chat.activeOrder.total,50000);
@@ -321,15 +323,19 @@ test('Retomar atención con carrito pendiente sin mensajes automáticos',async t
   await f.customerMessage(pos,customer,'quiero hablar con un humano');
   const [chat]=pos.inboxList(false);
   const before=f.read(), id=before.active[customer];
-  assert.equal(before.orders[id].stage,'cart');
+  assert.equal(before.whatsappDrafts[id].stage,'choose_delivery');
   assert.equal((await req('inbox',{action:'claim',id:chat.id})).status,200);
   const count=f.messages.length;
   assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
   assert.equal(f.messages.slice(count).filter(m=>m.jid===customer).length,0);
-  assert.deepEqual(f.read().orders[id],before.orders[id]);
+  const {messages:beforeMessages,...beforeState}=before.whatsappDrafts[id];
+  const {messages:afterMessages,...afterState}=f.get(id);
+  assert.deepEqual(afterState,beforeState);
+  assert.deepEqual(afterMessages.slice(0,beforeMessages.length),beforeMessages);
+  assert.match(afterMessages.at(-1).text,/hablar con un humano/);
   assert.equal(f.read().active[customer],id);
-  await f.customerMessage(pos,customer,'finalizar');
-  assert.equal(f.read().orders[id].stage,'recipient_name');
+  await f.customerMessage(pos,customer,'recoger');
+  assert.equal(f.get(id).stage,'collect_details');
   assert.match(f.messages.at(-1).text,/nombre/i);
 });
 
@@ -345,19 +351,19 @@ test('Solo una intención de compra abre un pedido; consultar menú o saludar no
   }
   await f.customerMessage(pos,customer,'Hola, quiero hacer un pedido');
   const id=f.read().active[customer];
-  assert.equal(f.read().orders[id].stage,'items');
+  assert.equal(f.get(id).stage,'choose_delivery');
   await f.customerMessage(pos,customer,'una personal');
-  assert.equal(f.read().orders[id].stage,'cart');
+  assert.equal(f.get(id).stage,'choose_delivery');
   const count=f.read().next;
   const before=f.messages.length;
   await f.customerMessage(pos,customer,'Okey gracias');
   assert.equal(f.read().next,count);
-  assert.equal(f.read().orders[id].stage,'cart');
+  assert.equal(f.get(id).stage,'choose_delivery');
   assert.ok(f.messages.slice(before).every(m=>!m.text.includes('Nuestro menú')));
-  await f.customerMessage(pos,customer,'finalizar');
-  assert.equal(f.read().orders[id].stage,'recipient_name');
+  await f.customerMessage(pos,customer,'recoger');
+  assert.equal(f.get(id).stage,'collect_details');
   await f.customerMessage(pos,other,'dos personales');
-  assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
+  assert.equal(f.get(f.read().active[other]).stage,'choose_delivery');
 });
 
 test('Cliente con pedido activo: identidad LID/teléfono, cortesía, cambio y compra adicional explícita',async t=>{
@@ -387,16 +393,18 @@ test('Cliente con pedido activo: identidad LID/teléfono, cortesía, cambio y co
   assert.equal(f.read().next,before);
   await req('inbox',{action:'claim',id:chat.id});
   assert.equal((await req('inbox',{action:'close',id:chat.id})).status,200);
+  const beforeAdditional=f.messages.length;
   await inbound(phone,'quiero otro arroz');
+  assert.ok(f.messages.slice(beforeAdditional).every(m=>!m.text.includes('Nuestro menú')));
   const second=f.read().active[phone];
   assert.ok(second&&second!==first.id);
-  assert.equal(f.read().orders[second].additionalTo,first.id);
+  assert.equal(f.get(second).additionalTo,first.id);
   await inbound(phone,'una media');
-  assert.equal(f.read().orders[second].stage,'cart');
+  assert.equal(f.get(second).stage,'choose_delivery');
   assert.equal(f.read().orders[first.id].stage,'confirmed');
-  assert.equal(f.read().next,before+1);
+  assert.equal(f.read().next,before);
   await f.customerMessage(pos,other,'una personal');
-  assert.equal(f.read().orders[f.read().active[other]].stage,'cart');
+  assert.equal(f.get(f.read().active[other]).stage,'choose_delivery');
 });
 
 test('Tras recoger, agradecimientos, despedidas y negativa no abren otra solicitud',async t=>{
@@ -407,8 +415,8 @@ test('Tras recoger, agradecimientos, despedidas y negativa no abren otra solicit
  await pos.appAction(f.socket,{action:'state',id,expected:'dispatched',revision:1,value:'delivered'},false,'admin');
  const saved=f.read();
  for(const [message,expected] of [
-  ['Gracias hasta luego',/gracias por elegir/i],['No nada gracia',/entendido/i],
-  ['Okey gracias',/gracias/i],['Gracias estaba delicioso',/disfrutado/i],['Hola',/disfrutado/i]
+  ['Gracias hasta luego',/gracias por preferirnos/i],['No nada gracia',/entendido/i],
+  ['Okey gracias',/gracias/i],['Gracias estaba delicioso',/gracias por preferirnos/i],['Hola',/disfrutado/i]
  ]){
   const count=f.messages.length;
   await f.customerMessage(pos,customer,message);
@@ -418,7 +426,7 @@ test('Tras recoger, agradecimientos, despedidas y negativa no abren otra solicit
   assert.equal(f.read().next,saved.next);assert.deepEqual(f.read().orders,saved.orders);
  }
  await f.customerMessage(pos,customer,'Quiero otro arroz');
- assert.equal(f.read().next,saved.next+1);
+ assert.equal(f.read().next,saved.next);
 });
 
 test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras aviso confirmado',async t=>{
@@ -434,8 +442,8 @@ test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras av
  await restarted.tick(f.socket);assert.equal(f.messages.length,before+1);
  const after=f.read();after.draftTimers[id].sentAt=Date.now()-601000;f.write(after);
  const again=f.make();await again.tick(f.socket);
- assert.equal(f.read().orders[id].stage,'cancelled');
- assert.equal(f.read().orders[id].cancelReason,'inactivity');
+ assert.equal(f.get(id).stage,'cancelled');
+ assert.equal(f.get(id).cancelReason,'inactivity');
  assert.equal(f.read().active[customer],undefined);
  assert.match(f.messages.at(-1).text,/falta de respuesta/);
  await again.tick(f.socket);assert.equal(f.messages.length,before+2);
@@ -445,16 +453,16 @@ test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras av
 test('Respuesta a recordatorio no confirma venta; negativa explícita cierra solicitud',async t=>{
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
  await req('action',{action:'enabled',value:true});
- for(const message of ['una personal','finalizar','Cliente QA','3000000001','recoger','sí','efectivo'])
+ for(const message of ['recoger','Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo'])
   await f.customerMessage(pos,customer,message);
  const db=f.read(),id=db.active[customer];
- assert.equal(db.orders[id].stage,'confirm');
+ assert.equal(db.whatsappDrafts[id].stage,'accept_total');
  db.draftTimers[id]={at:Date.now()-601000,state:'sent',sentAt:Date.now()};f.write(db);
  const restarted=f.make();
  await f.customerMessage(restarted,customer,'sí');
- assert.equal(f.read().orders[id].stage,'confirm');assert.equal(f.prints(),0);
+ assert.equal(f.get(id).stage,'accept_total');assert.equal(f.prints(),0);
  await f.customerMessage(restarted,customer,'No nada gracia');
- assert.equal(f.read().orders[id].stage,'cancelled');assert.equal(f.prints(),0);
+ assert.equal(f.get(id).stage,'cancelled');assert.equal(f.prints(),0);
  assert.match(f.messages.at(-1).text,/cerramos tu solicitud/i);
 });
 
@@ -556,15 +564,15 @@ test('Pedido asistido desde Inbox reutiliza borrador, confirma por WhatsApp e im
  await req('inbox',{action:'claim',id:chat.id});
  const before=f.read().next;
  assert.equal((await req('inbox',payload)).status,200);
- assert.equal(f.read().next,before);assert.equal(pos.inboxList(false).length,0);
- assert.equal(f.read().orders[draft.id].stage,'accept_total');assert.equal(f.prints(),0);
+ assert.equal(f.read().next,before);assert.equal(pos.inboxList(false)[0].automated,true);
+ assert.equal(f.get(draft.id).stage,'accept_total');assert.equal(f.prints(),0);
  assert.equal((await req('inbox',payload)).status,409);
  assert.equal(f.read().next,before);
- assert.ok(f.messages.some(m=>m.jid===customer&&m.text.includes('63.000')&&m.text.includes('Resumen')));
- for(const msg of ['sí','efectivo','exacto','sí'])await f.customerMessage(pos,customer,msg);
- const order=f.read().orders[draft.id];
+ assert.ok(f.messages.some(m=>m.jid===customer&&m.text.includes('63.000')&&m.text.includes('CONFIRMACIÓN')));
+ for(const msg of ['sí','exacto','sí'])await f.customerMessage(pos,customer,msg);
+ const order=Object.values(f.read().orders).find(o=>o.draftId===draft.id);
  assert.equal(order.stage,'confirmed');assert.equal(order.delivery,'delivery');assert.equal(order.deliveryFee,5000);
- assert.equal(f.prints(),1);assert.equal(f.read().next,before);
+ assert.equal(f.prints(),1);assert.equal(f.read().next,before+1);
  const report=(await (await req('dashboard')).json());
  assert.equal(report.whatsappSales,63000);assert.equal(report.posSales,0);
 });
@@ -575,15 +583,15 @@ test('Pedido asistido de transferencia no se contabiliza sin comprobante verific
  const chat=pos.inboxList(false)[0],draft=chat.draftOrder;
  await req('inbox',{action:'claim',id:chat.id});
  assert.equal((await req('inbox',assistedPayload(chat,draft,{delivery:'pickup',payment:'transfer'}))).status,200);
- for(const msg of ['sí','transferencia'])await f.customerMessage(pos,customer,msg);
- assert.equal(f.read().orders[draft.id].stage,'proof');assert.equal(f.prints(),0);
+ for(const msg of ['sí'])await f.customerMessage(pos,customer,msg);
+ assert.equal(f.get(draft.id).stage,'proof');assert.equal(f.prints(),0);
  assert.equal((await (await req('dashboard')).json()).salesCount,0);
  await f.customerMessage(pos,customer,'quiero hablar con un humano');
  const protectedChat=pos.inboxList(false)[0];
  assert.equal(protectedChat.canTakeOrder,false);
  await req('inbox',{action:'claim',id:protectedChat.id});
  assert.equal((await req('inbox',assistedPayload(protectedChat,protectedChat.draftOrder))).status,409);
- assert.equal(f.read().orders[draft.id].stage,'proof');
+ assert.equal(f.get(draft.id).stage,'proof');
 });
 test('Cambio de pedido en efectivo requiere código del cliente, cocina y cobro sin recibir',async t=>{
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
@@ -626,4 +634,182 @@ test('Propuesta de cambio no modifica pedido despachado y no admite transferenci
  assert.deepEqual(f.read().orders[o.id].items,[{i:0,q:1}]);
  const d=f.read();d.orders[o.id].fulfillment='preparing';d.orders[o.id].payment='transfer';d.orders[o.id].verified=true;f.write(d);
  const restarted=f.make();assert.equal(restarted.inboxList(false)[0].activeOrder.canModify,false);
+});
+
+test('Intérprete colombiano: formato estructurado, texto natural, correcciones y ambigüedad',()=>{
+ const {analyzeOrder,deliveryType,cashAmount}=require('../commercial/order-interpreter');
+ const catalog=['personal','media','grande'].map(word=>({name:'Arroz paisa '+word,word}));
+ const structured=analyzeOrder('Pedido: un arroz grande\nDirección: barrio El Salado, casa 15\nTeléfono: 3001234567\nPago: efectivo\nNombre: Juan Pérez',catalog);
+ const natural=analyzeOrder('Quiero un arroz grande, me lo trae al barrio El Salado casa 15, recibe Juan Pérez, pago en efectivo y mi número es +57 300 123 4567.',catalog);
+ assert.deepEqual(structured.values,natural.values);
+ assert.deepEqual(natural.values,{items:[{i:2,q:1}],address:'barrio El Salado casa 15',phone:'3001234567',payment:'cash',name:'Juan Pérez',delivery:'delivery'});
+ assert.deepEqual(analyzeOrder('Pedido: dos personales y 1 media',catalog).values.items,[{i:0,q:2},{i:1,q:1}]);
+ assert.deepEqual(analyzeOrder('Agrega otro personal',catalog).values.items,[{i:0,q:1}]);
+ assert.equal(analyzeOrder('Agrega otro personal',catalog).addItems,true);
+ assert.deepEqual(analyzeOrder('Mejor una media',catalog).values.items,[{i:1,q:1}]);
+ assert.equal(analyzeOrder('Personal o grande',catalog).values.items,undefined);
+ for(const value of ['¿Cuánto cuesta el arroz grande?','Gracias','¿Cómo va mi pedido?','Pedido: un grande por $1']){
+  assert.equal(analyzeOrder(value,catalog).values.items,undefined,value);
+ }
+ for(const value of ['Nequi','DaviPlata','Bancolombia','transferencia']){
+  assert.equal(analyzeOrder(value,catalog).values.payment,'transfer');
+ }
+ assert.equal(analyzeOrder('contraentrega',catalog).values.payment,'cash');
+ for(const value of ['Yo paso por él','Lo recojo','Para recoger','En el local'])assert.equal(deliveryType(value),'pickup');
+ for(const value of ['A domicilio','Me lo pueden traer','Envíamelo a mi casa'])assert.equal(deliveryType(value),'delivery');
+ assert.equal(cashAmount('Pago con 100 mil',63000),100000);
+ assert.equal(cashAmount('Tengo 80.000',63000),80000);
+ assert.equal(cashAmount('Lo justo',63000),63000);
+});
+
+test('Menú del servidor: orden de los mensajes, edición en caliente y restauración',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ const defaults=await (await req('whatsapp-menu')).json();
+ const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCb8AAAAASUVORK5CYII=';
+ const settings={revision:defaults.revision,image,enabled:true,welcome:'Bienvenida QA',
+  deliveryQuestion:'¿Domicilio QA o recogida?',pickup:'Plantilla QA de recogida',delivery:'Plantilla QA de domicilio',farewell:'Despedida QA'};
+ assert.equal((await req('whatsapp-menu',settings,'test')).status,400);
+ assert.equal((await req('whatsapp-menu',settings,'real','wrong')).status,401);
+ assert.equal((await req('whatsapp-menu',{...settings,image:'invalid'})).status,409);
+ const saved=await (await req('whatsapp-menu',settings)).json();
+ assert.equal(saved.welcome,settings.welcome);
+ assert.equal((await req('whatsapp-menu',settings)).status,409);
+ await f.customerMessage(pos,customer,'Hola');
+ assert.equal(f.messages.length,3);
+ assert.equal(f.messages[0].text,settings.welcome);
+ assert.equal(f.messages[1].image.toString('base64'),image);
+ assert.equal(f.messages[2].text,settings.deliveryQuestion);
+ assert.equal(f.read().next,1);
+ assert.equal(Object.keys(f.read().orders).length,0);
+ await f.customerMessage(pos,customer,'Hola');
+ assert.equal(f.messages.filter(m=>m.image).length,1);
+ await f.customerMessage(pos,customer,'Yo paso por él');
+ assert.equal(f.messages.at(-1).text,settings.pickup);
+ assert.equal((await req('whatsapp-menu',{revision:saved.revision,resetMessages:true,enabled:false})).status,200);
+ const persisted=f.make().menuSettings();
+ assert.equal(persisted.enabled,false);
+ assert.equal(persisted.welcome,defaults.welcome);
+ assert.equal(persisted.deliveryQuestion,defaults.deliveryQuestion);
+ assert.equal(persisted.image,image);
+ await f.customerMessage(pos,other,'Buenas');
+ assert.equal(f.messages.filter(m=>m.jid===other).length,2);
+ assert.equal((await req('whatsapp-menu',{revision:persisted.revision,image:null})).status,200);
+ assert.equal(f.make().menuSettings().image,null);
+});
+
+test('Borrador natural se conserva tras reinicio, invalida cotización y registra solo al confirmar',async t=>{
+ const f=fixture(t);
+ await f.make().appAction(f.socket,{action:'enabled',value:true},false,'principal');
+ let pos=f.make();
+ await f.customerMessage(pos,customer,'Hola');
+ await f.customerMessage(pos,customer,'A domicilio');
+ await f.customerMessage(pos,customer,'Quiero un arroz grande, me lo trae al barrio El Salado casa 15, recibe Juan Pérez, pago en efectivo y mi número es 3001234567.');
+ assert.match(f.messages.at(-1).text,/Ubicación/);
+ const draftId=f.read().active[customer];
+ assert.equal(f.get(draftId).stage,'location');
+ assert.equal(f.read().next,1);
+ pos=f.make();
+ await f.customerMessage(pos,customer,'sin ubicación');
+ const quote=pos.inboxList(false)[0].draftOrder;
+ const action={action:'draftQuote',id:draftId,orderId:draftId,revision:quote.stateRevision,value:5000};
+ await pos.inboxAction(f.socket,action,false,'principal');
+ assert.match(f.messages.at(-1).text,/Total: \$63\.000/);
+ await f.customerMessage(pos,customer,'Mi teléfono es otro');
+ assert.match(f.messages.at(-1).text,/Teléfono/);
+ await f.customerMessage(pos,customer,'+57 301 000 0001');
+ assert.equal(f.get(draftId).recipientPhone,'3010000001');
+ await f.customerMessage(pos,customer,'Cambia la dirección');
+ await f.customerMessage(pos,customer,'barrio El Salado casa 17');
+ assert.equal(f.get(draftId).deliveryPricingMode,undefined);
+ assert.equal(f.get(draftId).coords,undefined);
+ await f.customerMessage(pos,customer,'sin ubicación');
+ await assert.rejects(pos.inboxAction(f.socket,action,false,'principal'),/cambió/);
+ const revised=pos.inboxList(false)[0].draftOrder;
+ await pos.inboxAction(f.socket,{...action,revision:revised.stateRevision,value:8000},false,'principal');
+ await f.customerMessage(pos,customer,'Todo correcto');
+ assert.equal(f.get(draftId).stage,'cash');
+ assert.equal(f.prints(),0);
+ await f.customerMessage(pos,customer,'Pago con 100 mil');
+ assert.match(f.messages.at(-1).text,/Cambio: \$34\.000/);
+ const approval=randomUUID();
+ await f.customerMessage(pos,customer,'Confirmo',approval);
+ await f.customerMessage(f.make(),customer,'Confirmo',approval);
+ assert.equal(f.prints(),1);
+ assert.equal(f.read().next,2);
+ assert.equal(Object.keys(f.read().orders).length,1);
+ assert.equal(f.read().orders['0001'].draftId,draftId);
+ assert.equal(f.read().orders['0001'].recipientPhone,'3010000001');
+});
+
+test('Transferencia: el comprobante mantiene el borrador y el administrador registra la venta una sola vez',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'Entrega: recoger\nPedido: una media\nNombre: Juan Pérez\nTeléfono: 3001234567\nPago: Nequi');
+ assert.doesNotMatch(f.messages.at(-1).text,/Dirección|Ubicación|Domicilio:/);
+ assert.equal(f.messages.some(m=>m.jid===customer&&m.text.includes('Agradecemos que en un solo mensaje')),false);
+ await f.customerMessage(pos,customer,'De acuerdo');
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},
+  messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+ const [c]=pos.inboxList(false);
+ assert.equal(c.draftOrder.stage,'verify_transfer');
+ assert.equal((await (await req('dashboard')).json()).salesCount,0);
+ assert.equal(f.prints(),0);
+ assert.equal(f.read().next,1);
+ const approval={action:'draftProof',id:c.id,orderId:c.draftOrder.id,revision:c.draftOrder.stateRevision,value:'approve'};
+ assert.equal((await req('inbox',approval)).status,200);
+ assert.equal((await req('inbox',approval)).status,409);
+ assert.equal(f.prints(),1);
+ assert.equal(f.read().orders['0001'].verified,true);
+ assert.equal((await (await req('dashboard')).json()).salesCount,1);
+});
+
+test('Un borrador histórico conserva el número y sigue el flujo vigente al crearse',async t=>{
+ const f=fixture(t);
+ f.write({next:42,enabled:true,orders:{'0041':{id:'0041',chat:customer,test:false,stage:'cart',
+   items:[{i:1,q:1}],createdAt:Date.now()}},active:{[customer]:'0041'},seen:[]});
+ const pos=f.make();
+ for(const msg of ['finalizar','Juan Pérez','3001234567','1','sí','efectivo','sí'])await f.customerMessage(pos,customer,msg);
+ assert.equal(f.read().orders['0041'].stage,'confirmed');
+ assert.equal(f.read().next,42);
+ assert.equal(f.prints(),1);
+});
+
+test('Domicilio con coordenadas válidas usa la tarifa del proveedor y recalcula al cambiar a recogida',async t=>{
+ const f=fixture(t);
+ const previous=process.env.POS_GEOAPIFY_API_KEY;
+ process.env.POS_GEOAPIFY_API_KEY='qa-simulado';
+ t.after(()=>{
+  if(previous===undefined)delete process.env.POS_GEOAPIFY_API_KEY;
+  else process.env.POS_GEOAPIFY_API_KEY=previous;
+ });
+ const {req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await req('action',{action:'mode',value:'auto'});
+ let calls=0;
+ const restarted=f.make({quote:async coords=>{
+  assert.deepEqual(coords,{lat:7.1,lng:-72.5});
+  calls++;
+  return {km:2.5,fee:5000,provider:'geoapify',surcharge:1000};
+ }});
+ await f.customerMessage(restarted,customer,'Pedido: un arroz grande\nEntrega: domicilio\nDirección: barrio El Salado casa 15\nTeléfono: 3001234567\nNombre: Juan Pérez\nPago: efectivo');
+ async function location(lat,lng){
+  return restarted.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:lat,degreesLongitude:lng}}},f.socket,'');
+ }
+ await location(91,-72.5);
+ assert.match(f.messages.at(-1).text,/Ubicación no válida/);
+ assert.equal(calls,0);
+ await location(7.1,-72.5);
+ assert.equal(calls,1);
+ assert.match(f.messages.at(-1).text,/63\.000/);
+ await f.customerMessage(restarted,customer,'Mejor lo recojo');
+ assert.match(f.messages.at(-1).text,/58\.000/);
+ assert.doesNotMatch(f.messages.at(-1).text,/Dirección|Ubicación|Domicilio:/);
+ const draft=f.get(f.read().active[customer]);
+ assert.equal(draft.coords,undefined);
+ assert.equal(draft.deliveryFee,0);
+ await f.customerMessage(restarted,customer,'Perfecto');
+ assert.equal(f.read().orders['0001'].delivery,'pickup');
+ assert.equal(f.prints(),1);
+ assert.equal(restarted.appPage({test:false,online:true}).salesCount,1);
 });

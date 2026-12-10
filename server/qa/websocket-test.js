@@ -1,20 +1,45 @@
 'use strict';
+
 const assert=require('node:assert/strict');
 const {once}=require('node:events');
-const WS=require('ws');
-const {launch}=require('./piloto');
-const access=require('./candidato/access');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const WebSocket=require('ws');
+const {start}=require('../commercial/app-api');
+const {createPOS}=require('../commercial/commercial');
+const access=require('../commercial/access');
+
 (async()=>{
- const p=await launch({port:0});
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ws-'));
  const sockets=[];
+ let server;
  try{
- const url='ws://127.0.0.1:'+p.server.address().port+'/api/inbox/ws?mode=test';
- const w=new WS(url,{headers:{Authorization:'Bearer '+p.key}});sockets.push(w);
- const [raw]=await once(w,'message');assert(Array.isArray(JSON.parse(raw).conversations));
- const bad=new WS(url,{headers:{Authorization:'Bearer invalid'}});sockets.push(bad);
- const [err]=await once(bad,'error');assert.match(err.message,/403/);
- const closed=once(w,'close');access.revoke(p.root,'piloto');
- await Promise.race([closed,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('Revocation timeout')),10000);t.unref();})]);
- console.log('WebSocket authentication, initial snapshot and revocation PASS');
- }finally{for(const w of sockets)w.terminate();await p.stop();}
-})().catch(e=>{console.error(e);process.exitCode=1});
+  const key=access.issue(root,'qa');
+  server=start({commercial:createPOS({dir:root}),getSocket:()=>null,root,port:0});
+  await once(server,'listening');
+  const url='ws://127.0.0.1:'+server.address().port+'/api/inbox/ws?mode=test';
+  function connect(token){
+   const socket=new WebSocket(url,{headers:{Authorization:'Bearer '+token}});
+   sockets.push(socket);
+   return socket;
+  }
+  const valid=connect(key);
+  const [raw]=await once(valid,'message');
+  assert.deepEqual(JSON.parse(raw),{conversations:[],online:false});
+  const invalid=connect('invalid');
+  const [error]=await once(invalid,'error');
+  assert.match(error.message,/403/);
+  const closed=once(valid,'close');
+  access.revoke(root,'qa');
+  await Promise.race([closed,new Promise((_,reject)=>{
+   const timer=setTimeout(()=>reject(Error('Revocación no aplicada')),10000);
+   timer.unref();
+  })]);
+  console.log('PASS WebSocket authentication, initial snapshot and revocation');
+ }finally{
+  for(const socket of sockets)socket.terminate();
+  if(server)await new Promise(resolve=>server.close(resolve));
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+})().catch(error=>{console.error(error);process.exitCode=1;});

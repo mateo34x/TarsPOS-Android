@@ -1,0 +1,250 @@
+'use strict';
+
+const {analyzeOrder, normalize, deliveryType, cashAmount}=require('./order-interpreter');
+
+const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
+const fieldLabels={items:'Tu pedido (cantidad y tamaño)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
+const keys={items:'items',address:'address',phone:'recipientPhone',payment:'payment',name:'recipientName'};
+const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash']);
+const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
+const edit=/^(?:2|modificar(?: informacion| mi pedido)?|cambiar(?: informacion| mi pedido)?|quiero modificar mi pedido)$/;
+const cancel=/^(?:3|cancelar(?: solicitud| mi pedido| el pedido)?|no|no gracias|no confirmo)$/;
+const manualLocation=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/;
+const explicitEdit={
+  phone:/^(?:(?:mi|el) )?(?:telefono|numero|celular) es otro$|^(?:cambia(?:r)?|corrige) (?:mi |el )?(?:telefono|numero|celular)$/,
+  address:/^(?:cambia(?:r)?|corrige) (?:mi |la )?direccion$/,
+  name:/^(?:cambia(?:r)?|corrige) (?:mi |el )?nombre$/,
+  payment:/^(?:cambia(?:r)?|corrige) (?:mi |el |la )?(?:pago|forma de pago)$/
+};
+const phrase=text=>normalize(text).trim().replace(/^[¡¿]+|[.!?]+$/g,'').replace(/\s+/g,' ');
+function missing(draft){
+ return Object.keys(keys).filter(k=>(k!=='address'||draft.delivery==='delivery')&&((draft.unresolved||[]).includes(k)||
+   (k==='items'?!draft.items.length:!draft[keys[k]])));
+}
+function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
+
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,quoteNotice,proofNotice,finalize,inboxLog,transferInfo}) {
+ function change(draft,stage,resetTimer=true){
+   draft.stage=stage;
+   draft.stateRevision=(draft.stateRevision||0)+1;
+   if(resetTimer)trackDraft(draft);
+   save();
+ }
+ async function reply(socket,draft,text){
+   await socket.sendMessage(draft.chat,{text});
+   inboxLog(draft,'out',text);
+   save();
+ }
+ function summary(draft){
+   const products=draft.items.map(i=>i.q+' × '+catalog[i.i].name+' — '+cop(i.q*catalog[i.i].price)).join('\n');
+   const delivery=draft.delivery==='delivery'?'\nDomicilio: '+cop(draft.deliveryFee):'';
+   const address=draft.delivery==='delivery'?'\nDirección: '+draft.address:'';
+   const route=draft.routeProvider==='geoapify'&&Number.isFinite(draft.km)
+     ?'\nDistancia por carretera: '+draft.km.toFixed(2).replace('.',',')+' km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)':'';
+   const cash=Number.isSafeInteger(draft.cash)?'\nPagas con: '+cop(draft.cash)+'\nCambio: '+cop(draft.cash-total(draft)):'';
+   return '📋 CONFIRMACIÓN DE TU PEDIDO\n\nProductos:\n'+products+delivery+route+'\n\nTotal: '+cop(total(draft))+
+     '\n\nNombre: '+draft.recipientName+'\nTeléfono: '+draft.recipientPhone+address+'\nEntrega: '+deliveryLabel(draft)+
+     '\nForma de pago: '+(draft.payment==='cash'?'Efectivo':'Transferencia')+cash+
+     '\n\n¿La información es correcta?\n\n1️⃣ Confirmar pedido.\n2️⃣ Modificar información.\n3️⃣ Cancelar solicitud.';
+ }
+ async function offer(socket,draft){
+   draft.reviewReady=false;
+   draft.offerAt=Date.now();
+   change(draft,'accept_total');
+   await reply(socket,draft,summary(draft));
+   draft.reviewReady=true;
+   save();
+ }
+ async function greet(socket,draft,{returning=false}={}){
+   if(draft.greeted)return;
+   draft.greeted=true;
+   save();
+   const config=settings.view();
+   if(!returning)await reply(socket,draft,config.welcome);
+   if(!returning&&config.enabled){
+     const image=settings.image();
+     if(image){
+       try{await socket.sendMessage(draft.chat,{image:image.bytes,mimetype:image.mime});}
+       catch{await reply(socket,draft,menuText);}
+     }else await reply(socket,draft,menuText);
+   }
+   await reply(socket,draft,settings.view().deliveryQuestion);
+ }
+ function apply(draft,details){
+   const v=details.values;
+   if(v.items&&details.addItems){
+     const values=new Map(draft.items.map(i=>[i.i,i.q]));
+     for(const item of v.items)values.set(item.i,(values.get(item.i)||0)+item.q);
+     if([...values.values()].some(q=>q>30))return false;
+     v.items=[...values].sort(([a],[b])=>a-b).map(([i,q])=>({i,q}));
+   }
+   if(draft.delivery==='pickup'&&v.delivery==='delivery'&&v.address&&!details.explicitDelivery){
+     delete v.delivery;
+     delete v.address;
+   }
+   draft.unresolved=[...new Set([...(draft.unresolved||[]).filter(k=>!v[k]),...details.invalid])];
+   const switched=v.delivery&&v.delivery!==draft.delivery;
+   const addressChanged=v.address&&v.address!==draft.address;
+   if(switched||addressChanged){
+     for(const key of ['coords','km','routeProvider','deliverySurcharge','deliveryPricingMode','autoQuoteOffered'])delete draft[key];
+     draft.deliveryFee=0;
+   }
+   if(switched&&v.delivery==='pickup'){
+     delete v.address;
+     delete draft.address;
+   }
+   if(switched)draft.delivery=v.delivery;
+   for(const [name,field] of Object.entries(keys))if(v[name]&&(name!=='address'||draft.delivery!=='pickup'))draft[field]=v[name];
+   if(draft.editField&&v[draft.editField])delete draft.editField;
+   if(draft.cash!=null&&(draft.delivery!=='delivery'||draft.payment!=='cash'||draft.cash<total(draft)||switched||addressChanged)){
+     delete draft.cash;
+   }
+   draft.reviewReady=false;
+   return true;
+ }
+ function prompt(draft) {
+   if(!draft.delivery)return settings.view().deliveryQuestion;
+   if(draft.editField)return 'Indica el nuevo dato.\n* '+fieldLabels[draft.editField]+'.';
+   const pending=missing(draft);
+   if(pending.length)return 'Para continuar, nos falta:\n\n'+pending.map(k=>'* '+fieldLabels[k]+'.').join('\n');
+   switch(draft.stage){
+     case 'location':return LOCATION_PROMPT;
+     case 'quote':return 'La tarifa del domicilio está pendiente de cotización.';
+     case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir «exacto» o el monto.';
+     case 'proof':return 'Envía una foto o PDF del comprobante.';
+     case 'verify_transfer':return 'Estamos verificando tu transferencia.';
+     case 'accept_total':return 'Responde 1 para confirmar, 2 para modificar o 3 para cancelar.';
+     default:return 'Indica qué información quieres modificar.';
+   }
+ }
+ async function advance(socket,draft,{chosen=false,invalid=[]}={}){
+   if(!draft.delivery){change(draft,'choose_delivery');await reply(socket,draft,settings.view().deliveryQuestion);return;}
+   const firstTemplate=chosen&&!draft.items.length&&!draft.recipientName&&!draft.recipientPhone&&!draft.address&&!draft.payment;
+   if(firstTemplate)await reply(socket,draft,settings.view()[draft.delivery]);
+   if(invalid.length){
+     change(draft,'collect_details');
+     await reply(socket,draft,'Aclara estos datos antes de continuar:\n'+invalid.map(k=>'* '+(fieldLabels[k]||'Tipo de entrega')+'.').join('\n'));
+     return;
+   }
+   if(draft.unresolved?.includes('delivery')){change(draft,'choose_delivery');await reply(socket,draft,settings.view().deliveryQuestion);return;}
+   if(draft.editField||missing(draft).length){
+     change(draft,draft.editField?'editing_details':'collect_details');
+     if(!firstTemplate)await reply(socket,draft,prompt(draft));
+     return;
+   }
+   if(draft.delivery==='delivery'&&!draft.deliveryPricingMode){
+     // Keep a merchant quote pending when only an unrelated field changes.
+     if(draft.stage==='quote'&&draft.quoteAddress===draft.address){change(draft,'quote',false);await reply(socket,draft,prompt(draft));return;}
+     draft.autoQuoteOffered=quoteMode()==='auto';
+     change(draft,'location');
+     await reply(socket,draft,LOCATION_PROMPT);
+     return;
+   }
+   await offer(socket,draft);
+ }
+ async function handle(socket,draft,text,content,messageId){
+   const p=phrase(text);
+   if((draft.messages||[]).some(m=>m.id===messageId))return true;
+   inboxLog(draft,'in',text||'[Archivo multimedia]',messageId);
+   save();
+   if(draft.stage==='proof'){
+     if(!messageId||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf')){
+       await reply(socket,draft,prompt(draft));return true;
+     }
+     draft.proof={id:messageId,receivedAt:Date.now()};
+     change(draft,'verify_transfer',false);
+     await reply(socket,draft,'Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');
+     await proofNotice(socket,draft);
+     return true;
+   }
+   if(draft.stage==='verify_transfer'){await reply(socket,draft,prompt(draft));return true;}
+   if(!intakeStates.has(draft.stage))return false;
+   if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p))){
+     const loc=content.locationMessage;
+     if(loc){
+       const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
+       if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
+         await reply(socket,draft,'Ubicación no válida. Envía una ubicación fija o escribe «sin ubicación».');return true;
+       }
+       draft.coords={lat,lng};
+     }
+     let rate;
+     if(loc&&draft.autoQuoteOffered&&quoteMode()==='auto'){
+       try{rate=await quote(draft.coords,draft.createdAt);}catch{console.warn('[POS rutas] Cotización automática no disponible');}
+     }
+     if(rate&&Number.isSafeInteger(rate.fee)&&rate.fee>=0&&rate.fee<=99999999){
+       Object.assign(draft,{km:rate.km,deliveryFee:rate.fee,routeProvider:rate.provider||null,
+         deliverySurcharge:rate.surcharge??0,deliveryPricingMode:'auto'});
+       await offer(socket,draft);
+     }else{
+       draft.quoteAddress=draft.address;
+       change(draft,'quote',false);
+       await reply(socket,draft,'Estamos consultando el valor del domicilio. Te enviaremos el total.');
+       await quoteNotice(socket,draft);
+     }
+     return true;
+   }
+   if(draft.stage==='accept_total'&&confirm.test(p)){
+     if(!draft.reviewReady){await offer(socket,draft);return true;}
+     draft.customerAcceptedAt=Date.now();
+     if(draft.payment==='transfer'){
+       change(draft,'proof',false);
+       await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
+     }else if(draft.delivery==='delivery'&&draft.cash==null){
+       change(draft,'cash');
+       await reply(socket,draft,prompt(draft));
+     }else await finalize(socket,draft);
+     return true;
+   }
+   if(draft.stage==='accept_total'&&cancel.test(p)){
+     closeDraft(draft,'customer-declined');
+     await reply(socket,draft,'Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');
+     return true;
+   }
+   if(draft.stage==='accept_total'&&edit.test(p)){
+     draft.reviewReady=false;
+     change(draft,'editing_details');
+     await reply(socket,draft,'Indica qué quieres modificar en tu solicitud.');
+     return true;
+   }
+   if(draft.stage==='cash'){
+     const value=cashAmount(p,total(draft));
+     if(value!==null){
+       if(value<total(draft)||value>99999999){await reply(socket,draft,'Escribe un valor de al menos '+cop(total(draft))+', o «exacto».');return true;}
+       draft.cash=value;
+       await offer(socket,draft);
+       return true;
+     }
+   }
+   for(const [key,re] of Object.entries(explicitEdit)){
+     if(re.test(p)){
+       if(key==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'Tu pedido es para recoger. Si quieres domicilio, indica el cambio de entrega.');return true;}
+       draft.editField=key;
+       draft.reviewReady=false;
+       change(draft,'editing_details');
+       await reply(socket,draft,prompt(draft));
+       return true;
+     }
+   }
+   const pending=draft.editField?[draft.editField]:missing(draft);
+   const details=analyzeOrder(text,catalog,{pending});
+   const mode=deliveryType(text,draft.stage==='choose_delivery');
+   if(mode){details.values.delivery=mode;details.explicitDelivery=true;}
+   const chosen=!!details.values.delivery&&details.values.delivery!==draft.delivery;
+   if(!Object.keys(details.values).length&&!details.invalid.length){
+     await reply(socket,draft,prompt(draft));return true;
+   }
+   const priorStage=draft.stage;
+   if(!apply(draft,details)){await reply(socket,draft,'Para más de 30 unidades del mismo tamaño, pide atención humana.');return true;}
+   if(priorStage==='cash'&&draft.payment==='cash'&&draft.delivery==='delivery'&&draft.cash==null&&draft.deliveryPricingMode&&!missing(draft).length){
+     change(draft,'cash');
+     await reply(socket,draft,prompt(draft));
+     return true;
+   }
+   await advance(socket,draft,{chosen,invalid:details.invalid});
+   return true;
+ }
+ return {greet,handle,offer,prompt,summary};
+}
+
+module.exports={createDraftFlow};

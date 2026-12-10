@@ -7,6 +7,14 @@ function validate(db){
   if(!isObject(o)||o.id!==id||!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||!Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>2||!Number.isInteger(i.q)||i.q<1))throw Error('Registro de pedido inválido: '+id);
   max=Math.max(max,Number(id));
  }
+ if(db.whatsappDrafts!==undefined){
+  if(!isObject(db.whatsappDrafts))throw Error('Estructura de solicitudes inválida');
+  for(const [id,o] of Object.entries(db.whatsappDrafts)){
+   if(!/^d-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||!isObject(o)||o.id!==id||
+      !Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>2||
+      !Number.isInteger(i.q)||i.q<1||i.q>30))throw Error('Registro de solicitud inválido');
+  }
+ }
  if(db.next<=max)throw Error('Consecutivo inválido');return db;
 }
 function parse(raw){return validate(JSON.parse(raw));}
@@ -30,4 +38,4 @@ function store(file){const backup=file+'.last-good';let db;
 }
 function inspect(file){let primary,backup;for(const [name,f] of [['primary',file],['backup',file+'.last-good']]){let info;try{const d=read(f);info={valid:true,orders:Object.keys(d.orders).length,next:d.next,modified:fs.statSync(f).mtime.toISOString()};}catch(e){info={valid:false,error:e.message};}if(name==='primary')primary=info;else backup=info;}return {primary,backup};}
 function restore(file){const info=inspect(file);if(info.primary.valid)throw Error('La base principal es válida; restauración rechazada.');if(!info.backup.valid)throw Error('No existe respaldo válido.');const raw=fs.readFileSync(file+'.last-good','utf8');parse(raw);let quarantine=null;if(fs.existsSync(file)){quarantine=file+'.damaged-'+Date.now();fs.copyFileSync(file,quarantine,fs.constants.COPYFILE_EXCL);fs.chmodSync(quarantine,0o600);}atomic(file,raw);return {quarantine,...inspect(file)};}
-module.exports={store,inspect,restore};
+module.exports={store,inspect,restore,atomic};
