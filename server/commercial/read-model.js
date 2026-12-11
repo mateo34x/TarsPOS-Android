@@ -3,7 +3,7 @@ const dayFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota',year:
 function dayKey(now){const p=dayFormat.formatToParts(now);return ['year','month','day'].map(k=>p.find(x=>x.type===k).value).join('-');}
 function range(day){if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Fecha inválida');const start=Date.parse(day+'T00:00:00-05:00');if(!Number.isFinite(start)||dayKey(start)!==day||day<'2000-01-01'||day>dayKey(Date.now()))throw Error('Fecha inválida');return [start,start+86400000];}
 function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,limit=100,filter='all'},f){
- if(!['all','none','pending','kitchen','dispatched','reprint','assign','deliveries','quote','active','finished'].includes(filter))throw Error('Filtro inválido');
+ if(!['all','none','pending','kitchen','dispatched','reprint','assign','deliveries','quote','active','finished','requests'].includes(filter))throw Error('Filtro inválido');
  if(!['dashboard','day','history'].includes(view)||!Number.isSafeInteger(offset)||offset<0||offset>1000000||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Paginación inválida');
  const [start,end]=range(day),[todayStart,todayEnd]=range(dayKey(Date.now()));const inRange=(t,a=start,b=end)=>Number.isFinite(t)&&t>=a&&t<b;
  const counts=()=>({sales:0,salesCount:0,posSales:0,whatsappSales:0,cashSales:0,transferSales:0,cancelled:0,cancelledUnknown:0,units:[0,0,0],otherUnits:0});const report=counts(),today=counts(),eligible=[],queued=[],stateCounts={pending:0,preparing:0,dispatched:0};
@@ -19,6 +19,9 @@ function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,
   const include=({all:true,none:false,pending:pending||key==='pending',kitchen:paid&&['pending','preparing'].includes(state),dispatched:key==='dispatched',reprint:o.stage==='confirmed',assign:o.stage==='confirmed'&&active&&o.delivery==='delivery',deliveries:o.stage==='confirmed'&&active&&!!o.courier,quote:key==='quote',active,finished:key==='cancelled'||key==='delivered'})[filter];
   if(include&&(view==='history'||matchesDay||(view==='dashboard'&&active)))eligible.push(o);
   if(paid&&['pending','preparing'].includes(state))queued.push(o);
+ }
+ if(filter==='requests'&&!test){
+  for(const o of Object.values(db.whatsappDrafts||{}))if(db.active[o.chat]===o.id&&!o.test&&o.stage!=='cancelled'&&o.stage!=='confirmed'&&(o.items.length||o.delivery||o.recipientName||o.recipientPhone||o.address||o.payment))eligible.push(o);
  }
  eligible.sort(filter==='kitchen'?(a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id):(a,b)=>(b.createdAt||0)-(a.createdAt||0)||Number(b.id)-Number(a.id));queued.sort((a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id));
  const page=eligible.slice(offset,offset+limit);const positions=new Map(page.map(o=>[o.id,null]));for(let i=0;i<queued.length;i++)if(positions.has(queued[i].id))positions.set(queued[i].id,i+1);
