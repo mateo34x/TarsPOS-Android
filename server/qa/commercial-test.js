@@ -839,3 +839,46 @@ test('Petición explícita de menú usa imagen actual sin abrir pedidos y conser
  assert.match(f.messages.at(-1).text,/menú/i);
  assert.equal(f.read().active[other],undefined);
 });
+
+test('Datos de WhatsApp en líneas sin etiquetas: conserva producto y pide ubicación',async t=>{
+ const f=fixture(t),pos=f.make();
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'principal');
+ await f.customerMessage(pos,customer,'Hola');
+ await f.customerMessage(pos,customer,'A domicilio');
+ await f.customerMessage(pos,customer,'1 personal');
+ const id=f.read().active[customer];
+ const before=f.read().next;
+ await f.customerMessage(pos,customer,'Mz b cs 23\n3001234567\nEfectivo\nMateo');
+ const d=f.get(id);
+ assert.deepEqual(d.items,[{i:0,q:1}]);
+ assert.equal(d.address,'Mz b cs 23');
+ assert.equal(d.recipientPhone,'3001234567');
+ assert.equal(d.payment,'cash');
+ assert.equal(d.recipientName,'Mateo');
+ assert.equal(d.stage,'location');
+ assert.match(f.messages.at(-1).text,/ubicación/i);
+ assert.equal(f.read().next,before);
+ assert.equal(f.prints(),0);
+ assert.equal(Object.keys(f.read().orders).length,0);
+});
+test('Intérprete de líneas libres: recogida, datos parciales y conflictos',()=>{
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const catalog=['personal','media','grande'].map(word=>({name:'Arroz paisa '+word,word}));
+ const pickup=analyzeOrder('1 personal\n+57 300 123 4567\nNequi\nJuan Pérez',catalog,{pending:['items','phone','payment','name']});
+ assert.deepEqual(pickup.values,{items:[{i:0,q:1}],phone:'3001234567',payment:'transfer',name:'Juan Pérez'});
+ const partial=analyzeOrder('Mz b cs 23\nEfectivo',catalog,{pending:['address','phone','payment','name']});
+ assert.equal(partial.values.address,'Mz b cs 23');
+ assert.equal(partial.values.payment,'cash');
+ assert.equal(partial.values.phone,undefined);
+ assert.equal(partial.values.name,undefined);
+ const conflict=analyzeOrder('3001234567\n3011234567\nEfectivo\nNequi\nMateo',catalog,{pending:['phone','payment','name']});
+ assert.ok(conflict.invalid.includes('phone'));
+ assert.ok(conflict.invalid.includes('payment'));
+ assert.equal(conflict.values.phone,undefined);
+ assert.equal(conflict.values.payment,undefined);
+ assert.equal(conflict.values.name,'Mateo');
+ const invalid=analyzeOrder('123456\nEfectivo\nGracias',catalog,{pending:['phone','address','payment','name']});
+ assert.equal(invalid.values.address,undefined);
+ assert.equal(invalid.values.name,undefined);
+ assert.ok(invalid.invalid.includes('phone'));
+});
