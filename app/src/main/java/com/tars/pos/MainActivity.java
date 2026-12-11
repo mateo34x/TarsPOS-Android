@@ -379,6 +379,7 @@ public class MainActivity extends AppCompatActivity {
  });
 
  TextView details=text("Ver detalles del pedido",14,MUTED,true);details.setGravity(Gravity.CENTER);details.setPadding(0,dp(10),0,0);card.addView(details);details.setOnClickListener(v->new MaterialAlertDialogBuilder(this).setTitle("Pedido #"+o.optString("id")).setMessage(items(o)+"\nTotal: "+money(o.optLong("total"))+"\nEstado: "+o.optString("status")+"\nEntrega: "+o.optString("delivery")).setPositiveButton("Cerrar",null).show());
+ if(o.optBoolean("canChangeLocation"))locationChangeControls(card,conversation,o);
  JSONObject change=o.optJSONObject("change");String changeState=change==null?"":change.optString("state");
  if(o.optBoolean("canModify")){
   if(Arrays.asList("pending","accepted","uncertain","sending").contains(changeState)){
@@ -388,6 +389,37 @@ public class MainActivity extends AppCompatActivity {
   }else button(card,"Modificar pedido",()->assistedForm(conversation,true));
  }else card.addView(text("Edición protegida por pago, estado o impresión.",12,MUTED,false));
  if(conversation.optBoolean("canTakeOrder"))button(card,draft==null?"Tomar otro pedido":"Completar pedido adicional",()->assistedForm(conversation,false));
+ }
+ void locationChangeControls(LinearLayout card,JSONObject conversation,JSONObject order){
+  JSONObject change=order.optJSONObject("locationChange");String state=change==null?"":change.optString("state");
+  String id=conversation.optString("id"),oid=order.optString("id");long revision=order.optLong("stateRevision");
+  if(!Arrays.asList("address","waiting","received","quoted","accepted","extra_proof","extra_review","refund").contains(state)||"address".equals(state)){
+   button(card,"Solicitar nueva ubicación",()->{
+    EditText address=new TextInputEditText(this);address.setHint("Nueva dirección completa");
+    new MaterialAlertDialogBuilder(this).setTitle("Cambiar domicilio #"+oid).setView(address).setNegativeButton("Volver",null).setPositiveButton("Solicitar ubicación",(d,w)->submitAssisted(obj("action","requestLocationChange","id",id,"orderId",oid,"revision",revision,"address",address.getText().toString().trim()))).show();
+   });
+   if(!"address".equals(state))return;
+  }
+  card.addView(text("Cambio de domicilio · "+state,14,INK,true));
+  if(change!=null){
+   card.addView(text(change.optString("address"),14,INK,false));
+   JSONObject coords=change.optJSONObject("coords");if(coords!=null)button(card,"Consultar nueva ubicación",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/maps?q="+coords.getDouble("lat")+","+coords.getDouble("lng"))));}catch(Exception ignored){}});
+   if(!change.isNull("newTotal"))card.addView(text("Anterior: "+money(order.optLong("total"))+" · Nuevo: "+money(change.optLong("newTotal"))+" · Diferencia: "+money(change.optLong("delta")),14,INK,true));
+  }
+  if("received".equals(state))button(card,"Cotizar nuevo domicilio",()->{
+   EditText fee=new TextInputEditText(this);fee.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);fee.setHint("Tarifa nueva en pesos");
+   if(!change.isNull("suggestedFee"))fee.setText(String.valueOf(change.optLong("suggestedFee")));
+   new MaterialAlertDialogBuilder(this).setTitle("Confirma cobertura y tarifa").setView(fee).setNegativeButton("Volver",null).setPositiveButton("Enviar cotización",(d,w)->{try{long value=Long.parseLong(fee.getText().toString());if(value<0)throw new Exception();submitAssisted(obj("action","quoteLocationChange","id",id,"orderId",oid,"revision",revision,"fee",value,"deliveryConfirmed",true));}catch(Exception e){Toast.makeText(this,"Tarifa inválida",Toast.LENGTH_LONG).show();}}).show();
+  });
+  if(Arrays.asList("accepted","extra_review","refund").contains(state))button(card,"extra_review".equals(state)?"Verificar abono y aplicar":"refund".equals(state)?"Registrar devolución y aplicar":"Aplicar domicilio aprobado",()->{
+   boolean bank="extra_review".equals(state),refund="refund".equals(state);
+   EditText reference=new TextInputEditText(this);reference.setHint("Referencia bancaria");
+   MaterialAlertDialogBuilder dialog=new MaterialAlertDialogBuilder(this).setTitle("Confirmar cambio del domicilio").setMessage(bank?"Verifica el comprobante en WhatsApp y el ingreso real en el banco.":refund?"Realiza primero la devolución real de la diferencia.":"Confirma que el nuevo destino está cubierto y el domiciliario conoce el cambio.");
+   if(bank||refund)dialog.setView(reference);
+   dialog.setNegativeButton("Volver",null).setPositiveButton("Confirmar y aplicar",(d,w)->submitAssisted(obj("action","applyLocationChange","id",id,"orderId",oid,"revision",revision,"deliveryConfirmed",true,"bankVerified",bank,"refundConfirmed",refund,"reference",reference.getText().toString().trim()))).show();
+  });
+  if("extra_review".equals(state))button(card,"Pedir otro comprobante adicional",()->confirm("Solicitar comprobante","El valor del pedido aún no cambia.",()->submitAssisted(obj("action","rejectLocationProof","id",id,"orderId",oid,"revision",revision))));
+  if(Arrays.asList("address","waiting","received","quoted").contains(state))button(card,"Descartar cambio de domicilio",()->confirm("Descartar","Se conservará el domicilio y total original.",()->submitAssisted(obj("action","discardLocationChange","id",id,"orderId",oid,"revision",revision))));
  }
  void submitAssisted(JSONObject payload){
  if(inboxBusy||inboxChatDialog==null)return;
@@ -437,7 +469,7 @@ public class MainActivity extends AppCompatActivity {
   phone=assistedInput(content,"Teléfono del destinatario",draft==null?"":draft.optString("phone"),android.text.InputType.TYPE_CLASS_PHONE);
   content.addView(text("Entrega",13,MUTED,true));content.addView(delivery);
   address=assistedInput(content,"Dirección y barrio",draft==null?"":draft.optString("address"),android.text.InputType.TYPE_CLASS_TEXT);
-  content.addView(field("Valor domicilio",fee));content.addView(text("Forma de pago preferida",13,MUTED,true));content.addView(payment);
+  content.addView(text("El domicilio se cotizará después de recibir la ubicación del cliente.",13,MUTED,false));content.addView(text("Forma de pago preferida",13,MUTED,true));content.addView(payment);
   payment.setSelection(draft!=null&&"transfer".equals(draft.optString("assistedPayment",draft.optString("payment")))?1:0);
   if(confirmed!=null)content.addView(text("Pedido adicional separado del #"+confirmed.optString("id")+".",13,MUTED,false));
  }else content.addView(text("Se mantiene la dirección, tarifa de domicilio y pago en efectivo. El cliente deberá aprobar el cambio.",13,MUTED,false));
@@ -456,10 +488,10 @@ public class MainActivity extends AppCompatActivity {
    form.dismiss();confirm("Enviar propuesta","Confirma que cocina puede realizar el cambio y que el cliente no ha pagado.",()->submitAssisted(payload));return;
   }
   String recipient=n.getText().toString().trim(),tel=p.getText().toString().trim(),location=ad.getText().toString().trim();boolean home=delivery.getSelectedItemPosition()==1;long charge=0;
-  if(home)try{charge=Long.parseLong(fee.getText().toString().trim());}catch(Exception ex){fee.setError("Valor válido");return;}
+  if(home)charge=0;
   if(recipient.length()<2){n.setError("Nombre requerido");return;}if(!tel.replaceAll("[\\s()+-]","").matches("(57)?[0-9]{10}")){p.setError("Teléfono colombiano");return;}if(home&&location.length()<5){ad.setError("Dirección completa");return;}if(charge<0||charge>99999999){fee.setError("Valor inválido");return;}
   payload=obj("action","takeOrder","id",conversation.optString("id"),"orderId",draft==null?"":draft.optString("id"),"expected",draft==null?"":draft.optString("stage"),"revision",draft==null?0:draft.optLong("stateRevision"),"items",chosen,"requestId",UUID.randomUUID().toString(),"name",recipient,"phone",tel,"delivery",home?"delivery":"pickup","address",location,"fee",charge,"payment",payment.getSelectedItemPosition()==1?"transfer":"cash","additional",confirmed!=null);
-  form.dismiss();confirm("Enviar pedido","El cliente recibirá el resumen y TARS retomará la conversación para confirmar el pedido y el pago.",()->submitAssisted(payload));
+  form.dismiss();confirm("Enviar pedido",home?"TARS solicitará la ubicación y cotizará antes de enviar el resumen.":"El cliente recibirá el resumen para confirmar el pedido y el pago.",()->submitAssisted(payload));
  }));
  form.show();if(form.getWindow()!=null)form.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
  }
