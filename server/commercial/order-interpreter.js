@@ -1,19 +1,44 @@
 'use strict';
 
 const normalize = text => String(text ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+// Normalize only for interpreting intent, never rewrite stored names, addresses or numbers.
+function intentPhrase(input){
+ return normalize(input).replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,' ')
+  .replace(/^[\s¡¿]+|[\s.!?,;:]+$/g,'').replace(/\b(?:bnas|bns)\b/g,'buenas')
+  .replace(/\b(?:xfa|xfavor|porfa|porfis)\b/g,'por favor')
+  .replace(/\b(?:grax|grx|grcs)\b/g,'gracias')
+  .replace(/\b(?:cel|celu|tel)\b/g,'telefono').replace(/\b(?:dir|direc)\b/g,'direccion')
+  .replace(/\b(?:ubica|ubic)\b/g,'ubicacion').replace(/\b(?:q|ke)\b/g,'que')
+  .replace(/\s+/g,' ').trim();
+}
+function conversationalIntent(input){
+ const text=intentPhrase(input).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
+ const core=text.replace(/^(?:hola|buenas(?: tardes| noches)?|buenos dias) +(?=.+)/,'').replace(/ (?:por favor|gracias)$/,'').trim();
+ // Anchored phrases only: never act on arbitrary embedded words or negations.
+ if(/^(?:(?:me (?:puede[n]? )?(?:regala[n]?|manda[n]?|envia[n]?|comparte[n]?|pasa[n]?)|(?:puedo )?ver|quisiera ver|quiero ver) (?:el |la )?(?:menu|carta|catalogo|lista de precios))$/.test(core))return 'menu';
+ if(/^(?:como (?:va|sigue|esta) (?:lo mio|mi arroz|el arroz|mi pedido|el pedido)|(?:ya )?(?:esta|quedo) listo(?: mi pedido| el arroz)?|cuanto (?:se )?(?:demora|falta)(?: mi pedido| el pedido)?)$/.test(core))return 'como va mi pedido';
+ if(/^(?:(?:me (?:puede[n]? )?(?:comunica[n]?|pasa[n]?|contacta[n]?)|(?:quiero|necesito|puedo|quisiera) hablar|hablar) con (?:alguien|(?:una|otra) persona|(?:un|el) (?:humano|asesor|encargado|administrador))|(?:necesito|quiero) (?:un asesor|atencion humana))$/.test(core))return 'quiero hablar con un humano';
+ if(/^(?:ya no(?: muchas gracias)?|no gracias|no muchas gracias|deja asi|dejalo asi|mejor dejalo asi|ya no voy a pedir|no voy a llevar nada)$/.test(text))return 'no nada gracias';
+ if(/^(?:buenas|hola buenas|holi|holaa|buen dia|que tal)$/.test(text))return 'hola';
+ if(/^(?:(?:ok|okey|listo|vale|dale) )?(?:gracias|muchas gracias)$/.test(text))return 'gracias';
+ if(/^(?:(?:quiero|quisiera|necesito|me regala[n]?|me da[n]?|deme|dame) )?(?:otro|otra|un nuevo) (?:arroz|pedido|personal|media|grande)(?: mas)?$/.test(core))return core.replace(/^(?:me regala[n]?|me da[n]?|deme|dame) /,'quiero ').replace(/ mas$/,'');
+ return null;
+}
 const words = ['','uno','dos','tres','cuatro','cinco','seis','siete','ocho','nueve','diez','once','doce','trece','catorce','quince','dieciseis','diecisiete','dieciocho','diecinueve','veinte','veintiuno','veintidos','veintitres','veinticuatro','veinticinco','veintiseis','veintisiete','veintiocho','veintinueve','treinta'];
 const quantities = new Map(words.slice(1).map((word,i)=>[word,i+1]));
 for (const word of ['un','una','otro','otra']) quantities.set(word,1);
-const paymentRE = /\b(?:efectivo|efetivo|contra\s*entrega|tra(?:ns|s)ferencia|nequi|daviplata|bancolombia)\b/g;
+const paymentRE = /\b(?:efectivo|efetivo|efec|efect|cash|contra\s*entrega|tra(?:ns|s)ferencia|transf|transfer|nequi|neky|daviplata|bancolombia)\b/g;
+const paymentOnly=/^(?:(?:pago|pagare|voy a pagar)\s+(?:en|por|con)\s+|(?:en|por|con)\s+)?(?:efectivo|efetivo|efec|efect|cash|contra\s*entrega|tra(?:ns|s)ferencia|transf|transfer|nequi|neky|daviplata|bancolombia)(?: por favor)?$/i;
 const clean = text => String(text ?? '').trim().replace(/^[\s:;,.–-]+|[\s;,.–-]+$/g,'').trim();
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 
 function deliveryType(input, numeric = false) {
-  const text=normalize(input).trim().replace(/[.!]+$/,'');
+  const text=intentPhrase(input).replace(/\bpaso x\b/g,'paso por');
+  if(/\b(?:no|tal vez|o|de pronto|quizas)\b/.test(text)||/[?¿]/.test(String(input)))return null;
   if (numeric&&text==='1') return 'delivery';
   if (numeric&&text==='2') return 'pickup';
-  const delivery=/\b(?:domici(?:li|l)o|me l[oa] pued[ea]n? traer|me l[oa] (?:trae[n]?|envia[n]?)|enviamel[oa]|a mi casa)\b/.test(text);
-  const pickup=/\b(?:recoj[oa]|reco[gj]er|paso por (?:el|ella)|en el local|en el punto|voy por (?:el|ella))\b/.test(text);
+  const delivery=/\b(?:domici(?:li|l)o|domi|me l[oa] pued[ea]n? traer|me l[oa] (?:trae[n]?|envia[n]?)|enviamel[oa]|a (?:mi|la) casa|para la casa)\b/.test(text);
+  const pickup=/\b(?:recoj[oa]|reco[gj]er|recogida|paso por (?:el|ella)|paso a recoger|yo paso|en el local|en el punto|voy por (?:el|ella)|lo busco|para llevar)\b/.test(text);
   return delivery===pickup ? null : delivery?'delivery':'pickup';
 }
 
@@ -23,7 +48,7 @@ function telephone(text) {
 }
 
 function paymentMethod(text) {
-  const methods=[...normalize(text).matchAll(paymentRE)].map(([value])=>/efe(?:c)?tivo|contra/.test(value)?'cash':'transfer');
+  const methods=[...normalize(text).matchAll(paymentRE)].map(([value])=>/^(?:efe|cash|contra)/.test(value)?'cash':'transfer');
   return new Set(methods).size===1?methods[0]:null;
 }
 
@@ -47,16 +72,18 @@ function productParser(catalog) {
       names.set(name,i);
       names.set(name.endsWith('l')?name+'es':name+'s',i);
       if(name==='media')for(const alias of ['mediana','medianas','mediano','medianos'])names.set(alias,i);
-      if(name==='personal')names.set('persnal',i);
+      if(name==='personal')for(const alias of ['persnal','pers','personalito','personalitos'])names.set(alias,i);
+      if(name==='media')for(const alias of ['med','medita'])names.set(alias,i);
+      if(name==='grande')for(const alias of ['gde','gr','grandecito'])names.set(alias,i);
     }
   }
   const alternatives=[...names.keys()].sort((a,b)=>b.length-a.length).map(escape).join('|');
   const quantity=[...quantities.keys()].join('|');
   const pattern=new RegExp('(?:^|\\s)(?:(\\d{1,3}|'+quantity+')\\s+(?:x\\s+)?)?(?:(?:arroz|arroces)\\s+(?:(?:paisa|chino)s?\\s+)?)?('+alternatives+')(?=\\s|$)','g');
   return input=>{
-    const text=normalize(input).replace(/[.,]/g,' ').replace(/\s+/g,' ').trim();
+    const text=intentPhrase(input).replace(/[.,]/g,' ').replace(/\b(\d{1,2})x(?=\s|[a-z])/g,'$1 x ').replace(/\b(\d{1,2})(?=pers\b|med\b|gde\b)/g,'$1 ').replace(/\s+/g,' ').trim();
     if(!text||/[?¿]/.test(text)||/\b(?:sin|quitar|precio|cuesta|cuanto|o|mitad|no)\b/.test(text))return null;
-    const candidate=text.replace(/\b(?:hola|buenas|quiero|quisiera|deseo|necesito|me gustaria|me regalas|me das|dame|pedir|comprar|mejor|cambia(?:r)?|agrega(?:r)?|agregame|anade|suma|adiciona|por favor|porfa|gracias|de arroz paisa|de arroz chino|para llevar|porcion|tamano)\b/g,' ').replace(/\s+/g,' ').trim();
+    const candidate=text.replace(/\b(?:hola|buenas|quiero|quisiera|deseo|necesito|me gustaria|me regalas|me regala|me da|me das|me vende|me vendes|deme|dame|pedir|comprar|mejor|cambia(?:r)?|agrega(?:r)?|agregame|anade|suma|adiciona|por favor|porfa|gracias|de arroz paisa|de arroz chino|para llevar|porcion|tamano)\b/g,' ').replace(/\s+/g,' ').trim();
     const counts=new Map();
     const rest=candidate.replace(pattern,(_,q,product)=>{
       const i=names.get(product);
@@ -70,8 +97,8 @@ function productParser(catalog) {
 
 const fields = {
   items:'(?:tu\\s+)?pedido|productos?',
-  address:'direccion|domicilio|referencia',
-  phone:'telefono|celular|numero(?:\\s+de\\s+(?:telefono|contacto))?',
+  address:'direccion|dir|direc|domicilio|referencia',
+  phone:'telefono|tel|cel|celular|numero(?:\\s+de\\s+(?:telefono|contacto))?',
   payment:'forma\\s+de\\s+pago|metodo\\s+de\\s+pago|pago',
   name:'nombre(?:\\s+de\\s+quien\\s+recibe)?|destinatari[oa]',
   delivery:'tipo\\s+de\\s+entrega|entrega'
@@ -118,7 +145,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
       if(parsedItems){add('items',parsedItems);continue;}
       const phone=telephone(line);
       if(phone){add('phone',phone);continue;}
-      if(/^(?:(?:pago|pagare)\s+(?:en|por|con)\s+)?(?:efectivo|efetivo|contra\s*entrega|tra(?:ns|s)ferencia|nequi|daviplata|bancolombia)$/i.test(part)){
+      if(paymentOnly.test(intentPhrase(line))){
         add('payment',paymentMethod(line));continue;
       }
       const mode=deliveryType(line);
@@ -162,7 +189,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     const text=clean(source);
     const phone=telephone(text);
     if(phone)add('phone',phone);
-    if(/^(?:(?:pago|pagare)\s+(?:en|por|con)\s+)?(?:efectivo|efetivo|contra\s*entrega|tra(?:ns|s)ferencia|nequi|daviplata|bancolombia)$/i.test(normalize(text))){
+    if(paymentOnly.test(intentPhrase(text))){
       add('payment',paymentMethod(text));
     }
     if(Object.keys(values).length===0&&pending.length===1){
@@ -193,4 +220,4 @@ function cashAmount(text,total) {
   return /^(?:\d{1,8}|\d{1,3}(?:[., ]\d{3}){1,2})$/.test(digits)?Number(digits.replace(/[., ]/g,'')):null;
 }
 
-module.exports={analyzeOrder,normalize,deliveryType,cashAmount};
+module.exports={analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
