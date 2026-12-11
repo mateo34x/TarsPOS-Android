@@ -568,7 +568,9 @@ test('Pedido asistido desde Inbox reutiliza borrador, confirma por WhatsApp e im
  assert.equal(f.get(draft.id).stage,'location');assert.equal(f.prints(),0);
  assert.equal((await req('inbox',payload)).status,409);
  assert.equal(f.read().next,before);
- assert.match(f.messages.at(-1).text,/ubicación fija/i);
+ assert.match(f.messages.filter(m=>m.jid===customer).at(-1).text,/ubicación fija/i);
+ assert.equal(f.get(draft.id).deliveryPricingMode,undefined);
+ assert.equal(f.get(draft.id).deliveryFee,0);
  await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
  assert.equal(f.get(draft.id).stage,'quote');
  const pending=pos.inboxList(false)[0];assert.equal((await req('inbox',{action:'draftQuote',id:pending.id,orderId:draft.id,revision:pending.draftOrder.stateRevision,value:5000})).status,200);
