@@ -17,6 +17,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify AutoConnect pilot
+        run: |
+          node --check ios/autoconnect/run.mjs
+          node --test ios/autoconnect/test.mjs
+          bash -n ios/autoconnect/setup.sh
       - name: Prepare Xcode project
         run: |
           set -euo pipefail
