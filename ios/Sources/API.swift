@@ -93,6 +93,7 @@ enum Vault {
         return URLSession(configuration:c,delegate:NoRedirect(),delegateQueue:nil)
     }()
     private var generation=UUID()
+    @Published private(set) var configurationID=UUID()
     static func validHost(_ host: String) -> Bool {
         let parts=host.split(separator:".",omittingEmptySubsequences:false)
         guard parts.count==4 else{return false}
@@ -105,11 +106,11 @@ enum Vault {
         let clean=h.hasSuffix("/") ? String(h.dropLast()) : h
         let remote=Self.validRegistry(clean)
         guard (remote || Self.validHost(clean)),k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else {throw APIError(message:"Usa la URL workers.dev o la IP privada y la clave de 64 caracteres")}
-        try Vault.save(k,remote:remote);self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";reset()
+        try Vault.save(k,remote:remote);self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión"}
     func switchMode(_ value:String) {guard !busy else{return};if remote && value != "test"{notice="AutoConnect solo admite el piloto de pruebas";return};mode=value;reset()}
-    func disconnect(){guard !busy else{return};Vault.clear(remote:remote);token="";reset()}
+    func disconnect(){guard !busy else{return};Vault.clear(remote:remote);token="";configurationID=UUID();reset()}
     func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
         guard (Self.validHost(host)||remote),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
         let g=generation, key=token, currentMode=mode
