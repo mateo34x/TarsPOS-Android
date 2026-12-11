@@ -266,11 +266,34 @@ async function printer(bytes) {
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 const draftStore=openDrafts(db);
 const whatsappMenu=openMenu(dir);
 const dashboardCache=new Map();
 function save(){dashboardCache.clear();persist();}
+const transferInfo=()=>whatsappMenu.view().transferInfo||process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.';
+const MAX_PROOF=2*1024*1024;
+async function captureProof(s,o,m){
+ if(!downloadProof||o.test||!m||!o.proof)return;
+ try{
+  const bytes=await downloadProof(m,s,MAX_PROOF);
+  if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>MAX_PROOF)throw Error('Tamaño inválido');
+  const mime=bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217?'image/jpeg':bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))?'image/png':bytes.subarray(0,5).toString()==='%PDF-'?'application/pdf':null;
+  if(!mime)throw Error('Formato inválido');
+  const folder=path.join(dir,'proofs');fs.mkdirSync(folder,{recursive:true,mode:0o700});
+  const filename=require('node:crypto').randomUUID()+'.wa';
+  require('./recovery-store').atomic(path.join(folder,filename),bytes);
+  o.proof.file=filename;o.proof.mime=mime;save();
+ }catch{console.warn('[POS pago] Comprobante no disponible para vista en APK; revisar WhatsApp');}
+}
+function readProof(id,test){
+ assertWritable();
+ const o=draftStore.get(id);
+ if(!o||!!o.test!==test||test||!o.proof?.file||!o.proof?.mime||!/^[a-f0-9-]{36}\.wa$/.test(o.proof.file))throw Error('Comprobante no disponible. Revisa el chat original de WhatsApp.');
+ const file=path.join(dir,'proofs',o.proof.file);
+ const stat=fs.statSync(file,{throwIfNoEntry:false});if(!stat?.isFile()||stat.size>MAX_PROOF)throw Error('Comprobante no disponible');
+ return {mime:o.proof.mime,data:fs.readFileSync(file).toString('base64')};
+}
 const draftTimers=()=>db.draftTimers??={};
 const cancellableDraft=o=>!!o&&!o.test&&(!o.source||o.source==='whatsapp')&&
  ['items','cart','recipient_name','recipient_phone','delivery','address','choose_delivery','collect_details','editing_details','location','quote','accept_total','payment','cash','confirm'].includes(o.stage)&&
@@ -927,7 +950,7 @@ if(!active){
   trackDraft(active);save();
   await draftFlow.greet(s,active,{returning:!!ongoing.length});
   if(greeting(p))return true;
-  if(supplied)return draftFlow.handle(s,active,body,msgContent(m),m.key.id);
+  if(supplied)return draftFlow.handle(s,active,body,msgContent(m),m.key.id,m);
   return true;
 }
 if(draftStore.isDraft(active)){
@@ -940,7 +963,7 @@ if(draftStore.isDraft(active)){
   if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
   if(menuIntent(p)&&!ongoing.length&&!['proof','verify_transfer'].includes(active.stage)){await draftFlow.sendMenu(s,chat,active);return true;}
   if(menuIntent(p)||greeting(p)){await reply(stagePrompt(active));return true;}
-  return draftFlow.handle(s,active,body,msgContent(m),m.key.id);
+  return draftFlow.handle(s,active,body,msgContent(m),m.key.id,m);
 }
 let o=active;
 if(o.cancelRequested){if(yes(p)){delete o.cancelRequested;o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado. Gracias por escribirnos.');await notice(`Pedido #${o.id} cancelado por el cliente.`);}else if(no(p)){delete o.cancelRequested;save();await reply('Continuamos con tu pedido. '+stagePrompt(o));}else await reply('¿Seguro que deseas cancelar? Responde sí o no.');return true;}
@@ -983,12 +1006,12 @@ if(o.stage==='accept_total'){
   else await reply('Responde 1 para confirmar, 2 para modificar o 3 para cancelar.');return true;
 }
 if(o.stage==='verify_transfer'){await reply('Estamos verificando tu transferencia. Te avisaremos cuando quede confirmada.');return true;}
-if(o.stage==='payment'){if(/^(?:1|(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:en |con )?efectivo|efectivo|en efectivo|contraentrega)$/.test(p)){o.payment='cash';o.stage=o.delivery==='delivery'?'cash':'confirm';save();await reply(o.stage==='cash'?'¿Con cuánto vas a pagar? Escribe el monto o exacto.':summary(o)+'\n¿Confirmas tu pedido? Responde sí o no.');}else if(/^(?:2|(?:(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:por |con |en )?)?(?:transferencia|nequi|daviplata|bancolombia)|por transferencia)$/.test(p)){o.payment='transfer';o.stage='proof';save();await reply(summary(o)+'\n'+(process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.')+'\nEnvía la foto o el PDF del comprobante para registrar el pedido.');}else await reply('Responde 1 para efectivo o 2 para transferencia.');return true;}
+if(o.stage==='payment'){if(/^(?:1|(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:en |con )?efectivo|efectivo|en efectivo|contraentrega)$/.test(p)){o.payment='cash';o.stage=o.delivery==='delivery'?'cash':'confirm';save();await reply(o.stage==='cash'?'¿Con cuánto vas a pagar? Escribe el monto o exacto.':summary(o)+'\n¿Confirmas tu pedido? Responde sí o no.');}else if(/^(?:2|(?:(?:pago|pagare|voy a pagar|te pago|quiero pagar) (?:por |con |en )?)?(?:transferencia|nequi|daviplata|bancolombia)|por transferencia)$/.test(p)){o.payment='transfer';o.stage='proof';save();await reply(summary(o)+'\n'+transferInfo()+'\nEnvía la foto o el PDF del comprobante para registrar el pedido.');}else await reply('Responde 1 para efectivo o 2 para transferencia.');return true;}
 if(o.stage==='cash'){let amount=t.replace(/^(?:pago con|pagare con|voy a pagar con|te pago con|tengo|con)\s+/,'');let val=/^(?:exacto|justo|lo justo|valor exacto)$/.test(amount)?total(o):money(amount);if(val===null){const mil=amount.match(/^(\d{1,3})\s*mil(?: pesos)?$/);if(mil)val=Number(mil[1])*1000;}if(val==null||val<total(o)){await reply(`Escribe un valor de al menos ${cop(total(o))}, o exacto.`);return true;}o.cash=val;o.stage='confirm';save();await reply(summary(o)+`\nPagas con: ${cop(val)}\nCambio: ${cop(val-total(o))}\n¿Confirmas? Responde sí o no.`);return true;}
 if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado.');}else await reply('Responde sí para confirmar o no para cancelar.');return true;}
-if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
+if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await captureProof(s,o,m);await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
 // TARS_ANDROID_V002: all writes use the same serial chain as WhatsApp.
-const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
+const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,hasProof:!!o.proof?.file,proofReceivedAt:o.stage==='verify_transfer'?(o.proof?.receivedAt||0):0,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
 function appPage(options){
  assertWritable();
  const key=JSON.stringify([readModel.dayKey(Date.now()),options]);
@@ -1053,13 +1076,13 @@ function serial(operation) {
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText:menu,save,trackDraft,closeDraft,
  total,cop,quote,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,inboxLog,
- transferInfo:()=>process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.'});
+ transferInfo,captureProof});
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}}
 if(recoveredAlerts)save();
 return {
- menuSettings:()=>whatsappMenu.view(), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
+ readProof,menuSettings:()=>whatsappMenu.view(), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),
