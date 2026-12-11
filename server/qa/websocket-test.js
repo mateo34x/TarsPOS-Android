@@ -37,6 +37,48 @@ const access=require('../commercial/access');
    timer.unref();
   })]);
   console.log('PASS WebSocket authentication, initial snapshot and revocation');
+  // Isolated stress: independent sessions, repeated reconnects and heartbeat survival.
+  const stressKey=access.issue(root,'stress');
+  const survivorKey=access.issue(root,'survivor');
+  async function snapshot(token){
+   const ws=connect(token);
+   const [data]=await once(ws,'message',{signal:AbortSignal.timeout(10000)});
+   assert.deepEqual(JSON.parse(data),{conversations:[],online:false});
+   return ws;
+  }
+  async function disconnect(ws){
+   const done=once(ws,'close',{signal:AbortSignal.timeout(10000)});
+   ws.terminate();
+   await done;
+  }
+  const survivor=await snapshot(survivorKey);
+  let peers=await Promise.all(Array.from({length:8},()=>snapshot(stressKey)));
+  for(let round=0;round<6;round++){
+   await new Promise(resolve=>setTimeout(resolve,5000));
+   assert.equal(survivor.readyState,WebSocket.OPEN);
+   assert.ok(peers.every(ws=>ws.readyState===WebSocket.OPEN));
+   await Promise.all(peers.slice(0,4).map(disconnect));
+   peers=[...peers.slice(4),...await Promise.all(Array.from({length:4},()=>snapshot(stressKey)))];
+  }
+  const revoked=peers.map(ws=>once(ws,'close',{signal:AbortSignal.timeout(10000)}));
+  assert.equal(access.revoke(root,'stress'),true);
+  await Promise.all(revoked);
+  assert.equal(survivor.readyState,WebSocket.OPEN);
+  await disconnect(survivor);
+  await new Promise(resolve=>server.close(resolve));
+  server=undefined;
+  server=start({commercial:createPOS({dir:root}),getSocket:()=>null,root,port:0});
+  await once(server,'listening');
+  const restartedUrl='ws://127.0.0.1:'+server.address().port+'/api/inbox/ws?mode=test';
+  const restarted=new WebSocket(restartedUrl,{headers:{Authorization:'Bearer '+survivorKey}});
+  sockets.push(restarted);
+  const [restartData]=await once(restarted,'message',{signal:AbortSignal.timeout(10000)});
+  assert.deepEqual(JSON.parse(restartData),{conversations:[],online:false});
+  const rejected=new WebSocket(restartedUrl,{headers:{Authorization:'Bearer '+stressKey}});
+  sockets.push(rejected);
+  const [restartError]=await once(rejected,'error',{signal:AbortSignal.timeout(10000)});
+  assert.match(restartError.message,/403/);
+  console.log('PASS WebSocket 30s concurrent churn, selective revocation and restart');
  }finally{
   for(const socket of sockets)socket.terminate();
   if(server)await new Promise(resolve=>server.close(resolve));
