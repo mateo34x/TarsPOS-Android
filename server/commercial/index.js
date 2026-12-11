@@ -30,7 +30,22 @@ let jobAbort, jobTimer;
 try { if(store.recover()?.stage==='done')store.clear(); }catch(e){logger.warn('[TAREA] '+e.message);}
 
 installFluentFfmpegQueue();
-const commercial = require('./commercial').createPOS();
+async function downloadProof(message,s,limit){
+ const media=message.message?.ephemeralMessage?.message||message.message||{};
+ const meta=media.imageMessage||media.documentMessage||media.documentWithCaptionMessage?.message?.documentMessage;
+ if(Number(meta?.fileLength)>limit)throw Error('Comprobante demasiado grande');
+ let stream,timer,expired=false;
+ const download=async()=>{
+  stream=await lib.downloadMediaMessage(message,'stream',{options:{timeout:12000}});
+  if(expired){stream.destroy?.();throw Error('Tiempo agotado');}
+  const chunks=[];let size=0;
+  try{for await(const chunk of stream){size+=chunk.length;if(size>limit)throw Error('Comprobante demasiado grande');chunks.push(chunk);}return Buffer.concat(chunks,size);}
+  finally{stream.destroy?.();}
+ };
+ try{return await Promise.race([download(),new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;stream?.destroy?.();reject(Error('Tiempo agotado'));},15000);})]);}
+ finally{clearTimeout(timer);}
+}
+const commercial = require('./commercial').createPOS({downloadProof});
 require('./commercial').startUsbMonitor();
 const commands = new Map();
 for (const name of ['stickers', 'toimg', 'tomp4', 'namesticker', 'recortar', 'owner', 'audio', 'pos']) {
