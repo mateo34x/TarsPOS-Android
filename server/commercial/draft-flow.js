@@ -29,7 +29,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,quoteNotice,proofNotice,finalize,inboxLog,transferInfo}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -158,7 +158,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    }
    await offer(socket,draft);
  }
- async function handle(socket,draft,text,content,messageId){
+ async function handle(socket,draft,text,content,messageId,originalMessage){
    const p=phrase(text);
    if((draft.messages||[]).some(m=>m.id===messageId))return true;
    inboxLog(draft,'in',text||'[Archivo multimedia]',messageId);
@@ -169,6 +169,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      }
      draft.proof={id:messageId,receivedAt:Date.now()};
      change(draft,'verify_transfer',false);
+     await captureProof?.(socket,draft,originalMessage);
      await reply(socket,draft,'Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');
      await proofNotice(socket,draft);
      return true;
