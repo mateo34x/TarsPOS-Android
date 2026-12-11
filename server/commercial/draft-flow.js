@@ -17,6 +17,12 @@ const explicitEdit={
   payment:/^(?:cambia(?:r)?|corrige) (?:mi |el |la )?(?:pago|forma de pago)$/
 };
 const phrase=text=>normalize(text).trim().replace(/^[¡¿]+|[.!?]+$/g,'').replace(/\s+/g,' ');
+const editChoice=t=>{
+ const field=t.replace(/^(?:(?:quiero|quisiera|necesito|puedo) )?(?:cambiar|cambia|modificar|modifica|corregir|corrige|actualizar|actualiza) /,'').replace(/^(?:el|la|los|las|mi) /,'');
+ const options={items:/^(?:pedido|productos?|arroz|cantidad|tamano)$/,address:/^direccion$/,phone:/^(?:telefono|numero(?: de telefono)?|celular)$/,name:/^(?:nombre(?: de quien recibe)?|destinatario)$/,payment:/^(?:pago|forma de pago|metodo de pago)$/,location:/^(?:ubicacion|gps|coordenadas)$/,delivery:/^(?:entrega|tipo de entrega|modalidad de entrega)$/};
+ return Object.keys(options).find(k=>options[k].test(field));
+};
+const editMenu=draft=>'¿Qué dato deseas modificar?\n\n• Productos o cantidad\n• Teléfono\n• Nombre\n• Forma de pago\n• Tipo de entrega'+(draft.delivery==='delivery'?'\n• Dirección\n• Ubicación':'')+'\n\nEscribe el nombre del dato o envía directamente la información corregida.';
 function missing(draft){
  return Object.keys(keys).filter(k=>(k!=='address'||draft.delivery==='delivery')&&((draft.unresolved||[]).includes(k)||
    (k==='items'?!draft.items.length:!draft[keys[k]])));
@@ -114,6 +120,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
  function prompt(draft) {
    if(!draft.delivery)return settings.view().deliveryQuestion;
    if(draft.editField)return 'Indica el nuevo dato.\n* '+fieldLabels[draft.editField]+'.';
+   if(draft.stage==='editing_details'&&!missing(draft).length)return editMenu(draft);
    const pending=missing(draft);
    if(pending.length)return 'Para continuar, nos falta:\n\n'+pending.map(k=>'* '+fieldLabels[k]+'.').join('\n');
    switch(draft.stage){
@@ -213,7 +220,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.stage==='accept_total'&&edit.test(p)){
      draft.reviewReady=false;
      change(draft,'editing_details');
-     await reply(socket,draft,'Indica qué quieres modificar en tu solicitud.');
+     await reply(socket,draft,editMenu(draft));
      return true;
    }
    if(draft.stage==='cash'){
@@ -225,10 +232,24 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
        return true;
      }
    }
-   for(const [key,re] of Object.entries(explicitEdit)){
-     if(re.test(p)){
+   const choice=(draft.stage==='editing_details'||/^(?:(?:quiero|quisiera|necesito|puedo) )?(?:cambiar|cambia|modificar|modifica|corregir|corrige|actualizar|actualiza) /.test(p))?editChoice(p):undefined;
+   if(choice==='location'||choice==='delivery'){
+     if(choice==='location'&&draft.delivery!=='delivery'){await reply(socket,draft,'Tu pedido es para recoger. No necesitamos ubicación.');return true;}
+     // A different location invalidates the previous quote and cash calculation.
+     for(const key of ['coords','km','routeProvider','deliverySurcharge','deliveryPricingMode','quoteAddress','cash','customerAcceptedAt','editField'])delete draft[key];
+     draft.deliveryFee=0;draft.reviewReady=false;
+     if(choice==='delivery'){delete draft.delivery;change(draft,'choose_delivery');await reply(socket,draft,settings.view().deliveryQuestion);}
+     else{draft.autoQuoteOffered=quoteMode()==='auto';change(draft,'location');await reply(socket,draft,LOCATION_PROMPT);}
+     return true;
+   }
+   for(const [key,re] of Object.entries({...explicitEdit,items:/^(?:cambia(?:r)?|modifica(?:r)?) (?:el |mi |los )?(?:pedido|productos|arroz|cantidad)$/})){
+     if(choice===key||re.test(p)){
        if(key==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'Tu pedido es para recoger. Si quieres domicilio, indica el cambio de entrega.');return true;}
        draft.editField=key;
+       if(key==='address'){
+         for(const k of ['coords','km','routeProvider','deliverySurcharge','deliveryPricingMode','quoteAddress','cash','customerAcceptedAt'])delete draft[k];
+         draft.deliveryFee=0;
+       }
        draft.reviewReady=false;
        change(draft,'editing_details');
        await reply(socket,draft,prompt(draft));
