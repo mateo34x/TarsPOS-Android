@@ -70,6 +70,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
           return send(200,inbox(test));
         }
         if (route === '/api/whatsapp-menu') return send(200,commercial.menuSettings());
+        if (route === '/api/payment-proof') return send(200,commercial.readProof(url.searchParams.get('id'),test));
         if (route === '/api/emergency-alert') return send(200,{...commercial.emergencyStatus(),online:!test && !!getSocket()});
         if (route === '/api/session-health') return send(200,test ? {state:'test'} : sessionHealth());
         if (route !== '/api/dashboard') return send(404,{error:'Ruta no disponible'});
