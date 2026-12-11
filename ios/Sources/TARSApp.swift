@@ -405,25 +405,85 @@ func jpeg(_ data:Data,maxBytes:Int)->Data?{
     for quality in [0.85,0.65,0.45,0.25]{if let bytes=scaled.jpegData(compressionQuality:quality),bytes.count<=maxBytes{return bytes}}
     return nil
 }
-struct Cashier:View{
+struct Cashier:View {
     @EnvironmentObject var pos:POS
     @State private var q=[0,0,0]
     @State private var payment="cash"
     @State private var cash=""
     @State private var photo:PhotosPickerItem?=nil
     @State private var bytes:Data?=nil
-    @State private var requestId=UUID().uuidString.lowercased()
+    @State private var verified=false
     @State private var show=false
-    var total:Int{let p=pos.dashboard.rows("products");return (0..<min(3,p.count)).reduce(0){$0+q[$1]*p[$1].num("price")}}
-    var body:some View{Form{
-        Quantities(products:pos.dashboard.rows("products"),quantities:$q)
-        Text(money(total)).font(.title.bold())
-        Picker("Pago",selection:$payment){Text("Efectivo").tag("cash");Text("Transferencia").tag("transfer")}
-        if payment=="cash"{TextField("Efectivo recibido",text:$cash).keyboardType(.numberPad);Text("Cambio: "+money(max(0,(Int(cash) ?? 0)-total)))}
-        else{PhotosPicker(bytes==nil ? "Seleccionar comprobante":"Cambiar comprobante",selection:$photo,matching:.images);if let bytes=bytes,let image=UIImage(data:bytes){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:140)}}
-        Button("Registrar venta"){show=true}.disabled(pos.busy||total<=0||(payment=="cash"&&(Int(cash) ?? 0)<total)||(payment=="transfer"&&bytes==nil))
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Caja").navigationBarTitleDisplayMode(.inline).task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self){bytes=jpeg(raw,maxBytes:1_400_000)}}
-    .confirmationDialog("Registrar "+money(total),isPresented:$show){Button("Confirmar"){Task{if await pos.send("action",["action":"create","requestId":requestId,"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"]){q=[0,0,0];cash="";bytes=nil;photo=nil;requestId=UUID().uuidString.lowercased()}}}}message:{Text(payment=="transfer" ? "Confirma el ingreso bancario real y el comprobante.":"Confirma el importe recibido.")}
+    @State private var pending:JSON?=nil
+    @State private var pendingHost=""
+    @State private var pendingMode=""
+    @State private var pendingSession=UUID()
+    @State private var restored=false
+    var products:[JSON]{pos.dashboard.rows("products")}
+    var total:Int{(0..<min(3,products.count)).reduce(0){$0+q[$1]*products[$1].num("price")}}
+    var locked:Bool{pending != nil || pos.busy}
+    var valid:Bool{pos.connected && !pos.busy && total>0 && (payment=="cash" ? (Int(cash) ?? 0)>=total && (Int(cash) ?? 0)<=99999999 : bytes != nil && verified)}
+    var body:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
+                PageHeader(title:"Caja",subtitle:"Punto de venta · Arroz Paichin")
+                HStack{TagPill(text:pos.mode=="test" ? "PRUEBAS":"REAL",color:pos.mode=="test" ? TarsTheme.accent:TarsTheme.mint);Spacer();Label(pos.connected ? "Conectado":"Sin conexión",systemImage:pos.connected ? "wifi":"wifi.slash").font(.caption).foregroundStyle(pos.connected ? TarsTheme.mint:.orange)}
+                if pos.remote{Text("Piloto aislado · no envía WhatsApp ni imprime recibos reales.").font(.caption).foregroundStyle(TarsTheme.muted)}
+                if pending != nil{
+                    Panel{VStack(alignment:.leading,spacing:10){Label("Venta pendiente de confirmar",systemImage:"exclamationmark.triangle.fill").foregroundStyle(.orange).font(.headline);Text("No cambies de servidor ni de modo. Reintenta exactamente la misma solicitud para evitar duplicados.").font(.caption);Button("Consultar / reintentar venta"){Task{await submit()}}.buttonStyle(.borderedProminent).disabled(!pos.connected||pos.busy||pendingHost != pos.host||pendingMode != pos.mode||pendingSession != pos.configurationID)}}
+                }
+                VStack(alignment:.leading,spacing:6){
+                    Text("Total de la venta").font(.subheadline.weight(.semibold))
+                    Text(money(total)).font(.system(size:42,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+                    Text("\(q.reduce(0,+)) unidades").font(.caption)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
+                Text("Productos").font(.title2.bold())
+                if products.isEmpty{EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Conecta el servidor para cargar los productos.")}
+                ForEach(0..<min(3,products.count),id:\.self){i in
+                    Panel{HStack(spacing:12){
+                        Image(systemName:"takeoutbag.and.cup.and.straw.fill").font(.title2).foregroundStyle(TarsTheme.accent).frame(width:44,height:44).background(TarsTheme.accent.opacity(0.10),in:RoundedRectangle(cornerRadius:12))
+                        VStack(alignment:.leading,spacing:4){Text(products[i].str("name","Producto")).font(.headline);Text(money(products[i].num("price"))).font(.subheadline).foregroundStyle(TarsTheme.muted)}
+                        Spacer()
+                        Button{q[i]=max(0,q[i]-1)}label:{Image(systemName:"minus.circle.fill").font(.title2)}.buttonStyle(.plain).disabled(locked||q[i]==0)
+                        Text(String(q[i])).font(.headline.monospacedDigit()).frame(minWidth:20)
+                        Button{q[i]=min(30,q[i]+1)}label:{Image(systemName:"plus.circle.fill").font(.title2).foregroundStyle(TarsTheme.accent)}.buttonStyle(.plain).disabled(locked||q[i]>=30)
+                    }}
+                }
+                Text("Método de pago").font(.title2.bold())
+                HStack(spacing:10){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer")}
+                Panel{
+                    VStack(alignment:.leading,spacing:12){
+                        if payment=="cash"{
+                            Text("Efectivo recibido").font(.headline)
+                            TextField("$ 0",text:$cash).keyboardType(.numberPad).font(.title2.bold()).padding(12).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:12)).disabled(locked)
+                            HStack{ForEach([20000,50000,100000],id:\.self){n in Button(money(n)){cash=String(n)}.font(.caption.weight(.semibold)).buttonStyle(.bordered).disabled(locked)}}
+                            HStack{Text("Cambio");Spacer();Text(money(max(0,(Int(cash) ?? 0)-total))).font(.title3.bold()).foregroundStyle(TarsTheme.mint)}
+                        }else{
+                            Text("Comprobante").font(.headline)
+                            PhotosPicker(bytes==nil ? "Adjuntar imagen":"Cambiar imagen",selection:$photo,matching:.images).disabled(locked)
+                            if let bytes=bytes,let image=UIImage(data:bytes){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:150)}
+                            Toggle(pos.mode=="test" ? "Comprobante ficticio verificado":"Confirmé el ingreso en la cuenta bancaria",isOn:$verified).disabled(locked)
+                            if pos.mode=="test"{Text("No uses comprobantes ni datos personales reales.").font(.caption).foregroundStyle(TarsTheme.muted)}
+                        }
+                    }
+                }
+            }.padding(16)
+        }.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Caja").navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge:.bottom){
+            Button{show=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text(pos.mode=="test" ? "Registrar prueba":"Registrar venta").fontWeight(.bold);Spacer();Text(money(total)).fontWeight(.bold)}.padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}
+            .buttonStyle(.plain).disabled(!valid||locked).opacity(valid && !locked ? 1:0.45).padding(.horizontal,16).padding(.vertical,8).background(TarsTheme.bg)
+        }
+        .task(id:photo){guard !locked else{return};verified=false;bytes=nil;if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{bytes=jpeg(raw,maxBytes:1_400_000)}}
+        .confirmationDialog("Registrar "+money(total),isPresented:$show){
+            Button("Confirmar"){guard valid,!locked else{return};pending=["action":"create","requestId":UUID().uuidString.lowercased(),"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"&&verified];pendingHost=pos.host;pendingMode=pos.mode;pendingSession=pos.configurationID;Task{await submit()}}
+        }message:{Text(pos.mode=="test" ? "Venta simulada. No se imprimirá un recibo real.":payment=="transfer" ? "Confirma el ingreso bancario y el comprobante.":"Confirma el importe recibido.")}
+    }
+    func payButton(_ title:String,_ icon:String,_ value:String)->some View{
+        Button{payment=value;verified=false}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.subheadline.weight(.semibold))}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain).disabled(locked)
+    }
+    func submit() async {
+        guard let payload=pending,pendingHost==pos.host,pendingMode==pos.mode,pendingSession==pos.configurationID,pos.connected,!pos.busy else{return}
+        if await pos.send("action",payload){pending=nil;q=[0,0,0];cash="";bytes=nil;photo=nil;verified=false}
     }
 }
 struct Proof:View{
@@ -443,14 +503,21 @@ struct Settings:View{
     @State private var key=""
     @State private var closing=""
     var body:some View{Form{
-        Section("Servidor privado"){TextField("IP Tailscale 100.x.x.x",text:$host).keyboardType(.decimalPad).autocorrectionDisabled();SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled();Button("Guardar y conectar"){do{try pos.configure(host,key);key="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}};Button("Desconectar",role:.destructive){pos.disconnect()}}
-        Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");Text("Real").tag("real")}.disabled(pos.busy)}
+        Section("TARS AutoConnect / servidor privado"){
+            TextField("URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Guardar y conectar"){do{try pos.configure(host,key);key="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
+            Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
+            Button("Buscar servidor"){Task{await pos.refresh()}}.disabled(pos.busy)
+            Button("Desconectar",role:.destructive){pos.disconnect()}.disabled(pos.busy)
+        }
+        Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if !pos.remote{Text("Real").tag("real")}}.disabled(pos.busy)}
         if pos.mode=="real"&&pos.connected{
             Section("Negocio"){let service=pos.dashboard.obj("businessService");ConfirmAction(title:pos.dashboard.flag("enabled") ? "Desactivar bot":"Activar bot",path:"action",payload:["action":"enabled","value":!pos.dashboard.flag("enabled")]);TextField("Mensaje de cierre",text:$closing,axis:.vertical);ConfirmAction(title:service.flag("open") ? "Cerrar negocio":"Abrir negocio",path:"action",payload:["action":"businessService","open":!service.flag("open"),"message":closing.isEmpty ? service.str("message"):closing]);ConfirmAction(title:"Domicilios automáticos",path:"action",payload:["action":"mode","value":"auto"]);ConfirmAction(title:"Domicilios manuales",path:"action",payload:["action":"mode","value":"manual"])}
             NavigationLink("Menú y datos de transferencia"){MenuSettings()}
             NavigationLink("Aviso de emergencia"){EmergencySettings()}
         }
-        Section("Conexión"){Text("Mantén Tailscale activo en ambos teléfonos. Los avisos en segundo plano requieren un sistema push aún no incorporado; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
+        Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
     }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host}}
 }
 struct MenuSettings:View{
