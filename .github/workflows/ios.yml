@@ -1,0 +1,47 @@
+name: TARS iOS - unsigned IPA
+on:
+  push:
+    branches: [ios-v100]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tars-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Xcode project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/TARS.xcodeproj -scheme TARS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/tars-ios" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tars-package/Payload" out
+          cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
+          app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
+          test -f "$app/TARS"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.pos.ios
+          lipo -archs "$app/TARS" | grep -w arm64
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-POS-iOS-1.0.0-unsigned.ipa" Payload)
+          unzip -t out/TARS-POS-iOS-1.0.0-unsigned.ipa
+          shasum -a 256 out/*.ipa > out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-POS-iOS-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
