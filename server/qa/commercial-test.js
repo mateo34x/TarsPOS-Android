@@ -565,9 +565,13 @@ test('Pedido asistido desde Inbox reutiliza borrador, confirma por WhatsApp e im
  const before=f.read().next;
  assert.equal((await req('inbox',payload)).status,200);
  assert.equal(f.read().next,before);assert.equal(pos.inboxList(false)[0].automated,true);
- assert.equal(f.get(draft.id).stage,'accept_total');assert.equal(f.prints(),0);
+ assert.equal(f.get(draft.id).stage,'location');assert.equal(f.prints(),0);
  assert.equal((await req('inbox',payload)).status,409);
  assert.equal(f.read().next,before);
+ assert.match(f.messages.at(-1).text,/ubicación fija/i);
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
+ assert.equal(f.get(draft.id).stage,'quote');
+ const pending=pos.inboxList(false)[0];assert.equal((await req('inbox',{action:'draftQuote',id:pending.id,orderId:draft.id,revision:pending.draftOrder.stateRevision,value:5000})).status,200);
  assert.ok(f.messages.some(m=>m.jid===customer&&m.text.includes('63.000')&&m.text.includes('CONFIRMACIÓN')));
  for(const msg of ['sí','exacto','sí'])await f.customerMessage(pos,customer,msg);
  const order=Object.values(f.read().orders).find(o=>o.draftId===draft.id);
@@ -1045,3 +1049,43 @@ test('Comprobante no descargable mantiene transferencia pendiente y no aprueba p
  assert.equal(pos.inboxList(false)[0].draftOrder.hasProof,false);
  assert.throws(()=>pos.readProof(id,false),/no disponible/i);assert.equal(f.prints(),0);
 });
+
+for(const scenario of [{payment:'transfer',fee:6000,state:'extra_proof'},{payment:'transfer',fee:2000,state:'refund'},{payment:'cash',fee:6000,state:'accepted'}]){
+ test('Cambio de domicilio conciliado: '+scenario.payment+' '+scenario.fee,async t=>{
+  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+  await req('action',{action:'enabled',value:true});
+  await f.customerMessage(pos,customer,'A domicilio');
+  await f.customerMessage(pos,customer,'Pedido: una personal\nDirección: Mz B casa 23\nTeléfono: 3001234567\nPago: '+(scenario.payment==='cash'?'efectivo':'Nequi')+'\nNombre: Cliente QA');
+  const draft=f.read().active[customer];
+  const locate=async()=>pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
+  const proof=async()=>pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+  await locate();let chat=pos.inboxList(false)[0];
+  assert.equal((await req('inbox',{action:'draftQuote',id:chat.id,orderId:draft,revision:chat.draftOrder.stateRevision,value:3500})).status,200);
+  await f.customerMessage(pos,customer,'Confirmo');
+  if(scenario.payment==='cash'){await f.customerMessage(pos,customer,'exacto');await f.customerMessage(pos,customer,'Confirmo');}
+  else {await proof();chat=pos.inboxList(false)[0];assert.equal((await req('inbox',{action:'draftProof',id:chat.id,orderId:draft,revision:chat.draftOrder.stateRevision,value:'approve'})).status,200);}
+  const o=f.read().orders['0001'];assert.equal(o.deliveryFee,3500);assert.equal(f.prints(),1);
+  await f.customerMessage(pos,customer,'Quiero cambiar la dirección');
+  assert.equal(f.read().orders['0001'].locationChange.state,'address');
+  await f.customerMessage(pos,customer,'Mz C casa 24');await locate();
+  chat=pos.inboxList(false)[0];assert.equal(chat.activeOrder.locationChange.state,'received');
+  await req('inbox',{action:'claim',id:chat.id});
+  const act=async(action,extra={})=>{const c=pos.inboxList(false)[0];return req('inbox',{action,id:c.id,orderId:'0001',revision:c.activeOrder.stateRevision,...extra});};
+  assert.equal((await act('quoteLocationChange',{fee:scenario.fee,deliveryConfirmed:true})).status,200);
+  const c=pos.inboxList(false)[0].activeOrder.locationChange;
+  assert.equal(c.newTotal,22000+scenario.fee);
+  assert.equal((await act('applyLocationChange',{deliveryConfirmed:true})).status,409);
+  assert.equal((await req('action',{action:'state',id:'0001',expected:'preparing',revision:pos.inboxList(false)[0].activeOrder.stateRevision,value:'dispatched'})).status,409);
+  await f.customerMessage(pos,other,'CONFIRMO DOMICILIO '+c.code);
+  assert.equal(f.read().orders['0001'].locationChange.state,'quoted');
+  await f.customerMessage(pos,customer,'CONFIRMO DOMICILIO '+c.code);
+  assert.equal(f.read().orders['0001'].locationChange.state,scenario.state);
+  if(scenario.state==='extra_proof'){await proof();assert.equal(f.read().orders['0001'].locationChange.state,'extra_review');assert.equal((await act('applyLocationChange',{deliveryConfirmed:true})).status,409);}
+  if(scenario.state==='refund')assert.equal((await act('applyLocationChange',{deliveryConfirmed:true})).status,409);
+  assert.equal(f.read().orders['0001'].deliveryFee,3500);
+  assert.equal((await act('applyLocationChange',{deliveryConfirmed:true,bankVerified:scenario.state==='extra_proof',refundConfirmed:scenario.state==='refund',reference:'QA-123'})).status,200);
+  const saved=f.read().orders['0001'];assert.equal(saved.deliveryFee,scenario.fee);assert.equal(saved.address,'Mz C casa 24');assert.equal(saved.locationHistory.length,1);assert.equal(saved.locationHistory[0].delta,scenario.fee-3500);assert.equal(f.prints(),2);assert.equal(f.read().next,2);
+  assert.equal((await act('applyLocationChange',{deliveryConfirmed:true,bankVerified:true,refundConfirmed:true,reference:'QA-123'})).status,409);
+  const report=await (await req('dashboard')).json();assert.equal(report.salesCount,1);assert.equal(report.whatsappSales,22000+scenario.fee);assert.equal(report[scenario.payment==='cash'?'cashSales':'transferSales'],22000+scenario.fee);
+ });
+}
