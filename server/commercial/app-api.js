@@ -113,7 +113,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         }
         const socket = test ? undefined : getSocket();
         if (route === '/api/inbox') {
-          if (!['claim','reply','close','orderState','takeOrder','proposeChange','applyChange','discardChange','draftQuote','draftProof'].includes(data.action) ||
+          if (!['claim','reply','close','orderState','takeOrder','proposeChange','applyChange','discardChange','draftQuote','draftProof','requestLocationChange','quoteLocationChange','applyLocationChange','discardLocationChange','rejectLocationProof'].includes(data.action) ||
               typeof data.id !== 'string' || !data.id || data.id.length > 128) {
             return send(400,{error:'Solicitud inválida'});
           }
