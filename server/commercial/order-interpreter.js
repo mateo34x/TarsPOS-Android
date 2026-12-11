@@ -21,6 +21,8 @@ function conversationalIntent(input){
  if(/^(?:ya no(?: muchas gracias)?|no muchas gracias|ya no voy a pedir|no voy a llevar nada)$/.test(text))return 'no nada gracias';
  if(/^(?:buenas|hola buenas|holi|holaa|buen dia|que tal)$/.test(text))return 'hola';
  if(/^(?:(?:ok|okey|listo|vale|dale) )?(?:gracias|muchas gracias)$/.test(text))return 'gracias';
+ // A repeat purchase is a fresh request, not permission to clone or confirm a past sale.
+ if(/^(?:(?:quiero|quisiera|necesito|deseo|me gustaria|puedo|podria|voy a|vamos a) )?(?:(?:volver a|regresar a) (?:pedir|comprar|ordenar|hacer un pedido)|(?:pedir|comprar|ordenar|hacer (?:un|el) pedido) (?:otra vez|de nuevo|nuevamente|una vez mas)|(?:hacer|realizar|colocar) (?:otro|un nuevo) pedido|repetir (?:mi|el|un) pedido|repetir (?:la compra|el arroz)|pedir (?:otro|un nuevo) arroz)$/.test(core))return 'quiero otro pedido';
  if(/^(?:(?:quiero|quisiera|necesito|me regala[n]?|me da[n]?|deme|dame) )?(?:otro|otra|un nuevo) (?:arroz|pedido|personal|media|grande)(?: mas)?$/.test(core))return core.replace(/^(?:me regala[n]?|me da[n]?|deme|dame) /,'quiero ').replace(/ mas$/,'');
  return null;
 }
