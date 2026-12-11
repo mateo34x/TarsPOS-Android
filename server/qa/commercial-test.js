@@ -45,8 +45,8 @@ async function pickup(f,pos,jid=customer) {
   }
 }
 
-async function api(t,f,getSocket) {
-  const pos=f.make(),token=access.issue(f.root,'principal');
+async function api(t,f,getSocket,overrides={}) {
+  const pos=f.make(overrides),token=access.issue(f.root,'principal');
   const server=start({commercial:pos,getSocket,root:f.root,port:0});
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   await once(server,'listening');
@@ -996,4 +996,52 @@ test('Variantes de recompra explícita no confunden negaciones ni consultas',()=
   assert.equal(conversationalIntent(phrase),'quiero otro pedido',phrase);
  for(const phrase of ['No quiero pedir otra vez','Gracias','Mi pedido','¿Cómo va mi pedido?','Tal vez vuelva a pedir','No sé si pedir otra vez'])
   assert.notEqual(conversationalIntent(phrase),'quiero otro pedido',phrase);
+});
+
+test('Solicitudes, datos bancarios y comprobante privado: no registra venta hasta aprobación',async t=>{
+ const f=fixture(t),image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCb8AAAAASUVORK5CYII=','base64');
+ const {pos,req,origin,token}=await api(t,f,()=>f.socket,{downloadProof:async()=>image});
+ await req('action',{action:'enabled',value:true});
+ const config=pos.menuSettings(),instructions='Nequi de pruebas: 3000000000. Titular QA.';
+ assert.equal((await req('whatsapp-menu',{revision:config.revision,transferInfo:instructions},'test')).status,400);
+ assert.equal((await req('whatsapp-menu',{revision:config.revision,transferInfo:instructions})).status,200);
+ assert.equal(f.make().menuSettings().transferInfo,instructions);
+ await f.customerMessage(pos,customer,'Entrega: recoger\nPedido: una media\nNombre: Juan Pérez\nTeléfono: 3001234567\nPago: Nequi');
+ await f.customerMessage(pos,customer,'Confirmo');
+ assert.match(f.messages.at(-1).text,/Nequi de pruebas/);
+ const id=f.read().active[customer];
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+ const requestUrl='http://'+origin+'/api/dashboard?mode=real&filter=requests&view=history';
+ const headers={Authorization:'Bearer '+token};
+ const requests=await (await fetch(requestUrl,{headers})).json();
+ assert.equal(requests.orders.length,1);assert.equal(requests.orders[0].id,id);
+ assert.equal(requests.orders[0].stage,'verify_transfer');assert.equal(requests.orders[0].hasProof,true);
+ assert.ok(requests.orders[0].proofReceivedAt>0);assert.equal(requests.salesCount,0);assert.equal(requests.queueCount,0);
+ assert.equal(f.prints(),0);assert.equal(f.read().next,1);
+ const proofUrl='http://'+origin+'/api/payment-proof?mode=real&id='+id;
+ assert.equal((await fetch(proofUrl)).status,401);
+ assert.equal((await fetch(proofUrl.replace('mode=real','mode=test'),{headers})).status,409);
+ const proof=await (await fetch(proofUrl,{headers})).json();
+ assert.equal(proof.mime,'image/png');assert.equal(proof.data,image.toString('base64'));
+ assert.equal(f.make().readProof(id,false).data,proof.data);
+ const chat=pos.inboxList(false)[0];assert.equal(chat.draftOrder.hasProof,true);
+ assert.equal((await req('inbox',{action:'draftProof',id:chat.id,orderId:id,revision:chat.draftOrder.stateRevision,value:'reject'})).status,200);
+ assert.equal((await fetch(proofUrl,{headers})).status,409);
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+ const again=pos.inboxList(false)[0];
+ assert.equal((await req('inbox',{action:'draftProof',id:again.id,orderId:id,revision:again.draftOrder.stateRevision,value:'approve'})).status,200);
+ assert.equal((await (await fetch(requestUrl,{headers})).json()).orders.length,0);
+ assert.equal(f.read().orders['0001'].verified,true);assert.equal(f.prints(),1);
+ assert.equal(pos.readProof('0001',false).data,image.toString('base64'));
+});
+test('Comprobante no descargable mantiene transferencia pendiente y no aprueba pago',async t=>{
+ const f=fixture(t),pos=f.make({downloadProof:async()=>Buffer.alloc(2*1024*1024+1)});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'principal');
+ await f.customerMessage(pos,customer,'Entrega: recoger\nPedido: una media\nNombre: Juan Pérez\nTeléfono: 3001234567\nPago: Nequi');
+ await f.customerMessage(pos,customer,'Confirmo');
+ const id=f.read().active[customer];
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+ assert.equal(f.get(id).stage,'verify_transfer');assert.equal(f.get(id).verified,undefined);
+ assert.equal(pos.inboxList(false)[0].draftOrder.hasProof,false);
+ assert.throws(()=>pos.readProof(id,false),/no disponible/i);assert.equal(f.prints(),0);
 });
