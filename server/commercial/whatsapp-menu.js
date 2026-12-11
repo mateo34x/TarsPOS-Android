@@ -50,7 +50,7 @@ function decodeImage(image) {
 
 function openMenu(dir) {
   const file=path.join(dir,'whatsapp-menu.json');
-  let saved={...defaults,revision:0,image:null};
+  let saved={...defaults,revision:0,image:null,transferInfo:''};
   if(fs.existsSync(file)){
     const parsed=JSON.parse(fs.readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(parsed.revision)||parsed.revision<0||typeof parsed.enabled!=='boolean')throw Error('Configuración de menú inválida');
@@ -58,7 +58,7 @@ function openMenu(dir) {
     saved={...defaults,...parsed};
   }
   function update(body) {
-    if(!body||Object.keys(body).some(k=>!['revision','enabled','welcome','deliveryQuestion','delivery','pickup','farewell','image','resetMessages'].includes(k))){
+    if(!body||Object.keys(body).some(k=>!['revision','enabled','welcome','deliveryQuestion','delivery','pickup','farewell','image','resetMessages','transferInfo'].includes(k))){
       throw Error('Configuración de menú inválida');
     }
     if(body.revision!==saved.revision)throw Error('El menú cambió; ábrelo nuevamente');
@@ -73,6 +73,10 @@ function openMenu(dir) {
       if(!(field in body))continue;
       if(typeof body[field]!=='string'||!body[field].trim()||body[field].length>1500)throw Error('Plantilla inválida (1 a 1500 caracteres)');
       next[field]=body[field].trim();
+    }
+    if('transferInfo' in body){
+      if(typeof body.transferInfo!=='string'||body.transferInfo.length>1000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(body.transferInfo))throw Error('Datos de transferencia inválidos');
+      next.transferInfo=body.transferInfo.trim();
     }
     if('image' in body){
       if(body.image!==null)decodeImage(body.image);
