@@ -29,7 +29,7 @@ public class MainActivity extends AppCompatActivity {
   return !screen.equals("Domicilios")||sameJson(a.opt("mode"),b.opt("mode"),false);
  }
  void reloadPage(int offset){pageOffset=offset;generation++;data=null;render();refresh();}
- String pageFilter(){switch(tab){case "Pedidos":return "all";case "Pendientes":return "pending";case "Cocina":return "kitchen";case "Despachados":return "dispatched";case "Reimpresión":return "reprint";case "Asignar":return "assign";case "Entregas":return "deliveries";case "Cotizar":case "Domicilios":return "quote";case "Activos":return "active";case "Finalizados":return "finished";default:return "none";}}
+ String pageFilter(){switch(tab){case "Pedidos":return "all";case "Solicitudes":return "requests";case "Pendientes":return "pending";case "Cocina":return "kitchen";case "Despachados":return "dispatched";case "Reimpresión":return "reprint";case "Asignar":return "assign";case "Entregas":return "deliveries";case "Cotizar":case "Domicilios":return "quote";case "Activos":return "active";case "Finalizados":return "finished";default:return "none";}}
  void go(String t){tab=t;navigating=true;int dest=t.equals("Inbox")?5:t.equals("Inicio")?1:t.equals("Caja")?3:Arrays.asList("Ajustes","Negocio","Personal","Domicilios","Notificaciones Inbox","WhatsApp").contains(t)?4:2;navigation.setSelectedItemId(dest);navigating=false;scroll.scrollTo(0,0);reloadPage(0);}
  Runnable poll=new Runnable(){public void run(){if(active){if(!token.isEmpty()&&!tab.equals("Caja")&&(!orderScreen()||android.os.SystemClock.uptimeMillis()-lastScrollTouch>900))refresh();timer.postDelayed(this,4000);}}};protected void onResume(){super.onResume();active=true;androidx.core.content.ContextCompat.registerReceiver(this,inboxEvents,new android.content.IntentFilter("com.tars.pos.INBOX_CHANGED"),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);timer.removeCallbacks(poll);timer.post(poll);}protected void onPause(){unregisterReceiver(inboxEvents);active=false;timer.removeCallbacks(poll);super.onPause();}
  @Override public void onBackPressed(){if(!tab.equals("Inicio")){go("Inicio");}else super.onBackPressed();}
@@ -138,18 +138,31 @@ public class MainActivity extends AppCompatActivity {
  default:list(tab);break;}scroll.post(()->scroll.scrollTo(0,y));}
  void global(String title,JSONObject a){if(test&&commercialServer()){Toast.makeText(this,"Cambia a modo real para guardar este ajuste",Toast.LENGTH_LONG).show();return;}confirm(title,"Este ajuste afecta al negocio.",()->action(a));} void roles(String id){String[] labels={"Administrador","Cajero","Cocina","Domiciliario","Quitar acceso"},values={"admin","cajero","cocina","domiciliario","remove"};new MaterialAlertDialogBuilder(this).setTitle(id).setItems(labels,(d,w)->global("Modificar cargo",obj("action","staff","staff",id,"value",values[w]))).show();}
  void list(String kind){
- if(kind.equals("Pedidos")){LinearLayout n=new LinearLayout(this);nav(n,"Activos",()->go("Activos"));nav(n,"Finalizados",()->go("Finalizados"));body.addView(n);}
- JSONArray a=arr("orders");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null)order(o,kind.equals("Cocina")?"Posición "+o.optInt("queuePosition")+" · ":"");}
+ if(Arrays.asList("Pedidos","Solicitudes","Activos","Finalizados").contains(kind)){LinearLayout n=new LinearLayout(this);if(commercialServer())nav(n,"Solicitudes",()->go("Solicitudes"));nav(n,"Activos",()->go("Activos"));nav(n,"Finalizados",()->go("Finalizados"));body.addView(n);if(kind.equals("Solicitudes"))body.addView(text("Solicitudes aún no registradas como venta. Pulsa para revisar en Inbox.",14,MUTED,false));}
+ JSONArray a=arr("orders");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null){if(kind.equals("Solicitudes"))requestCard(o);else order(o,kind.equals("Cocina")?"Posición "+o.optInt("queuePosition")+" · ":"");}}
  int offset=data.optInt("offset"),matching=data.optInt("matching"),limit=data.optInt("limit",PAGE_SIZE);
  if(a.length()==0)tile("Sin pedidos","No hay registros en esta página",PANEL,null);
  tile("Registros",matching==0?"0":(a.length()==0?"Página vacía · "+matching+" registros":(offset+1)+"–"+(offset+a.length())+" de "+matching),PANEL,null);
  if(offset>0||!data.isNull("nextOffset")){LinearLayout pages=new LinearLayout(this);if(offset>0)nav(pages,"Anterior",()->reloadPage(Math.max(0,offset-limit)));if(!data.isNull("nextOffset"))nav(pages,"Siguiente",()->reloadPage(data.optInt("nextOffset")));body.addView(pages);}
  }
 
+ void requestCard(JSONObject o){
+  tile(o.optString("name","Cliente")+" · "+o.optString("status"),items(o)+money(o.optLong("total"))+"\nSolicitud WhatsApp · sin consecutivo definitivo",PANEL,()->openDraftInbox(o.optString("id")));
+ }
+ void openDraftInbox(String draftId){
+  final ApiSession session=apiSession();
+  new Thread(()->{
+   try{
+    JSONArray rows=request("inbox",null,session).optJSONArray("conversations");String found=null;
+    if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;JSONObject draft=row.optJSONObject("draftOrder");if(draft!=null&&draftId.equals(draft.optString("id"))){found=row.optString("id");break;}}
+    final String id=found;runOnUiThread(()->{if(!current(session))return;if(id==null){Toast.makeText(this,"La solicitud cambió; actualiza Pedidos",Toast.LENGTH_LONG).show();refresh();return;}go("Inbox");openInbox(id);});
+   }catch(Exception e){runOnUiThread(()->{if(current(session))Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();});}
+  }).start();
+ }
  String items(JSONObject o){StringBuilder b=new StringBuilder();JSONArray a=o.optJSONArray("items");if(a!=null)for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);b.append(x.optInt("qty")).append(" × ").append(x.optString("name")).append("\n");}return b.toString();} String print(JSONObject o){String p=o.optString("printStatus");return p.equals("sent")?"Enviada a impresora":p.equals("uncertain")?"No confirmada":p.equals("sending")?"Enviando":"Sin imprimir";}
  int stateColor(String s){switch(s){case "delivered":return 0xff9BB1AC;case "cancelled":return 0xffD6A0A5;case "preparing":return 0xffD6AA91;case "dispatched":return GOLD;default:return 0xffD6C39A;}}
  void order(JSONObject o,String prefix){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);LinearLayout c=cardInto(body,WHITE,p,()->details(o));LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.addView(text("#"+o.optString("id"),21,GREEN,true),new LinearLayout.LayoutParams(0,-2,1));Chip state=new Chip(this);state.setTypeface(medium);state.setText(o.optString("status"));state.setTextSize(11);state.setChipBackgroundColor(ColorStateList.valueOf(stateColor(stateKey(o))));state.setTextColor(stateKey(o).equals("delivered")?0xff000000:DARK);state.setClickable(false);state.setEnsureMinTouchTargetSize(false);top.addView(state);c.addView(top);c.addView(text(o.optString("name"),16,INK,true));TextView ageLabel=text("",13,MUTED,false);c.addView(ageLabel);Runnable ageUpdate=()->{long created=o.optLong("createdAt");long age=created>0?Math.max(0,(System.currentTimeMillis()-created)/60000):0;setTextIfChanged(ageLabel,(o.optString("source").equals("pos")?"Punto físico":"WhatsApp")+" · "+elapsed(created));int color=isActive(o)&&age>=20?GREEN:MUTED;if(ageLabel.getCurrentTextColor()!=color)ageLabel.setTextColor(color);};ageUpdates.add(ageUpdate);ageUpdate.run();if(!prefix.isEmpty())c.addView(text(prefix,13,ACCENT,true));c.addView(text(items(o).trim(),14,INK,false));LinearLayout bottom=new LinearLayout(this);bottom.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(text(pay(o),13,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));bottom.addView(text(money(o.optLong("total")),22,GREEN,true));c.addView(bottom);c.addView(text("Factura · "+print(o),12,MUTED,false));}
- void details(JSONObject o){String s=stateKey(o);LinearLayout l=vertical();l.setPadding(dp(20),dp(8),dp(20),dp(12));l.addView(text(o.optString("status")+" · "+elapsed(o.optLong("createdAt")),18,GREEN,true));String detail=items(o)+"Total: "+money(o.optLong("total"))+"\n"+pay(o)+"\nCreación: "+date(o.optLong("createdAt"))+"\nConfirmación: "+date(o.optLong("confirmedAt"))+"\nTeléfono: "+o.optString("phone")+"\nEntrega: "+o.optString("delivery")+"\nDirección: "+o.optString("address")+"\nDomicilio: "+money(o.optLong("deliveryFee"))+"\nDomiciliario: "+o.optString("courier")+"\nImpresión: "+print(o);if(!o.isNull("cash"))detail+="\nEfectivo indicado: "+money(o.optLong("cash"))+"\nCambio: "+money(o.optLong("cash")-o.optLong("total"));JSONArray history=o.optJSONArray("history");if(history!=null)for(int i=0;i<history.length();i++){JSONObject h=history.optJSONObject(i);detail+="\n"+date(h.optLong("at"))+" · "+h.optString("from")+" → "+h.optString("to");}l.addView(text(detail,15,INK,false));ScrollView sc=new ScrollView(this);sc.addView(l);BottomSheetDialog d=new BottomSheetDialog(this);TextView heading=text("Pedido #"+o.optString("id")+(test?" · PRUEBA":""),24,GREEN,true);l.addView(heading,0);d.setContentView(sc);if(!s.equals("cancelled")&&!s.equals("delivered")||test&&isConfirmed(o))button(l,"Cambiar estado",()->{d.dismiss();states(o);});if(o.optBoolean("hasPhoto"))button(l,"Ver comprobante",()->viewPhoto(o));if(isConfirmed(o))button(l,"Reimprimir factura",()->{d.dismiss();confirm("Imprimir copia","Se enviará un recibo físico.",()->action(orderAction(o,"reprint","")));});if(s.equals("quote"))button(l,"Cotizar domicilio",()->{d.dismiss();EditText e=new EditText(this);e.setInputType(2);new MaterialAlertDialogBuilder(this).setTitle("Valor en pesos").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Enviar",(x,w)->{try{action(orderAction(o,"quote",Long.parseLong(e.getText().toString())));}catch(Exception ex){Toast.makeText(this,"Monto inválido",Toast.LENGTH_SHORT).show();}}).show();});if(s.equals("verify_transfer")){button(l,"Aprobar transferencia",()->{d.dismiss();confirm("Verificar pago","Comprueba el abono real en el banco antes de aprobar.",()->action(orderAction(o,"proof","approve")));});button(l,"Solicitar otro comprobante",()->{d.dismiss();confirm("Solicitar comprobante","Se notificará al cliente.",()->action(orderAction(o,"proof","reject")));});}if(isActive(o)&&o.optString("delivery").equals("delivery"))button(l,"Asignar domiciliario",()->{d.dismiss();assign(o);});button(l,"Cerrar",()->d.dismiss());d.show();d.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);}
+ void details(JSONObject o){String s=stateKey(o);LinearLayout l=vertical();l.setPadding(dp(20),dp(8),dp(20),dp(12));l.addView(text(o.optString("status")+" · "+elapsed(o.optLong("createdAt")),18,GREEN,true));String detail=items(o)+"Total: "+money(o.optLong("total"))+"\n"+pay(o)+"\nCreación: "+date(o.optLong("createdAt"))+"\nConfirmación: "+date(o.optLong("confirmedAt"))+"\nTeléfono: "+o.optString("phone")+"\nEntrega: "+o.optString("delivery")+"\nDirección: "+o.optString("address")+"\nDomicilio: "+money(o.optLong("deliveryFee"))+"\nDomiciliario: "+o.optString("courier")+"\nImpresión: "+print(o);if(!o.isNull("cash"))detail+="\nEfectivo indicado: "+money(o.optLong("cash"))+"\nCambio: "+money(o.optLong("cash")-o.optLong("total"));JSONArray history=o.optJSONArray("history");if(history!=null)for(int i=0;i<history.length();i++){JSONObject h=history.optJSONObject(i);detail+="\n"+date(h.optLong("at"))+" · "+h.optString("from")+" → "+h.optString("to");}l.addView(text(detail,15,INK,false));ScrollView sc=new ScrollView(this);sc.addView(l);BottomSheetDialog d=new BottomSheetDialog(this);TextView heading=text("Pedido #"+o.optString("id")+(test?" · PRUEBA":""),24,GREEN,true);l.addView(heading,0);d.setContentView(sc);if(!s.equals("cancelled")&&!s.equals("delivered")||test&&isConfirmed(o))button(l,"Cambiar estado",()->{d.dismiss();states(o);});if(o.optBoolean("hasPhoto"))button(l,"Ver comprobante",()->viewPhoto(o));if(o.optBoolean("hasProof"))button(l,"Ver comprobante WhatsApp",()->viewPaymentProof(o.optString("id")));if(isConfirmed(o))button(l,"Reimprimir factura",()->{d.dismiss();confirm("Imprimir copia","Se enviará un recibo físico.",()->action(orderAction(o,"reprint","")));});if(s.equals("quote"))button(l,"Cotizar domicilio",()->{d.dismiss();EditText e=new EditText(this);e.setInputType(2);new MaterialAlertDialogBuilder(this).setTitle("Valor en pesos").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Enviar",(x,w)->{try{action(orderAction(o,"quote",Long.parseLong(e.getText().toString())));}catch(Exception ex){Toast.makeText(this,"Monto inválido",Toast.LENGTH_SHORT).show();}}).show();});if(s.equals("verify_transfer")){button(l,"Aprobar transferencia",()->{d.dismiss();confirm("Verificar pago","Comprueba el abono real en el banco antes de aprobar.",()->action(orderAction(o,"proof","approve")));});button(l,"Solicitar otro comprobante",()->{d.dismiss();confirm("Solicitar comprobante","Se notificará al cliente.",()->action(orderAction(o,"proof","reject")));});}if(isActive(o)&&o.optString("delivery").equals("delivery"))button(l,"Asignar domiciliario",()->{d.dismiss();assign(o);});button(l,"Cerrar",()->d.dismiss());d.show();d.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);}
  void states(JSONObject o){String s=stateKey(o);ArrayList<String> values=new ArrayList<>(),labels=new ArrayList<>();String[] vs={"pending","preparing","dispatched","delivered","cancelled"},ls={"Pendiente","En preparación","pickup".equals(o.optString("delivery"))?"Listo para recoger":"Despachado","pickup".equals(o.optString("delivery"))?"Recogido":"Entregado","Cancelado"};for(int i=0;i<vs.length;i++){String v=vs[i];boolean ok=v.equals("cancelled")?!s.equals("cancelled")&&!s.equals("delivered"):isConfirmed(o)&&(s.equals("pending")&&v.equals("preparing")||s.equals("preparing")&&(v.equals("pending")||v.equals("dispatched"))||s.equals("dispatched")&&v.equals("delivered"));if(ok&&!v.equals(s)){values.add(v);labels.add(ls[i]);}}if(values.isEmpty()){Toast.makeText(this,"No hay cambios permitidos",Toast.LENGTH_SHORT).show();return;}new MaterialAlertDialogBuilder(this).setTitle("Cambiar estado #"+o.optString("id")).setItems(labels.toArray(new String[0]),(d,w)->confirm(labels.get(w),o.optString("source").equals("pos")?"Se guardará el estado del pedido presencial.":"Se guardará el estado y se avisará al cliente por WhatsApp.",()->action(orderAction(o,"state",values.get(w))))).setNegativeButton("Volver",null).show();}
  void assign(JSONObject o){ArrayList<String> ids=new ArrayList<>();JSONArray a=arr("staff");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);if(x.optString("role").equals("domiciliario"))ids.add(x.optString("id"));}if(ids.isEmpty()){Toast.makeText(this,"No hay domiciliarios registrados",Toast.LENGTH_LONG).show();return;}new MaterialAlertDialogBuilder(this).setTitle("Asignar domiciliario").setItems(ids.toArray(new String[0]),(d,w)->confirm("Asignar entrega",ids.get(w),()->action(orderAction(o,"assign",ids.get(w))))).show();}
 
@@ -161,6 +174,55 @@ public class MainActivity extends AppCompatActivity {
  long cashValue(){try{return Long.parseLong(cashDraft);}catch(Exception e){return 0;}}void updateChange(){long n=cashValue()-cartTotal;change.setText(styled((n>=0?"Cambio: ":"Faltante: ")+money(Math.abs(n))));}
  protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==MENU_IMAGE_PICKER){if(c==RESULT_OK&&d!=null&&d.getData()!=null&&menuEditor!=null)menuEditor.select(d.getData());return;}if(r==31&&c==RESULT_OK&&d!=null&&d.getExtras()!=null){Object x=d.getExtras().get("data");if(x instanceof android.graphics.Bitmap){ByteArrayOutputStream out=new ByteArrayOutputStream();((android.graphics.Bitmap)x).compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out);photo=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);render();}}}
  void submitSale(){if(data==null||busy||cartTotal<=0||(!transfer&&cashValue()<cartTotal)||(transfer&&photo.isEmpty())){Toast.makeText(this,"Revisa productos, efectivo o comprobante",Toast.LENGTH_LONG).show();return;}JSONArray items=new JSONArray();for(int i=0;i<3;i++)if(cart[i]>0)items.put(obj("i",i,"q",cart[i]));JSONObject a=obj("action","create","requestId",draftId,"items",items,"payment",transfer?"transfer":"cash","cash",cashValue(),"photo",transfer?photo:"","verified",transfer);confirm("Registrar "+money(cartTotal),transfer?"Confirma que el dinero ingresó al banco y que la foto es legible.":"Cambio a devolver: "+money(cashValue()-cartTotal),()->{if(busy)return;busy=true;final ApiSession session=apiSession();new Thread(()->{try{JSONObject r=request("action",a,session);runOnUiThread(()->{busy=false;if(!current(session))return;cart=new int[3];cashDraft="";photo="";draftId=java.util.UUID.randomUUID().toString();go("Pedidos");new MaterialAlertDialogBuilder(this).setMessage(r.optString("message")).setPositiveButton("Aceptar",null).show();refresh();});}catch(Exception e){runOnUiThread(()->{busy=false;if(!current(session))return;Toast.makeText(this,e.getMessage()+" · Reintenta sin cambiar el pedido",Toast.LENGTH_LONG).show();});}}).start();});}
+ void viewPaymentProof(String id){
+  final ApiSession session=apiSession();
+  new Thread(()->{try{
+   if(!id.matches("(?:d-[a-f0-9-]{36}|[0-9]+)"))throw new IOException("Identificador inválido");
+   JSONObject result=request("payment-proof",null,session,"&id="+id,null);
+   byte[] bytes=android.util.Base64.decode(result.getString("data"),android.util.Base64.DEFAULT);
+   if(bytes.length>2*1024*1024)throw new IOException("Comprobante demasiado grande");
+   String mime=result.getString("mime");
+   if("application/pdf".equals(mime)){
+    File file=File.createTempFile("tars-proof-",".pdf",getCacheDir());
+    try{
+     try(FileOutputStream out=new FileOutputStream(file)){out.write(bytes);}
+     try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
+      android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(fd);
+      try{
+       int pages=pdf.getPageCount();if(pages<1)throw new IOException("PDF vacío");
+       android.graphics.Bitmap bitmap;
+       try(android.graphics.pdf.PdfRenderer.Page page=pdf.openPage(0)){
+        float scale=Math.min(2f,1800f/Math.max(page.getWidth(),page.getHeight()));
+        bitmap=android.graphics.Bitmap.createBitmap(Math.max(1,Math.round(page.getWidth()*scale)),Math.max(1,Math.round(page.getHeight()*scale)),android.graphics.Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);
+        page.render(bitmap,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+       }
+       final android.graphics.Bitmap preview=bitmap;runOnUiThread(()->{if(current(session))showProofImage(preview,"Comprobante PDF · página 1 de "+pages+(pages>1?" (consulta el resto en WhatsApp)":""));else preview.recycle();});
+      }finally{pdf.close();}
+     }
+    }finally{file.delete();}
+   }else{
+    android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+    if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Imagen inválida");
+    bounds.inJustDecodeBounds=false;bounds.inSampleSize=1;while(Math.max(bounds.outWidth,bounds.outHeight)/bounds.inSampleSize>2400)bounds.inSampleSize*=2;
+    android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);if(bitmap==null)throw new IOException("Imagen no disponible");
+    runOnUiThread(()->{if(current(session))showProofImage(bitmap,"Comprobante de WhatsApp");else bitmap.recycle();});
+   }
+  }catch(Exception e){runOnUiThread(()->{if(current(session))Toast.makeText(this,"No se pudo mostrar. Revisa WhatsApp: "+e.getMessage(),Toast.LENGTH_LONG).show();});}}).start();
+ }
+ void showProofImage(android.graphics.Bitmap bitmap,String title){
+  LinearLayout panel=vertical();panel.setPadding(dp(8),dp(8),dp(8),dp(8));
+  panel.addView(text("Comprueba el abono bancario. La imagen no acredita el pago.",13,MUTED,false));
+  ImageView view=new ImageView(this);view.setImageBitmap(bitmap);view.setScaleType(ImageView.ScaleType.MATRIX);
+  panel.addView(view,new LinearLayout.LayoutParams(-1,dp(400)));
+  android.graphics.Matrix matrix=new android.graphics.Matrix();float[] scale={1f,1f},last={0,0};
+  Runnable reset=()->{if(view.getWidth()==0)return;scale[0]=Math.min((float)view.getWidth()/bitmap.getWidth(),(float)view.getHeight()/bitmap.getHeight());scale[1]=scale[0];matrix.reset();matrix.postScale(scale[0],scale[0]);matrix.postTranslate((view.getWidth()-bitmap.getWidth()*scale[0])/2,(view.getHeight()-bitmap.getHeight()*scale[0])/2);view.setImageMatrix(matrix);};
+  view.post(reset);
+  ScaleGestureDetector detector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScale(ScaleGestureDetector d){float next=Math.max(scale[0],Math.min(scale[0]*5,scale[1]*d.getScaleFactor()));matrix.postScale(next/scale[1],next/scale[1],d.getFocusX(),d.getFocusY());scale[1]=next;view.setImageMatrix(matrix);return true;}});
+  view.setOnTouchListener((v,event)->{detector.onTouchEvent(event);if(event.getActionMasked()==MotionEvent.ACTION_DOWN){last[0]=event.getX();last[1]=event.getY();}else if(event.getActionMasked()==MotionEvent.ACTION_MOVE&&!detector.isInProgress()&&event.getPointerCount()==1){matrix.postTranslate(event.getX()-last[0],event.getY()-last[1]);view.setImageMatrix(matrix);last[0]=event.getX();last[1]=event.getY();}return true;});
+  button(panel,"Restablecer zoom",reset);
+  AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(title).setView(panel).setPositiveButton("Cerrar",null).create();
+  dialog.setOnDismissListener(d->{view.setImageDrawable(null);bitmap.recycle();});dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ }
  void viewPhoto(JSONObject o){final ApiSession session=apiSession();new Thread(()->{try{JSONObject r=request("action",obj("action","photo","id",o.optString("id")),session);byte[] bytes=android.util.Base64.decode(r.optString("message"),0);android.graphics.Bitmap b=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length);runOnUiThread(()->{if(!current(session))return;ImageView v=new ImageView(this);v.setImageBitmap(b);v.setAdjustViewBounds(true);new MaterialAlertDialogBuilder(this).setTitle("Comprobante #"+o.optString("id")).setView(v).setPositiveButton("Cerrar",null).show();});}catch(Exception e){runOnUiThread(()->{if(current(session))Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();});}}).start();}
 
  String reportDay="";
@@ -438,7 +500,7 @@ public class MainActivity extends AppCompatActivity {
   final TextView imageStatus=text("",14,MUTED,false);
   final EditText welcome=new TextInputEditText(MainActivity.this), delivery=new TextInputEditText(MainActivity.this);
   final EditText pickup=new TextInputEditText(MainActivity.this), farewell=new TextInputEditText(MainActivity.this);
-  final EditText deliveryQuestion=new TextInputEditText(MainActivity.this);
+  final EditText deliveryQuestion=new TextInputEditText(MainActivity.this),transferInfo=new TextInputEditText(MainActivity.this);
   final JSONObject config;
   AlertDialog dialog;
   boolean imageEdited,loading;
@@ -467,6 +529,9 @@ public class MainActivity extends AppCompatActivity {
    editorField(panel,delivery,"Plantilla de domicilio","delivery");
    editorField(panel,pickup,"Plantilla de recogida","pickup");
    editorField(panel,farewell,"Mensaje de despedida","farewell");
+   editorField(panel,transferInfo,"Datos públicos para transferencias (opcional)","transferInfo");
+   transferInfo.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1000)});
+   panel.addView(text("Escribe únicamente cuenta, titular y medio de pago. Nunca contraseñas, claves ni PIN.",12,MUTED,false));
    if(!session.test)button(panel,"Restaurar mensajes predeterminados",()->{
     JSONObject defaults=config.optJSONObject("defaults");
     if(defaults==null)return;
@@ -522,7 +587,7 @@ public class MainActivity extends AppCompatActivity {
    }
    JSONObject payload=obj("revision",revision,"enabled",enabled.isChecked(),"welcome",welcome.getText().toString(),
     "deliveryQuestion",deliveryQuestion.getText().toString(),"delivery",delivery.getText().toString(),
-    "pickup",pickup.getText().toString(),"farewell",farewell.getText().toString());
+    "pickup",pickup.getText().toString(),"farewell",farewell.getText().toString(),"transferInfo",transferInfo.getText().toString());
    if(imageEdited)try{payload.put("image",image==null?JSONObject.NULL:image);}catch(JSONException e){throw new IllegalArgumentException(e);}
    loading=true;dialog.getButton(-1).setEnabled(false);
    new Thread(()->{
@@ -582,6 +647,8 @@ public class MainActivity extends AppCompatActivity {
    });
   }
   if("verify_transfer".equals(stage)){
+   if(draft.optBoolean("hasProof"))button(slot,"Ver y ampliar comprobante",()->viewPaymentProof(orderId));
+   else slot.addView(text("Archivo no disponible en TARS. Revisa el WhatsApp original.",13,MUTED,false));
    button(slot,"Verificar transferencia",()->confirm("Aprobar transferencia","Confirma que el dinero ingresó en el banco antes de registrar el pedido.",
     ()->submitAssisted(obj("action","draftProof","id",chatId,"orderId",orderId,"revision",revision,"value","approve"))));
    button(slot,"Pedir otro comprobante",()->submitAssisted(obj("action","draftProof","id",chatId,"orderId",orderId,"revision",revision,"value","reject")));
