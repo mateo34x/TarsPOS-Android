@@ -461,53 +461,92 @@ function humanReplied(h){h.firstHumanReplyAt??=Date.now();delete h.reminderAt;}
 const archiveKey=(chat,test)=>(test?'test:':'real:')+chat;
 function inboxLog(h,direction,text,id){h.messages??=[];if(id&&h.messages.some(m=>m.id===id))return;h.messages.push({id:id||humanToken(),direction,text:String(text).slice(0,4000),at:Date.now()});if(h.messages.length>200)h.messages.splice(0,h.messages.length-200);}
 const ASSISTED_CHANGE_MS=15*60*1000;
-const locationChangePending=o=>['waiting','received'].includes(o?.locationChange?.state);
-const canChangeLocation=o=>!!o&&!o.test&&o.source!=='pos'&&o.stage==='confirmed'&&o.delivery==='delivery'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(o.payment!=='transfer'||o.verified)&&!liveChange(o);
+const locationChangePending=o=>['address','waiting','received','quoted','accepted','extra_proof','extra_review','refund'].includes(o?.locationChange?.state);
+const canChangeLocation=o=>!!o&&!o.test&&o.source!=='pos'&&o.stage==='confirmed'&&o.delivery==='delivery'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(o.payment==='cash'&&!o.cashCollectedAt||o.payment==='transfer'&&o.verified)&&!liveChange(o);
 const locationChangeIntent=p=>/^(?:(?:quiero|quisiera|necesito|puedo|podria|me gustaria) )?(?:cambiar|cambia|modificar|modifica|actualizar|actualiza|corregir|corrige|enviar otra|mandar otra) (?:el |la |mi |otra )?(?:ubicacion|direccion|domicilio|lugar de entrega|gps)(?: (?:de mi pedido|del pedido|por favor|gracias))?$/.test(p);
-function locationChangeView(o){const p=o.locationChange;return p?{state:p.state,address:p.address,coords:p.coords||null,fee:o.deliveryFee||0}:null;}
+function locationChangeView(o){const p=o.locationChange;return p?{state:p.state,address:p.address||'',coords:p.coords||null,fee:o.deliveryFee||0,newFee:p.newFee??null,delta:p.newFee==null?null:p.newFee-(o.deliveryFee||0),newTotal:p.newFee==null?null:total(o)-(o.deliveryFee||0)+p.newFee,code:p.code||'',proofReceived:!!p.proof,suggestedFee:p.suggestedFee??null}:null;}
+async function locationMessage(s,chat,h,message){const sent=await sendDraftNotice(s,chat,message);if(sent){inboxLog(h,'out',message);save();}return sent;}
 async function locationChangeAction(s,a,actor,chat,h,o){
  if(!canChangeLocation(o)||a.revision!==(o.stateRevision||0))throw Error('Pedido cambió o ya salió a reparto');
  if(h.order!==o.id)throw Error('Selecciona la atención del pedido correcto');
  if(a.action==='requestLocationChange'){
-  if(locationChangePending(o))throw Error('Ya se solicitó una ubicación; revisa o descarta el cambio');
+  if(locationChangePending(o)&&o.locationChange.state!=='address')throw Error('Ya se solicitó un cambio; revisa la solicitud');
   const address=typeof a.address==='string'?a.address.trim():'';
   if(address.length<5||address.length>240)throw Error('Escribe la dirección completa de entrega');
   o.locationChange={state:'waiting',address,token:h.token,at:Date.now(),actor:'app:'+actor};
   o.stateRevision=(o.stateRevision||0)+1;save();
-  const message='📍 Para modificar la entrega del pedido #'+o.id+', envíanos la ubicación fija de la nueva dirección: '+address+'. Usa Adjuntar → Ubicación. El encargado revisará el cambio antes de despachar. El pedido original todavía no se ha modificado.';
-  const sent=await sendDraftNotice(s,chat,message);
-  if(sent){humanReplied(h);inboxLog(h,'out',message);save();}
+  const sent=await locationMessage(s,chat,h,'📍 Comparte la ubicación fija de la nueva dirección: '+address+'. Usa Adjuntar → Ubicación. El pedido #'+o.id+' aún no ha cambiado.');
   return sent?'Nueva ubicación solicitada':'Solicitud guardada · envío incierto; revisa WhatsApp';
  }
  const p=o.locationChange;
  if(!locationChangePending(o)||p.token!==h.token)throw Error('No hay cambio de ubicación pendiente');
- if(a.action==='discardLocationChange'){p.state='cancelled';o.stateRevision++;save();const message='Conservamos la dirección original de tu pedido #'+o.id+'.';if(await sendDraftNotice(s,chat,message)){inboxLog(h,'out',message);save();}return 'Cambio descartado';}
- if(a.action!=='applyLocationChange'||p.state!=='received'||!p.coords||a.sameFeeConfirmed!==true||a.deliveryConfirmed!==true)throw Error('Verifica cobertura y confirma que el valor del domicilio no cambia');
- const old={address:o.address,coords:o.coords||null,fee:o.deliveryFee||0};
- o.address=p.address;o.coords={...p.coords};
+ if(a.action==='discardLocationChange'){
+  if(!['address','waiting','received','quoted'].includes(p.state))throw Error('Ya hubo aceptación o posible movimiento de dinero; resuelve la diferencia antes de cerrar');
+  p.state='cancelled';o.stateRevision++;save();await locationMessage(s,chat,h,'Conservamos la dirección original de tu pedido #'+o.id+'.');return 'Cambio descartado';
+ }
+ if(a.action==='quoteLocationChange'){
+  if(p.state!=='received'||!p.coords||!Number.isSafeInteger(a.fee)||a.fee<0||a.fee>99999999||a.deliveryConfirmed!==true)throw Error('Confirma cobertura y tarifa nueva');
+  p.newFee=a.fee;p.code=require('node:crypto').randomBytes(4).toString('hex').toUpperCase();p.state='quoted';o.stateRevision++;save();
+  const delta=p.newFee-(o.deliveryFee||0),newTotal=total(o)+delta;
+  const difference=o.payment==='transfer'?(delta>0?'Abono adicional: '+cop(delta):delta<0?'Devolución manual: '+cop(-delta):'No hay diferencia por pagar'):'Nuevo valor a pagar en efectivo: '+cop(newTotal);
+  const sent=await locationMessage(s,chat,h,'📋 Cambio de domicilio #'+o.id+'\nDirección: '+p.address+'\nDomicilio anterior: '+cop(o.deliveryFee||0)+'\nNuevo domicilio: '+cop(p.newFee)+'\nTotal anterior: '+cop(total(o))+'\nNuevo total: '+cop(newTotal)+'\n'+difference+'\nResponde CONFIRMO DOMICILIO '+p.code+' o RECHAZO DOMICILIO '+p.code+'.');
+  return sent?'Cotización enviada para aprobación':'Cotización guardada · envío incierto; revisa WhatsApp';
+ }
+ if(a.action==='rejectLocationProof'){
+  if(p.state!=='extra_review')throw Error('No hay comprobante adicional pendiente');
+  (p.rejectedProofs??=[]).push(p.proof);delete p.proof;p.state='extra_proof';o.stateRevision++;save();
+  await locationMessage(s,chat,h,'No pudimos verificar el abono adicional. Envía otro comprobante.');return 'Nuevo comprobante solicitado';
+ }
+ if(a.action!=='applyLocationChange'||!p.coords||!Number.isSafeInteger(p.newFee)||a.deliveryConfirmed!==true)throw Error('Requiere aceptación del cliente y revisión de cobertura');
+ const delta=p.newFee-(o.deliveryFee||0);
+ if(o.payment==='transfer'&&delta>0){if(p.state!=='extra_review'||!p.proof||a.bankVerified!==true)throw Error('Verifica el abono adicional en el banco');}
+ else if(o.payment==='transfer'&&delta<0){if(p.state!=='refund'||a.refundConfirmed!==true)throw Error('Registra la devolución real de la diferencia');}
+ else if(p.state!=='accepted')throw Error('El cliente aún no ha aprobado el nuevo total');
+ const reference=typeof a.reference==='string'?a.reference.trim():'';
+ if(o.payment==='transfer'&&delta!==0&&(reference.length<3||reference.length>120))throw Error('Registra una referencia de la operación bancaria');
+ const old={address:o.address,coords:o.coords||null,fee:o.deliveryFee||0,total:total(o)};
+ o.address=p.address;o.coords={...p.coords};o.deliveryFee=p.newFee;
  for(const k of ['km','routeProvider','deliverySurcharge','quoteAddress','autoQuoteOffered'])delete o[k];
+ if(o.payment==='cash'&&delta!==0)delete o.cash;
  o.deliveryPricingMode='manual';o.stateRevision++;
- (o.locationHistory??=[]).push({at:Date.now(),actor:'app:'+actor,old,new:{address:o.address,coords:o.coords,fee:o.deliveryFee||0},revision:o.stateRevision});
+ (o.locationHistory??=[]).push({at:Date.now(),actor:'app:'+actor,old,new:{address:o.address,coords:o.coords,fee:o.deliveryFee,total:total(o)},delta,reference,payment:o.payment,proof:p.proof||null,revision:o.stateRevision});
  p.state='applied';p.appliedAt=Date.now();o.printStatus='sending';save();
  try{await print(receipt(o,false,true));o.printStatus='sent';}catch{o.printStatus='uncertain';}save();
- const message='✅ Actualizamos la dirección y ubicación del pedido #'+o.id+'.\nNueva dirección: '+o.address+'\nEl total sigue siendo '+cop(total(o))+'.';
- if(await sendDraftNotice(s,chat,message)){inboxLog(h,'out',message);save();}
- await adminNotice(s,'Pedido #'+o.id+': ubicación actualizada. Revisa la orden corregida y avisa al domiciliario asignado.');
- return 'Ubicación actualizada · mismo valor'+(o.printStatus==='sent'?' · comprobante corregido':' · revisa impresión');
+ await locationMessage(s,chat,h,'✅ Actualizamos el domicilio del pedido #'+o.id+'.\nNueva dirección: '+o.address+'\nNuevo total: '+cop(total(o))+(o.payment==='cash'?'\nPaga este total al recibir.':'\nDiferencia conciliada por el encargado.'));
+ await adminNotice(s,'Pedido #'+o.id+': domicilio y total actualizados. Revisa el comprobante corregido y avisa al domiciliario asignado.');
+ return 'Domicilio y total actualizados'+(o.printStatus==='sent'?' · comprobante corregido':' · revisa impresión');
 }
 async function captureLocationChange(s,chat,m,body,matches,h){
- const loc=msgContent(m).locationMessage;
- if(!loc||!h)return false;
+ if(!h)return false;
  const o=matches.find(x=>locationChangePending(x)&&x.locationChange.token===h.token&&h.order===x.id);
  if(!o||!canChangeLocation(o))return false;
- const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
- if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){await sendDraftNotice(s,chat,'Ubicación inválida. Envía una ubicación fija.');return true;}
- o.locationChange.coords={lat,lng};o.locationChange.state='received';o.stateRevision++;
- h.at=Date.now();inboxLog(h,'in','[Nueva ubicación recibida]',m.key.id);save();
- const message='Recibimos la nueva ubicación. El encargado debe verificarla antes de confirmar el cambio.';
- if(await sendDraftNotice(s,chat,message)){inboxLog(h,'out',message);save();}
- await adminNotice(s,'Pedido #'+o.id+': nueva ubicación recibida. Revisa el cambio en Inbox antes de despachar.');
- return true;
+ const p=o.locationChange,content=msgContent(m),loc=content.locationMessage;
+ const record=()=>{o.stateRevision=(o.stateRevision||0)+1;h.at=Date.now();inboxLog(h,'in',body||'[Archivo multimedia]',m.key.id);save();};
+ if(p.state==='address'){
+  const address=body.trim().replace(/^(?:nueva )?direcci[oó]n\s*:\s*/i,'');
+  if(!/[\p{L}]/u.test(address)||address.length<5||address.length>240||!/\b(?:mz|mza|manzana|cs|casa|cl|calle|cra|kr|carrera|av|avenida|barrio|sector|vereda|edificio|conjunto|apto|apartamento|torre|bloque|etapa|lote|transversal|diagonal)\b/i.test(address)||/[?¿]/.test(address)){return false;}
+  p.address=address;p.state='waiting';record();await locationMessage(s,chat,h,'📍 Ahora envía la ubicación fija de esa dirección desde WhatsApp.');return true;
+ }
+ if(p.state==='waiting'&&loc){
+  const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
+  if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){await locationMessage(s,chat,h,'Ubicación inválida. Envía una ubicación fija.');return true;}
+  p.coords={lat,lng};p.state='received';record();
+  if(deliveryMode()==='auto'){try{const q=await quote(p.coords,Date.now());if(q&&Number.isSafeInteger(q.fee)&&q.fee>=0&&q.fee<=99999999){p.suggestedFee=q.fee;save();}}catch{console.warn('[POS rutas] Cotización de cambio no disponible');}}
+  await locationMessage(s,chat,h,'Recibimos la nueva ubicación. Estamos revisando la tarifa del domicilio.');await adminNotice(s,'Pedido #'+o.id+': cotiza la nueva ubicación en Inbox antes de despachar.');return true;
+ }
+ const decision=phrase(body).match(/^(confirmo|rechazo) domicilio ([a-f0-9]{8})$/);
+ if(p.state==='quoted'&&decision&&decision[2].toUpperCase()===p.code&&!/[?¿]/.test(body)){
+  if(decision[1]==='rechazo'){p.state='cancelled';record();await locationMessage(s,chat,h,'Conservamos el domicilio original.');return true;}
+  const delta=p.newFee-(o.deliveryFee||0);
+  p.state=o.payment==='transfer'?(delta>0?'extra_proof':delta<0?'refund':'accepted'):'accepted';record();
+  await locationMessage(s,chat,h,p.state==='extra_proof'?'Transfiere únicamente '+cop(delta)+' de diferencia.\n'+transferInfo()+'\nEnvía la foto o PDF del comprobante adicional.':p.state==='refund'?'El encargado deberá devolver '+cop(-delta)+' antes de aplicar el cambio.':'Gracias. El encargado confirmará el cambio antes del despacho.');
+  await adminNotice(s,'Pedido #'+o.id+': el cliente aceptó la nueva tarifa. Revisa la diferencia en Inbox.');return true;
+ }
+ if(p.state==='extra_proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')){
+  p.proof={id:m.key.id,receivedAt:Date.now()};p.state='extra_review';record();
+  await locationMessage(s,chat,h,'Comprobante adicional recibido. Verificaremos el ingreso en el banco antes de modificar tu pedido.');await adminNotice(s,'Pedido #'+o.id+': verifica el abono adicional en el banco y revisa el comprobante en WhatsApp.');return true;
+ }
+ return false;
 }
 const validRequestId=x=>typeof x==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
 const assistedItems=items=>{
@@ -571,7 +610,7 @@ async function assistedAction(s,a,test,actor,chat,h){
   save();throw Error('Solicitud guardada; envío incierto. Verifica WhatsApp antes de finalizar la atención o repetir');
  }
  const o=confirmed.find(x=>x.id===a.orderId);
- if(['requestLocationChange','applyLocationChange','discardLocationChange'].includes(a.action)){if(!o||confirmed.length!==1)throw Error('Selecciona el pedido exacto');return locationChangeAction(s,a,actor,chat,h,o);}
+ if(['requestLocationChange','quoteLocationChange','applyLocationChange','discardLocationChange','rejectLocationProof'].includes(a.action)){if(!o||confirmed.length!==1)throw Error('Selecciona el pedido exacto');return locationChangeAction(s,a,actor,chat,h,o);}
  if(!o||confirmed.length!==1||locationChangePending(o)||!editableConfirmed(o)||a.revision!==(o.stateRevision||0))throw Error('Pedido no modificable: revisa su estado, pago e impresión');
  if(a.action==='proposeChange'){
   if(!validRequestId(a.requestId)||a.kitchenConfirmed!==true||a.cashUncollected!==true)throw Error('Confirma disponibilidad de cocina y que no se ha recibido dinero');
@@ -670,7 +709,7 @@ async function inboxAction(s,a,test,actor){
  }
  const who='app:'+actor;
  if(h.by!=='customer'&&h.by!==who)throw Error('Conversación asignada a otro encargado');
- if(['takeOrder','proposeChange','applyChange','discardChange','requestLocationChange','applyLocationChange','discardLocationChange'].includes(a.action))return assistedAction(s,a,test,actor,chat,h);
+ if(['takeOrder','proposeChange','applyChange','discardChange','requestLocationChange','quoteLocationChange','applyLocationChange','discardLocationChange','rejectLocationProof'].includes(a.action))return assistedAction(s,a,test,actor,chat,h);
  if(a.action==='claim'){h.by=who;h.at=Date.now();save();return 'Atención asignada';}
  if(a.action==='close'){
   if(h.by!==who)throw Error('Acepta la atención primero');
@@ -968,7 +1007,7 @@ if(statusIntent(p)){
 }
 if(!own&&ongoing.length&&(!active||emptyDraft)&&locationChangeIntent(p)){
  if(ongoing.length!==1||!canChangeLocation(latest)){await reply('El cambio de entrega necesita revisión de un encargado. No hemos cambiado tu pedido.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
- await changeHuman(s,latest,true,'customer',m.key,body);await reply('Claro, indícanos la nueva dirección completa. Un encargado te solicitará la ubicación y revisará el domicilio antes de confirmar el cambio.');return true;
+ await changeHuman(s,latest,true,'customer',m.key,body);const h=humanChats()[latest.chat];if(h&&!locationChangePending(latest)){latest.locationChange={state:'address',token:h.token,at:Date.now(),actor:'customer'};latest.stateRevision=(latest.stateRevision||0)+1;h.escalationVersion=0;save();}await reply('Claro, indícanos la nueva dirección completa. Después te solicitaré la ubicación fija para revisar el valor del domicilio.');return true;
 }
 if(!own&&ongoing.length&&(!active||emptyDraft)){
  if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
