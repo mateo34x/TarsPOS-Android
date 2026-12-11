@@ -8,7 +8,7 @@ const readModel=require('./read-model');
 const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
-const {analyzeOrder,deliveryType}=require('./order-interpreter');
+const {analyzeOrder,deliveryType,conversationalIntent}=require('./order-interpreter');
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
@@ -832,7 +832,7 @@ if(cmd==='!posprecio'){let fee=money(a.slice(2).join(' '));if(o.stage!=='quote'|
 if(cmd==='!pospago'){if(o.stage==='verify_transfer'&&o.proof){await verifyNew(s,o);await reply('Pago verificado.');return true;}if(o.stage!=='confirmed'||o.payment!=='transfer'||!o.proof){await reply('No hay transferencia pendiente en ese pedido.');return true;}if(!o.verified){o.verified=true;save();await send(o.chat,`✅ Pago del pedido #${o.id} verificado.`);}await reply('Pago marcado como verificado.');return true;}
 if(cmd==='!poshumano'||cmd==='!posretomar'){if(o.test){await reply('No aplica a pedidos de prueba.');return true;}await changeHuman(s,o,cmd==='!poshumano','owner');await reply(cmd==='!poshumano'?'Atención humana activa para #'+o.id:'Atención automática reanudada para #'+o.id);return true;}
 if(cmd==='!posreimprimir'){if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
-const p=phrase(body);
+const p=conversationalIntent(body)||phrase(body);
 const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
 const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
 const latest=ongoing[0]||confirmed[0];
