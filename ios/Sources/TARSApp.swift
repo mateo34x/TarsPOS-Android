@@ -12,39 +12,209 @@ struct Root: View {
     @State private var tab=0
     var body: some View {
         TabView(selection:$tab) {
-            NavigationStack {Home()}.tabItem{Label("Inicio",systemImage:"house")}.tag(0)
+            NavigationStack {Home(tab:$tab)}.tabItem{Label("Inicio",systemImage:"house")}.tag(0)
             NavigationStack {Orders()}.tabItem{Label("Pedidos",systemImage:"list.clipboard")}.tag(1)
             NavigationStack {Inbox()}.tabItem{Label("Inbox",systemImage:"bubble.left.and.bubble.right")}.tag(2)
             NavigationStack {Cashier()}.tabItem{Label("Caja",systemImage:"cart")}.tag(3)
             NavigationStack {Settings()}.tabItem{Label("Ajustes",systemImage:"gearshape")}.tag(4)
         }
-        .tint(.mint)
+        .tint(TarsTheme.accent)
+        .preferredColorScheme(.dark)
+        .toolbarBackground(TarsTheme.surface,for:.tabBar)
         .task(id:phase){guard phase == .active else{return};while !Task.isCancelled {await pos.refresh();try? await Task.sleep(nanoseconds:5_000_000_000)}}
         .alert("TARS POS",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
     }
 }
+
+enum TarsTheme {
+    static let bg = Color(red:0.045,green:0.045,blue:0.065)
+    static let surface = Color(red:0.115,green:0.115,blue:0.145)
+    static let accent = Color(red:0.78,green:0.72,blue:0.97)
+    static let mint = Color(red:0.58,green:0.88,blue:0.73)
+    static let muted = Color(red:0.71,green:0.71,blue:0.76)
+    static let ink = Color(red:0.10,green:0.08,blue:0.17)
+}
+struct Panel<Content:View>:View {
+    let content:Content
+    init(@ViewBuilder content:()->Content){self.content=content()}
+    var body:some View{
+        content.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:22))
+            .overlay{RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.06),lineWidth:1)}
+    }
+}
+struct TagPill:View{
+    let text:String;let color:Color
+    var body:some View{Text(text).font(.caption.weight(.semibold)).foregroundStyle(color)
+        .padding(.horizontal,10).padding(.vertical,6).background(color.opacity(0.14),in:Capsule())}
+}
+struct PageHeader:View{
+    let title:String;let subtitle:String
+    var body:some View{VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:32,weight:.bold));Text(subtitle).font(.subheadline).foregroundStyle(TarsTheme.muted)}.frame(maxWidth:.infinity,alignment:.leading).padding(.top,4)}
+}
+struct EmptyPanel:View{
+    let icon:String;let title:String;let message:String
+    var body:some View{Panel{VStack(spacing:12){Image(systemName:icon).font(.system(size:32,weight:.light)).foregroundStyle(TarsTheme.accent);Text(title).font(.headline);Text(message).font(.subheadline).foregroundStyle(TarsTheme.muted).multilineTextAlignment(.center)}.frame(maxWidth:.infinity).padding(.vertical,22)}}
+}
 struct Home: View {
     @EnvironmentObject var pos:POS
+    @Binding var tab:Int
     var body: some View {
-        List {
-            Section {Label(pos.connected ? "Servidor conectado":"Sin conexión",systemImage:pos.connected ? "checkmark.circle.fill":"wifi.slash");Text(pos.mode=="real" ? "PRODUCCIÓN":"MODO PRUEBAS").font(.caption.bold());Text(pos.dashboard.flag("online") ? "WhatsApp conectado":"WhatsApp no disponible")}
-            Section("Ventas de hoy"){Text(money(pos.dashboard.num("sales"))).font(.largeTitle.bold());LabeledContent("Pedidos",value:String(pos.dashboard.num("salesCount")));LabeledContent("WhatsApp",value:money(pos.dashboard.num("whatsappSales")));LabeledContent("Punto físico",value:money(pos.dashboard.num("posSales")));LabeledContent("Efectivo",value:money(pos.dashboard.num("cashSales")));LabeledContent("Transferencia",value:money(pos.dashboard.num("transferSales")))}
-            Section("Operación"){ForEach(["pending","preparing","dispatched"],id:\.self){k in LabeledContent(["pending":"Pendientes","preparing":"Preparando","dispatched":"Despachados"][k]!,value:String(pos.dashboard.obj("stateCounts").num(k)))};LabeledContent("Conversaciones",value:String(pos.chats.count))}
-        }.navigationTitle("TARS POS").refreshable{await pos.refresh()}
+        ScrollView{
+            VStack(alignment:.leading,spacing:18){
+                HStack(alignment:.center){
+                    VStack(alignment:.leading,spacing:3){
+                        Text("paichin").font(.system(size:29,weight:.semibold))
+                        Text("TARS POS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(TarsTheme.muted)
+                    }
+                    Spacer()
+                    TagPill(text:pos.mode=="real" ? "REAL":"PRUEBAS",color:TarsTheme.accent)
+                }
+                Panel{
+                    VStack(spacing:12){
+                        statusLine("Servidor",pos.connected ? "Conectado":"Sin conexión",pos.connected ? "wifi":"wifi.slash",pos.connected ? TarsTheme.mint:.orange)
+                        Divider()
+                        statusLine("WhatsApp",pos.mode=="test" ? "Modo de pruebas":pos.dashboard.flag("online")&&pos.connected ? "Conectado":"No disponible","bubble.left.and.bubble.right",pos.dashboard.flag("online")&&pos.connected ? TarsTheme.mint:TarsTheme.muted)
+                        if !pos.connected{
+                            Button{tab=4}label:{HStack{Text("Configurar conexión");Spacer();Image(systemName:"chevron.right")}.font(.subheadline.weight(.semibold))}
+                            .buttonStyle(.plain).foregroundStyle(TarsTheme.accent)
+                        }
+                    }
+                }
+                salesCard
+                Text("Operación").font(.title2.bold())
+                HStack(spacing:9){
+                    stat("Pendientes","clock","pending","pending")
+                    stat("Preparando","flame","preparing","kitchen")
+                    stat("Despachados","truck.box","dispatched","dispatched")
+                }
+                Text("Administración").font(.title2.bold())
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10){
+                    Button{openOrders("active")}label:{shortcut("Pedidos","Todos los canales","list.clipboard")}.buttonStyle(.plain)
+                    Button{openOrders("kitchen")}label:{shortcut("Cocina","Cola de pedidos","flame")}.buttonStyle(.plain)
+                    Button{openOrders("deliveries")}label:{shortcut("Domicilios","Envíos asignados","truck.box")}.buttonStyle(.plain)
+                    NavigationLink{SalesSummary()}label:{shortcut("Ventas","Resumen y pagos","chart.bar.xaxis")}.buttonStyle(.plain)
+                    Button{tab=2}label:{shortcut("Inbox","Atención al cliente","bubble.left.and.bubble.right")}.buttonStyle(.plain)
+                    Button{tab=3}label:{shortcut("Caja","Nueva venta","cart")}.buttonStyle(.plain)
+                }
+            }.padding(.horizontal,16).padding(.vertical,14)
+        }.background(TarsTheme.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.navigationBar).refreshable{await pos.refresh()}
+    }
+    func openOrders(_ filter:String){pos.filter=filter;tab=1;Task{await pos.refresh()}}
+    func value(_ key:String)->String{pos.dashboard.isEmpty ? "—":money(pos.dashboard.num(key))}
+    func statusLine(_ title:String,_ subtitle:String,_ icon:String,_ color:Color)->some View{
+        HStack(spacing:12){Image(systemName:icon).font(.title3.weight(.medium)).foregroundStyle(color).frame(width:32);VStack(alignment:.leading,spacing:3){Text(title).font(.subheadline.weight(.semibold));Text(subtitle).font(.caption).foregroundStyle(TarsTheme.muted)};Spacer();Circle().fill(color).frame(width:8,height:8)}
+    }
+    var salesCard:some View{
+        VStack(alignment:.leading,spacing:12){
+            HStack(alignment:.top){
+                VStack(alignment:.leading,spacing:5){Text("Ventas de hoy").font(.headline);Text(value("sales")).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)}
+                Spacer()
+                Image(systemName:"chart.bar.fill").font(.title2).padding(13).background(TarsTheme.ink.opacity(0.09),in:RoundedRectangle(cornerRadius:14))
+            }
+            if !pos.connected{Text(pos.dashboard.isEmpty ? "Conecta el servidor para consultar ventas":"Últimos datos recibidos · sin conexión").font(.caption)}
+            Divider().overlay(TarsTheme.ink.opacity(0.10))
+            HStack{
+                saleMetric("WhatsApp",value("whatsappSales"))
+                Spacer()
+                saleMetric("Punto físico",value("posSales"))
+            }
+            HStack{
+                Text(pos.dashboard.isEmpty ? "— pedidos":"\(pos.dashboard.num("salesCount")) pedidos")
+                Spacer()
+                Button{tab=3}label:{Label("Nueva venta",systemImage:"plus.circle.fill").font(.subheadline.bold())}.buttonStyle(.plain)
+            }.font(.caption.weight(.semibold))
+        }.padding(18).foregroundStyle(TarsTheme.ink)
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .background(LinearGradient(colors:[Color(red:0.86,green:0.82,blue:0.98),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:25))
+    }
+    func saleMetric(_ title:String,_ value:String)->some View{
+        VStack(alignment:.leading,spacing:4){Text(title).font(.caption);Text(value).font(.system(size:19,weight:.bold,design:.rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)}
+    }
+    func stat(_ title:String,_ icon:String,_ key:String,_ filter:String)->some View{
+        Button{openOrders(filter)}label:{
+            VStack(spacing:7){
+                Image(systemName:icon).font(.system(size:21,weight:.medium)).foregroundStyle(TarsTheme.accent)
+                Text(pos.dashboard.isEmpty ? "—":String(pos.dashboard.obj("stateCounts").num(key))).font(.system(size:27,weight:.bold,design:.rounded)).monospacedDigit()
+                Text(title).font(.caption).foregroundStyle(TarsTheme.muted).lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth:.infinity).padding(.vertical,16).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:20))
+        }.buttonStyle(.plain)
+    }
+    func shortcut(_ title:String,_ subtitle:String,_ icon:String)->some View{
+        HStack(spacing:9){
+            Image(systemName:icon).font(.system(size:19,weight:.medium)).foregroundStyle(TarsTheme.accent).frame(width:40,height:40).background(TarsTheme.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+            VStack(alignment:.leading,spacing:3){Text(title).font(.subheadline.bold());Text(subtitle).font(.caption2).foregroundStyle(TarsTheme.muted).lineLimit(2)}
+            Spacer(minLength:0)
+            Image(systemName:"chevron.right").font(.caption2).foregroundStyle(TarsTheme.muted)
+        }.padding(12).frame(maxWidth:.infinity,minHeight:78,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18))
+    }
+}
+struct SalesSummary:View{
+    @EnvironmentObject var pos:POS
+    var body:some View{
+        ScrollView{VStack(alignment:.leading,spacing:16){
+            PageHeader(title:"Ventas de hoy",subtitle:pos.mode=="real" ? "Producción · pesos colombianos":"Modo pruebas · pesos colombianos")
+            if pos.dashboard.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin datos",message:"Conecta el servidor para consultar los informes.")}
+            else{
+                if !pos.connected{Text("Últimos datos recibidos · sin conexión").font(.caption).foregroundStyle(.orange)}
+                Panel{VStack(alignment:.leading,spacing:8){Text("Total registrado").font(.subheadline);Text(money(pos.dashboard.num("sales"))).font(.system(size:36,weight:.bold,design:.rounded)).foregroundStyle(TarsTheme.accent);Text("\(pos.dashboard.num("salesCount")) pedidos")}}
+                Panel{VStack(spacing:14){LabeledContent("WhatsApp",value:money(pos.dashboard.num("whatsappSales")));Divider();LabeledContent("Punto físico",value:money(pos.dashboard.num("posSales")));Divider();LabeledContent("Efectivo",value:money(pos.dashboard.num("cashSales")));Divider();LabeledContent("Transferencia",value:money(pos.dashboard.num("transferSales")))}}
+            }
+        }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Ventas").navigationBarTitleDisplayMode(.inline).refreshable{await pos.refresh()}
     }
 }
 struct OrderRow: View {
     let order:JSON
-    var body:some View{VStack(alignment:.leading,spacing:5){HStack{Text(order.str("id").hasPrefix("d-") ? "Solicitud":"#"+order.str("id")).font(.headline);Spacer();Text(money(order.num("total"))).bold()};Text(order.str("name"));Text(order.str("status")).font(.caption).foregroundStyle(.secondary);if order.flag("locationChangePending"){Label("Cambio de domicilio pendiente",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}}}
+    var statusColor:Color{
+        if ["verify_transfer","quote"].contains(order.str("stage")){return .orange}
+        switch order.str("fulfillment"){
+        case "delivered":return TarsTheme.mint
+        case "dispatched":return .cyan
+        case "preparing":return order.str("stage")=="confirmed" ? .orange:TarsTheme.accent
+        default:return TarsTheme.accent
+        }
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack(alignment:.top){
+                Text(order.str("id").hasPrefix("d-") ? "Solicitud":"#"+order.str("id")).font(.system(size:21,weight:.bold,design:.rounded))
+                Spacer(minLength:6);TagPill(text:order.str("status","Pedido"),color:statusColor)
+            }
+            Text(order.str("name","Cliente")).font(.headline)
+            HStack(spacing:6){Image(systemName:order.str("source")=="pos" ? "storefront":"bubble.left");Text(order.str("source")=="pos" ? "Punto físico":"WhatsApp");if !order.str("delivery").isEmpty{Text("·");Text(order.str("delivery")=="delivery" ? "Domicilio":"Recogida")}}.font(.caption).foregroundStyle(TarsTheme.muted)
+            ForEach(order.rows("items").indices,id:\.self){i in let item=order.rows("items")[i];Text("\(item.num("qty")) × \(item.str("name"))").font(.subheadline)}
+            Divider()
+            HStack{
+                VStack(alignment:.leading,spacing:3){Text(order.str("payment")=="transfer" ? "Transferencia":order.str("payment")=="cash" ? "Efectivo":"Pago pendiente").font(.caption);if order.str("payment")=="transfer"{Text(order.flag("verified") ? "Verificada":"Pendiente de verificar").font(.caption2).foregroundStyle(order.flag("verified") ? TarsTheme.mint:.orange)}}
+                Spacer()
+                Text(money(order.num("total"))).font(.system(size:24,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+            }
+            if order.flag("locationChangePending"){Label("Cambio de domicilio pendiente",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
 }
 struct Orders:View {
     @EnvironmentObject var pos:POS
+    let filters=[("requests","Solicitudes"),("active","Activos"),("kitchen","Cocina"),("finished","Finalizados"),("all","Todos"),("pending","Pendientes"),("dispatched","Despachados"),("deliveries","Domicilios")]
     var body:some View{
-        List{
-            Picker("Filtro",selection:$pos.filter){Text("Solicitudes").tag("requests");Text("Activos").tag("active");Text("Cocina").tag("kitchen");Text("Finalizados").tag("finished");Text("Todos").tag("all")}.onChange(of:pos.filter){_ in Task{await pos.refresh()}}
-            ForEach(pos.orders.indices,id:\.self){i in NavigationLink{OrderDetail(id:pos.orders[i].str("id"))}label:{OrderRow(order:pos.orders[i])}}
-            if pos.nextOffset != nil{Button("Cargar más"){Task{await pos.more()}}}
-        }.navigationTitle("Pedidos").refreshable{await pos.refresh()}
+        ScrollView{
+            LazyVStack(alignment:.leading,spacing:12){
+                PageHeader(title:"Pedidos",subtitle:pos.mode=="real" ? "TARS POS · REAL":"TARS POS · PRUEBAS")
+                ScrollView(.horizontal,showsIndicators:false){
+                    HStack(spacing:8){
+                        ForEach(filters.indices,id:\.self){i in let f=filters[i];Button{pos.filter=f.0}label:{Text(f.1).font(.subheadline.weight(.semibold)).padding(.vertical,11).padding(.horizontal,15).foregroundStyle(pos.filter==f.0 ? TarsTheme.ink:Color.white).background(pos.filter==f.0 ? TarsTheme.accent:TarsTheme.surface,in:Capsule())}.buttonStyle(.plain)}
+                    }
+                }
+                if !pos.connected{Text("Sin conexión · actualiza o revisa Ajustes").font(.caption).foregroundStyle(.orange)}
+                if pos.orders.isEmpty{EmptyPanel(icon:"list.clipboard",title:pos.connected ? "Sin pedidos":"Sin datos disponibles",message:pos.connected ? "No hay pedidos en esta categoría.":"Conecta el servidor para consultar los pedidos.")}
+                ForEach(pos.orders.map{$0.str("id")},id:\.self){id in
+                    if let o=pos.orders.first(where:{$0.str("id")==id}){
+                        NavigationLink{OrderDetail(id:id)}label:{Panel{OrderRow(order:o)}}.buttonStyle(.plain)
+                    }
+                }
+                if pos.nextOffset != nil{Button("Cargar más"){Task{await pos.more()}}.frame(maxWidth:.infinity).padding(12)}
+            }.padding(16)
+        }.background(TarsTheme.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.navigationBar).refreshable{await pos.refresh()}.onChange(of:pos.filter){_ in Task{await pos.refresh()}}
     }
 }
 struct OrderDetail:View {
@@ -63,7 +233,7 @@ struct OrderDetail:View {
                 if order.flag("hasProof")||order.flag("hasPhoto"){Button("Ver comprobante"){proof=true}}
                 if order.str("stage")=="confirmed"{OrderActions(order:order)}
             }
-        }.navigationTitle("Detalle").sheet(isPresented:$proof){Proof(id:id,physical:order.flag("hasPhoto"))}
+        }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Detalle").navigationBarTitleDisplayMode(.inline).sheet(isPresented:$proof){Proof(id:id,physical:order.flag("hasPhoto"))}
     }
 }
 struct ConfirmAction:View {
@@ -90,10 +260,45 @@ struct OrderActions:View {
     }
     func payload(_ action:String,_ value:String)->JSON{["action":action,"id":order.str("id"),"expected":state,"revision":order.num("stateRevision"),"value":value]}
 }
+
 struct Inbox:View {
     @EnvironmentObject var pos:POS
+    @State private var search=""
+    @State private var filter="all"
+    var filtered:[JSON]{
+        pos.chats.filter{c in
+            let pending=c.obj("draftOrder").str("stage")=="verify_transfer" || (!c.flag("automated")&&c.str("assigned")=="customer") || c.obj("activeOrder").flag("locationChangePending")
+            let match=filter=="all" || (filter=="pending"&&pending) || (filter=="human" && !c.flag("automated"))
+            return match && (search.isEmpty || c.str("name").localizedCaseInsensitiveContains(search) || c.str("id").localizedCaseInsensitiveContains(search))
+        }
+    }
     var body:some View{
-        List{ForEach(pos.chats.indices,id:\.self){i in let c=pos.chats[i];NavigationLink{Chat(id:c.str("id"))}label:{VStack(alignment:.leading){Text(c.str("name")).font(.headline);Text(c.obj("draftOrder").str("status",c.flag("automated") ? "Atención automática":"Atención humana")).font(.caption);Text(c.rows("messages").last?.str("text") ?? "").lineLimit(2).foregroundStyle(.secondary)}}}}.navigationTitle("Inbox").refreshable{await pos.refresh()}
+        ScrollView{LazyVStack(alignment:.leading,spacing:12){
+            PageHeader(title:"Inbox",subtitle:"Conversaciones de WhatsApp")
+            HStack{Image(systemName:"magnifyingglass").foregroundStyle(TarsTheme.muted);TextField("Buscar cliente",text:$search)}.padding(13).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:15))
+            HStack(spacing:8){inboxFilter("Todas","all");inboxFilter("Pendientes","pending");inboxFilter("Humanas","human")}
+            if !pos.connected{Text("Sin conexión al servidor").font(.caption).foregroundStyle(.orange)}
+            if filtered.isEmpty{EmptyPanel(icon:"bubble.left.and.bubble.right",title:"Sin conversaciones",message:pos.connected ? "No hay conversaciones para este filtro.":"Conecta TARS para recibir los mensajes.")}
+            ForEach(filtered.map{$0.str("id")},id:\.self){id in
+                if let c=filtered.first(where:{$0.str("id")==id}){
+                    NavigationLink{Chat(id:id)}label:{
+                        Panel{
+                            HStack(alignment:.top,spacing:12){
+                                Text(String(c.str("name","Cliente").prefix(1)).uppercased()).font(.title2.bold()).foregroundStyle(TarsTheme.ink).frame(width:46,height:46).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:15))
+                                VStack(alignment:.leading,spacing:6){
+                                    HStack{Text(c.str("name","Cliente")).font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(TarsTheme.muted)}
+                                    Text(c.rows("messages").last?.str("text") ?? "Conversación abierta").font(.subheadline).lineLimit(2).foregroundStyle(TarsTheme.muted)
+                                    TagPill(text:c.obj("draftOrder").str("status",c.flag("automated") ? "Atención automática":"Atención humana"),color:c.obj("draftOrder").str("stage")=="verify_transfer" ? .orange:TarsTheme.accent)
+                                }
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline).toolbar(.hidden,for:.navigationBar).refreshable{await pos.refresh()}
+    }
+    func inboxFilter(_ title:String,_ key:String)->some View{
+        Button{filter=key}label:{Text(title).font(.caption.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(filter==key ? TarsTheme.ink:Color.white).background(filter==key ? TarsTheme.accent:TarsTheme.surface,in:Capsule())}.buttonStyle(.plain)
     }
 }
 struct Chat:View {
@@ -128,10 +333,10 @@ struct Chat:View {
                     }
                 }
                 if !active.isEmpty{OrderRow(order:active);OrderActions(order:active);if active.flag("canChangeLocation"){LocationControls(chat:id,order:active)};if active.flag("canModify"){ProductChange(chat:id,order:active)}}
-                Section("Mensajes"){ForEach(c.rows("messages").indices,id:\.self){i in let m=c.rows("messages")[i];HStack{if m.str("direction")=="out"{Spacer()};Text(m.str("text")).padding(8).background(m.str("direction")=="out" ? Color.mint.opacity(0.22):Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:12));if m.str("direction") != "out"{Spacer()}}}}
+                Section("Mensajes"){ForEach(c.rows("messages").indices,id:\.self){i in let m=c.rows("messages")[i];HStack{if m.str("direction")=="out"{Spacer()};Text(m.str("text")).padding(8).background(m.str("direction")=="out" ? TarsTheme.accent.opacity(0.22):Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:12));if m.str("direction") != "out"{Spacer()}}}}
                 if !c.flag("automated"){Section{TextField("Responder al cliente",text:$message,axis:.vertical).disabled(attempt != nil);Button(attempt==nil ? "Enviar":"Reintentar mismo mensaje"){let text=attempt ?? message.trimmingCharacters(in:.whitespacesAndNewlines);guard !text.isEmpty else{return};attempt=text;Task{if await pos.send("inbox",["action":"reply","id":id,"text":text,"requestId":requestId]){message="";attempt=nil;requestId=UUID().uuidString.lowercased()}}}.disabled(pos.busy||message.isEmpty)}}
             }
-        }.navigationTitle(c.str("name","Inbox")).refreshable{await pos.refresh()}.sheet(isPresented:$assisted){Assisted(chat:c)}.sheet(isPresented:$proof){Proof(id:draft.str("id"),physical:false)}
+        }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle(c.str("name","Inbox")).navigationBarTitleDisplayMode(.inline).refreshable{await pos.refresh()}.sheet(isPresented:$assisted){Assisted(chat:c)}.sheet(isPresented:$proof){Proof(id:draft.str("id"),physical:false)}
     }
     func draftAction(_ action:String,_ value:Any)->JSON{["action":action,"id":id,"orderId":draft.str("id"),"revision":draft.num("stateRevision"),"value":value]}
 }
@@ -217,7 +422,7 @@ struct Cashier:View{
         if payment=="cash"{TextField("Efectivo recibido",text:$cash).keyboardType(.numberPad);Text("Cambio: "+money(max(0,(Int(cash) ?? 0)-total)))}
         else{PhotosPicker(bytes==nil ? "Seleccionar comprobante":"Cambiar comprobante",selection:$photo,matching:.images);if let bytes=bytes,let image=UIImage(data:bytes){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:140)}}
         Button("Registrar venta"){show=true}.disabled(pos.busy||total<=0||(payment=="cash"&&(Int(cash) ?? 0)<total)||(payment=="transfer"&&bytes==nil))
-    }.navigationTitle("Caja").task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self){bytes=jpeg(raw,maxBytes:1_400_000)}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Caja").navigationBarTitleDisplayMode(.inline).task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self){bytes=jpeg(raw,maxBytes:1_400_000)}}
     .confirmationDialog("Registrar "+money(total),isPresented:$show){Button("Confirmar"){Task{if await pos.send("action",["action":"create","requestId":requestId,"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"]){q=[0,0,0];cash="";bytes=nil;photo=nil;requestId=UUID().uuidString.lowercased()}}}}message:{Text(payment=="transfer" ? "Confirma el ingreso bancario real y el comprobante.":"Confirma el importe recibido.")}
     }
 }
@@ -246,7 +451,7 @@ struct Settings:View{
             NavigationLink("Aviso de emergencia"){EmergencySettings()}
         }
         Section("Conexión"){Text("Mantén Tailscale activo en ambos teléfonos. Los avisos en segundo plano requieren un sistema push aún no incorporado; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.navigationTitle("Ajustes").onAppear{host=pos.host}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host}}
 }
 struct MenuSettings:View{
     @EnvironmentObject var pos:POS
