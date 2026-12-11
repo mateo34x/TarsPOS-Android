@@ -49,6 +49,7 @@ enum Vault {
     @Published var nextOffset: Int? = nil
     private var token = Vault.load(remote: UserDefaults.standard.string(forKey:"host")?.hasPrefix("https://") == true)
     @Published var connectionStatus = "Sin conexión"
+    @Published private(set) var lastConnected: Date? = nil
     private var cachedOrigin:String?
     private var cachedUntil=Date.distantPast
     private var refreshing=false
@@ -108,7 +109,7 @@ enum Vault {
         guard (remote || Self.validHost(clean)),k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else {throw APIError(message:"Usa la URL workers.dev o la IP privada y la clave de 64 caracteres")}
         try Vault.save(k,remote:remote);self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
     }
-    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión"}
+    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil}
     func switchMode(_ value:String) {guard !busy else{return};if remote && value != "test"{notice="AutoConnect solo admite el piloto de pruebas";return};mode=value;reset()}
     func disconnect(){guard !busy else{return};Vault.clear(remote:remote);token="";configurationID=UUID();reset()}
     func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
@@ -140,8 +141,12 @@ enum Vault {
             let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50")])
             let i=try await request("inbox")
             guard g==generation,f==filter,!busy else{return}
-            dashboard=d;orders=d.rows("orders");nextOffset=d["nextOffset"] as? Int;chats=i.rows("conversations");connected=true;connectionStatus=remote ? "HTTPS · Piloto verificado":"Servidor privado conectado"
+            lastConnected=Date();dashboard=d;orders=d.rows("orders");nextOffset=d["nextOffset"] as? Int;chats=i.rows("conversations");connected=true;connectionStatus=remote ? "HTTPS · Piloto verificado":"Servidor privado conectado"
         } catch is CancellationError {} catch {if g==generation{connected=false;cachedOrigin=nil;connectionStatus=error.localizedDescription}}
+    }
+    func searchServer() async {
+        guard !busy,!refreshing else{return}
+        cachedOrigin=nil;cachedUntil = .distantPast;await refresh()
     }
     func more() async {
         guard let offset=nextOffset,!busy else{return};busy=true;defer{busy=false}

@@ -47,5 +47,5 @@ test("isolated gateway: auth, challenge, test-only routes, sale validation and e
  assert.equal((await post({...sale,action:"enabled"})).status,403);
  const dashboard=await (await fetch(base+"/api/dashboard?mode=test",{headers:auth})).json();
  assert.equal(dashboard.sales,44000);assert.equal(dashboard.salesCount,1);assert.equal(dashboard.orders.length,1);
- assert.equal(dashboard.orders[0].printStatus,"simulated");assert.equal(dashboard.orders[0].fingerprint,undefined);
+ assert.equal(dashboard.orders[0].items[0].qty,2);assert.equal(dashboard.orders[0].printStatus,"simulated");assert.equal(dashboard.orders[0].fingerprint,undefined);
 });

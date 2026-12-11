@@ -151,16 +151,50 @@ struct Home: View {
 }
 struct SalesSummary:View{
     @EnvironmentObject var pos:POS
+    @State private var day=Date()
+    @State private var report:JSON=[:]
+    @State private var reportError=""
+    private var dayKey:String{
+        let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=TimeZone(identifier:"America/Bogota");f.dateFormat="yyyy-MM-dd";return f.string(from:day)
+    }
     var body:some View{
         ScrollView{VStack(alignment:.leading,spacing:16){
-            PageHeader(title:"Ventas de hoy",subtitle:pos.mode=="real" ? "Producción · pesos colombianos":"Modo pruebas · pesos colombianos")
-            if pos.dashboard.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin datos",message:"Conecta el servidor para consultar los informes.")}
-            else{
-                if !pos.connected{Text("Últimos datos recibidos · sin conexión").font(.caption).foregroundStyle(.orange)}
-                Panel{VStack(alignment:.leading,spacing:8){Text("Total registrado").font(.subheadline);Text(money(pos.dashboard.num("sales"))).font(.system(size:36,weight:.bold,design:.rounded)).foregroundStyle(TarsTheme.accent);Text("\(pos.dashboard.num("salesCount")) pedidos")}}
-                Panel{VStack(spacing:14){LabeledContent("WhatsApp",value:money(pos.dashboard.num("whatsappSales")));Divider();LabeledContent("Punto físico",value:money(pos.dashboard.num("posSales")));Divider();LabeledContent("Efectivo",value:money(pos.dashboard.num("cashSales")));Divider();LabeledContent("Transferencia",value:money(pos.dashboard.num("transferSales")))}}
+            PageHeader(title:pos.remote ? "Ventas de hoy":"Informe de ventas",subtitle:pos.mode=="real" ? "Producción · pesos colombianos":"Modo pruebas · pesos colombianos")
+            if !pos.remote{
+                DatePicker("Fecha",selection:$day,in:...Date(),displayedComponents:.date)
+                Button("Volver a hoy"){day=Date()}
             }
-        }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Ventas").navigationBarTitleDisplayMode(.inline).refreshable{await pos.refresh()}
+            if !reportError.isEmpty{Text(reportError).font(.caption).foregroundStyle(.orange)}
+            if pos.remote ? pos.dashboard.isEmpty : report.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin datos",message:"Conecta el servidor para consultar los informes.")}
+            else{
+                let d=pos.remote ? pos.dashboard:report
+                Panel{VStack(alignment:.leading,spacing:8){Text("Total registrado").font(.subheadline);Text(money(d.num("sales"))).font(.system(size:36,weight:.bold,design:.rounded)).foregroundStyle(TarsTheme.accent);Text("\(d.num("salesCount")) pedidos")}}
+                Panel{VStack(spacing:14){LabeledContent("WhatsApp",value:money(d.num("whatsappSales")));Divider();LabeledContent("Punto físico",value:money(d.num("posSales")));Divider();LabeledContent("Efectivo",value:money(d.num("cashSales")));Divider();LabeledContent("Transferencia",value:money(d.num("transferSales")))}}
+                if !pos.remote{
+                    Panel{VStack(spacing:12){
+                        LabeledContent("Cancelaciones",value:String(d.num("cancelled")))
+                        LabeledContent("Sin fecha exacta",value:String(d.num("cancelledUnknown")))
+                        let units=d["units"] as? [Int] ?? []
+                        ForEach(Array(units.prefix(3).enumerated()),id:\.offset){entry in LabeledContent(["Personal","Media","Grande"][entry.offset],value:String(entry.element))}
+                        LabeledContent("Otros productos",value:String(d.num("otherUnits")))
+                    }}
+                }
+            }
+        }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Ventas").navigationBarTitleDisplayMode(.inline)
+        .task(id:dayKey+pos.mode+pos.host){await load()}
+        .refreshable{await load()}
+    }
+    func load() async{
+        if pos.remote{await pos.refresh();return}
+        let key=dayKey,mode=pos.mode,host=pos.host
+        report=[:];reportError=""
+        do{
+            let result=try await pos.request("dashboard",nil,[.init(name:"view",value:"report"),.init(name:"day",value:key),.init(name:"limit",value:"1")])
+            guard !Task.isCancelled,key==dayKey,mode==pos.mode,host==pos.host else{return}
+            let data=result.obj("report")
+            guard data.str("day")==key else{throw APIError(message:"Informe no disponible")}
+            report=data
+        }catch{if !Task.isCancelled,key==dayKey,mode==pos.mode,host==pos.host{reportError=error.localizedDescription}}
     }
 }
 struct OrderRow: View {
@@ -255,7 +289,14 @@ struct OrderActions:View {
                 }
             }
             if ["pending","preparing"].contains(state)&&order.str("payment")=="cash" && !order.flag("locationChangePending") && (order.str("source") != "pos" || pos.mode=="test"){ConfirmAction(title:"Cancelar pedido",path:"action",payload:payload("state","cancelled"))}
-            ConfirmAction(title:"Reimprimir copia",path:"action",payload:payload("reprint",""),message:"Comprueba antes que no exista un envío de impresión incierto.")
+            if !pos.remote {
+                if order.str("delivery")=="delivery" && ["pending","preparing","dispatched"].contains(state){
+                    ForEach(pos.dashboard.rows("staff").filter{$0.str("role")=="domiciliario"}.map{$0.str("id")},id:\.self){id in
+                        ConfirmAction(title:"Asignar "+id,path:"action",payload:payload("assign",id))
+                    }
+                }
+                ConfirmAction(title:"Reimprimir copia",path:"action",payload:payload("reprint",""),message:"Comprueba antes que no exista un envío de impresión incierto.")
+            }
         }
     }
     func payload(_ action:String,_ value:String)->JSON{["action":action,"id":order.str("id"),"expected":state,"revision":order.num("stateRevision"),"value":value]}
@@ -508,7 +549,8 @@ struct Settings:View{
             SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Guardar y conectar"){do{try pos.configure(host,key);key="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
             Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
-            Button("Buscar servidor"){Task{await pos.refresh()}}.disabled(pos.busy)
+            if let last=pos.lastConnected{LabeledContent("Última conexión"){Text(last,style:.time)}}
+            Button("Buscar servidor"){Task{await pos.searchServer()}}.disabled(pos.busy)
             Button("Desconectar",role:.destructive){pos.disconnect()}.disabled(pos.busy)
         }
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if !pos.remote{Text("Real").tag("real")}}.disabled(pos.busy)}

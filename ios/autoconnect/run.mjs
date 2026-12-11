@@ -50,7 +50,7 @@ const server=http.createServer(async(req,res)=>{
    if(prior){if(prior.fingerprint!==fingerprint)return response(res,409,{error:"La solicitud original tiene otros datos"});return response(res,200,{message:"Venta de prueba ya registrada #"+prior.id});}
    if(orders.length>=1000)throw Error("Límite de ventas de piloto");
    const id="TEST-"+String(orders.length+1).padStart(4,"0"),now=Date.now();
-   const o={id,requestId:a.requestId,fingerprint,test:true,source:"pos",name:"Consumidor de prueba",delivery:"pickup",items:a.items.map(i=>({i:i.i,q:i.q,name:products[i.i].name,price:products[i.i].price})),total,payment:a.payment,cash:a.payment==="cash"?a.cash:0,createdAt:now,confirmedAt:now,stage:"confirmed",fulfillment:"preparing",status:"preparing",printStatus:"simulated"};
+   const o={id,requestId:a.requestId,fingerprint,test:true,source:"pos",name:"Consumidor de prueba",delivery:"pickup",items:a.items.map(i=>({i:i.i,q:i.q,name:products[i.i].name,qty:i.q,price:products[i.i].price})),total,payment:a.payment,cash:a.payment==="cash"?a.cash:0,createdAt:now,confirmedAt:now,stage:"confirmed",fulfillment:"preparing",status:"preparing",printStatus:"simulated"};
    persist([o,...orders]);return response(res,200,{message:"Venta de prueba #"+id+" · impresión simulada"});
   }
   return response(res,404,{error:"Ruta no disponible en piloto"});
@@ -58,30 +58,35 @@ const server=http.createServer(async(req,res)=>{
 });
 server.requestTimeout=20000;server.headersTimeout=10000;server.maxConnections=32;
 let child,stopped=false,origin="",retry,interval,publishing=false,epoch=0,nextPublish=0;
+let failures=0,ready=false;
+function failureLabel(e){
+ const code=e.cause?.code||e.code||e.name;
+ return [e.message,code&&code!==e.message?code:null].filter(Boolean).join(" · ");
+}
 async function publish(){
  if(!origin||publishing||stopped||Date.now()<nextPublish)return;
- publishing=true;const current=origin,g=epoch;
+ publishing=true;const current=origin,g=epoch;let phase="Verificando túnel";
  try{
   const nonce=randomBytes(32).toString("hex");
   const check=await fetch(current+"/autoconnect/proof?nonce="+nonce,{redirect:"error",signal:AbortSignal.timeout(10000)});
   if(!check.ok||!equal((await check.json()).proof||"",sign("proof-v1\n"+nonce)))throw Error("Prueba de identidad fallida");
   if(g!==epoch||stopped)return;
+  phase="Publicando registro";
   const expires=Math.floor(Date.now()/1000)+300;
   const r=await fetch(config.registry+"/v1/endpoint",{method:"PUT",redirect:"error",headers:{"Authorization":"Bearer "+config.publish,"Content-Type":"application/json"},body:JSON.stringify({origin:current,expires,signature:sign("endpoint-v1\n"+current+"\n"+expires)}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error("Registro HTTP "+r.status);
-  if(g===epoch)nextPublish=Date.now()+120000;
-  console.log("[AUTOCONNECT] Dirección publicada:",current);
- }catch(e){if(g===epoch)nextPublish=Date.now()+15000;console.warn("[AUTOCONNECT]",e.message);}finally{publishing=false;}
+  if(g===epoch&&!stopped){nextPublish=Date.now()+120000;failures=0;if(!ready){ready=true;console.log("[AUTOCONNECT] Dirección publicada:",current);}else console.log("[AUTOCONNECT] Registro renovado");}
+ }catch(e){if(g===epoch&&!stopped){ready=false;failures++;const delay=Math.min(15000,1000*2**Math.min(failures,4));nextPublish=Date.now()+delay;console.warn("[AUTOCONNECT]",phase+" · "+failureLabel(e)+" · reintento en "+delay/1000+" s");}}finally{publishing=false;}
 }
 function launch(){
- if(stopped)return;origin="";epoch++;nextPublish=0;
+ if(stopped)return;origin="";epoch++;nextPublish=0;ready=false;failures=0;console.log("[TÚNEL] Iniciando conexión HTTPS de prueba");
  child=spawn("cloudflared",["tunnel","--url","http://127.0.0.1:8878"],{stdio:["ignore","pipe","pipe"]});
  let buffer="";
- const inspect=chunk=>{buffer=(buffer+chunk.toString()).slice(-8192);const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);if(match&&!origin){origin=match[0];void publish();}};
+ const inspect=chunk=>{buffer=(buffer+chunk.toString()).slice(-8192);const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);if(match&&!origin){origin=match[0];nextPublish=Date.now()+2000;console.log("[TÚNEL] URL asignada; esperando disponibilidad");}};
  child.stdout.on("data",inspect);child.stderr.on("data",inspect);
  child.on("error",e=>console.warn("[TÚNEL]",e.message));
  child.on("close",()=>{origin="";epoch++;if(!stopped){console.warn("[TÚNEL] Reiniciando en 10 s");retry=setTimeout(launch,10000);}});
 }
 server.on("error",e=>{console.error("[PILOTO]",e.message);process.exit(1);});
-server.listen(8878,"127.0.0.1",()=>{console.log("[PILOTO] Puerto 8878 · nunca usa 8766");launch();interval=setInterval(publish,10000);});
+server.listen(8878,"127.0.0.1",()=>{console.log("[PILOTO] Puerto 8878 · nunca usa 8766");launch();interval=setInterval(publish,1000);});
 for(const sig of ["SIGINT","SIGTERM"])process.on(sig,()=>{stopped=true;clearInterval(interval);clearTimeout(retry);child?.kill();server.close();setTimeout(()=>process.exit(0),2000).unref();});

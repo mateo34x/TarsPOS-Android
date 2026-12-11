@@ -25,6 +25,7 @@ jobs:
           node --check ios/autoconnect/run.mjs
           node --test ios/autoconnect/test.mjs
           bash -n ios/autoconnect/setup.sh
+          bash -n ios/autoconnect/install-boot.sh
       - name: Prepare Xcode project
         run: |
           set -euo pipefail
