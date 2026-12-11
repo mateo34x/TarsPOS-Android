@@ -105,6 +105,49 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     if(key in values&&JSON.stringify(values[key])!==JSON.stringify(value))invalid.add(key);
     else values[key]=value;
   }
+  // WhatsApp customers often reply to a list of requested fields one per line,
+  // without copying the labels. Classify each line independently, never by position alone.
+  const lines=source.split(/\r?\n/).map(line=>clean(line.replace(/^\s*[*•–-]\s+/u,''))).filter(Boolean);
+  if(!segments.length&&lines.length>1&&lines.length<=24&&!/[?¿]/.test(source)){
+    const names=[],addresses=[];
+    const expected=new Set(pending);
+    const addressMarker=/\b(?:mz|mza|manzana|cs|casa|cl|calle|cra|kr|carrera|av|avenida|barrio|sector|vereda|edificio|conjunto|apto|apartamento|torre|bloque|etapa|lote|transversal|diagonal)\b/;
+    for(const line of lines){
+      const part=normalize(line);
+      const parsedItems=products(line);
+      if(parsedItems){add('items',parsedItems);continue;}
+      const phone=telephone(line);
+      if(phone){add('phone',phone);continue;}
+      if(/^(?:(?:pago|pagare)\s+(?:en|por|con)\s+)?(?:efectivo|efetivo|contra\s*entrega|tra(?:ns|s)ferencia|nequi|daviplata|bancolombia)$/i.test(part)){
+        add('payment',paymentMethod(line));continue;
+      }
+      const mode=deliveryType(line);
+      if(mode&&!addressMarker.test(part)){add('delivery',mode);continue;}
+      // Product and payment ambiguities must not become a name or address.
+      if(/\b(?:arroz|arroces|personal(?:es)?|medias?|medianas?|grandes?)\b/.test(part)&&!addressMarker.test(part)){invalid.add('items');continue;}
+      if(paymentMethod(line)||/\b(?:efectivo|efetivo|transferencia|nequi|daviplata|bancolombia)\b/.test(part)){invalid.add('payment');continue;}
+      const place=addressMarker.test(part)&&address(line);
+      if(place){addresses.push(place);continue;}
+      if(/^\+?[\d\s()+-]+$/.test(line)){invalid.add('phone');continue;}
+      const name=recipient(line);
+      if(name&&!/\b(?:pedido|productos?|direccion|telefono|nombre|pago|quiero|necesito|domicilio|recoger|recoge|menu|carta|precio|cancelar|cambiar|modificar|buenos dias|buenas tardes|buenas noches|hasta pronto|chao|chau)\b/.test(part))names.push(name);
+    }
+    const contextual=expected.size>0||Object.keys(values).length>=2||addresses.length>0&&Object.keys(values).length>0;
+    if(contextual){
+      if(addresses.length===1)add('address',addresses[0]);
+      else if(addresses.length>1)invalid.add('address');
+      if(expected.has('name')||expected.size===0&&Object.keys(values).length>=2){
+        if(names.length===1)add('name',names[0]);
+        else if(names.length>1)invalid.add('name');
+      }
+      for(const key of invalid)delete values[key];
+      if(values.address&&!values.delivery&&!invalid.has('delivery'))values.delivery='delivery';
+      return {values,invalid:[...invalid],addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
+    }
+    // No reliable order context; use the existing conservative single-message parser.
+    for(const key of Object.keys(values))delete values[key];
+    invalid.clear();
+  }
   const prefix=clean(source.slice(0,segments[0]?.index??source.length)).replace(/\s+(?:y|para)\s*$/i,'');
   for(const [i,segment] of segments.entries()){
     const content=clean(source.slice(segment.end,segments[i+1]?.index??source.length)).replace(/\s+y$/i,'').trim();
