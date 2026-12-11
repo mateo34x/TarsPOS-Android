@@ -562,13 +562,16 @@ test('Pedido asistido desde Inbox reutiliza borrador, confirma por WhatsApp e im
  const payload=assistedPayload(chat,draft);
  assert.equal((await req('inbox',payload)).status,409);
  await req('inbox',{action:'claim',id:chat.id});
- const before=f.read().next;
+ const before=f.read().next, messageStart=f.messages.length;
  assert.equal((await req('inbox',payload)).status,200);
  assert.equal(f.read().next,before);assert.equal(pos.inboxList(false)[0].automated,true);
  assert.equal(f.get(draft.id).stage,'location');assert.equal(f.prints(),0);
  assert.equal((await req('inbox',payload)).status,409);
  assert.equal(f.read().next,before);
- assert.match(f.messages.filter(m=>m.jid===customer).at(-1).text,/ubicación fija/i);
+ const customerMessages=f.messages.slice(messageStart).filter(m=>m.jid===customer);
+ const locationRequests=customerMessages.filter(m=>typeof m.text==='string'&&/ubicación fija/i.test(m.text));
+ assert.equal(locationRequests.length,1,'La solicitud de ubicación debe enviarse una sola vez, incluso al repetir la petición');
+ assert.match(locationRequests[0].text,/sin ubicación/i);
  assert.equal(f.get(draft.id).deliveryPricingMode,undefined);
  assert.equal(f.get(draft.id).deliveryFee,0);
  await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
