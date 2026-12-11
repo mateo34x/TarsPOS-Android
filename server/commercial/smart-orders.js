@@ -70,7 +70,7 @@ function createSmartOrders({db, save, project, serial}) {
       throw Error('El pedido cambió; actualiza antes de repetir');
     }
     if (value === current) return 'Sin cambios';
-    if(value==='dispatched'&&['waiting','received'].includes(order.locationChange?.state))throw Error('Resuelve el cambio de ubicación antes de despachar');
+    if(['dispatched','cancelled'].includes(value)&&['address','waiting','received','quoted','accepted','extra_proof','extra_review','refund'].includes(order.locationChange?.state))throw Error('Resuelve el cambio de ubicación antes de despachar');
     if (value === 'cancelled') {
       if (['cancelled','delivered'].includes(current) || (!test && (current === 'dispatched' || order.source === 'pos')) ||
           order.proof || (order.payment === 'transfer' && (order.verified || order.stage === 'confirmed'))) {
