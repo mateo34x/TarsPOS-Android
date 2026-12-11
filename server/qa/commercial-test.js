@@ -882,3 +882,40 @@ test('Intérprete de líneas libres: recogida, datos parciales y conflictos',()=
  assert.equal(invalid.values.name,undefined);
  assert.ok(invalid.invalid.includes('phone'));
 });
+
+test('Modificar información reconoce el nombre del campo y revalida dirección y ubicación',async t=>{
+ const f=fixture(t),pos=f.make();
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'principal');
+ await f.customerMessage(pos,customer,'A domicilio');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nDirección: Mz B casa 23\nTeléfono: 3001234567\nPago: efectivo\nNombre: Cliente QA');
+ const id=f.read().active[customer];
+ await f.customerMessage(pos,customer,'sin ubicación');
+ const quote=async value=>{
+  const d=pos.inboxList(false)[0].draftOrder;
+  await pos.inboxAction(f.socket,{action:'draftQuote',id,orderId:id,revision:d.stateRevision,value},false,'principal');
+ };
+ await quote(5000);
+ await f.customerMessage(pos,customer,'2');
+ assert.match(f.messages.at(-1).text,/Dirección/);
+ await f.customerMessage(pos,customer,'La ubicación');
+ assert.equal(f.get(id).stage,'location');assert.equal(f.get(id).deliveryFee,0);
+ assert.equal(f.get(id).deliveryPricingMode,undefined);
+ await f.customerMessage(pos,customer,'sin ubicación');
+ await quote(6000);
+ await f.customerMessage(pos,customer,'2');
+ await f.customerMessage(pos,customer,'Dirección');
+ assert.equal(f.get(id).editField,'address');
+ await f.customerMessage(pos,customer,'Mz B casa 24');
+ assert.equal(f.get(id).address,'Mz B casa 24');
+ assert.equal(f.get(id).stage,'location');assert.equal(f.get(id).deliveryFee,0);
+ await f.customerMessage(pos,customer,'sin ubicación');await quote(7000);
+ await f.customerMessage(pos,customer,'2');await f.customerMessage(pos,customer,'El teléfono');
+ await f.customerMessage(pos,customer,'3011234567');
+ assert.equal(f.get(id).recipientPhone,'3011234567');
+ assert.equal(f.get(id).deliveryFee,7000);
+ await f.customerMessage(pos,customer,'2');await f.customerMessage(pos,customer,'Productos');
+ await f.customerMessage(pos,customer,'2 personales');
+ assert.deepEqual(f.get(id).items,[{i:0,q:2}]);
+ assert.equal(f.get(id).stage,'accept_total');
+ assert.equal(f.read().next,1);assert.equal(f.prints(),0);
+});
