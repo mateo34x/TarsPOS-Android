@@ -145,8 +145,13 @@ struct Assisted:View {
     @EnvironmentObject var pos:POS
     @Environment(\.dismiss) var dismiss
     let chat:JSON
+    init(chat:JSON){self.chat=chat}
     @State private var q=[0,0,0]
-    @State private var name="",phone="",address="",delivery="pickup",payment="cash"
+    @State private var name=""
+    @State private var phone=""
+    @State private var address=""
+    @State private var delivery="pickup"
+    @State private var payment="cash"
     @State private var requestId=UUID().uuidString.lowercased()
     var draft:JSON{chat.obj("draftOrder")}
     var body:some View{
@@ -157,7 +162,10 @@ struct Assisted:View {
 }
 struct LocationControls:View {
     let chat:String;let order:JSON
-    @State private var address="",fee="",reference=""
+    init(chat:String,order:JSON){self.chat=chat;self.order=order}
+    @State private var address=""
+    @State private var fee=""
+    @State private var reference=""
     var change:JSON{order.obj("locationChange")}
     var state:String{change.str("state")}
     func bodyFor(_ action:String,_ extra:JSON=[:])->JSON{var p:JSON=["action":action,"id":chat,"orderId":order.str("id"),"revision":order.num("stateRevision")];for(k,v) in extra{p[k]=v};return p}
@@ -195,9 +203,12 @@ func jpeg(_ data:Data,maxBytes:Int)->Data?{
 struct Cashier:View{
     @EnvironmentObject var pos:POS
     @State private var q=[0,0,0]
-    @State private var payment="cash",cash=""
-    @State private var photo:PhotosPickerItem?,bytes:Data?
-    @State private var requestId=UUID().uuidString.lowercased(),show=false
+    @State private var payment="cash"
+    @State private var cash=""
+    @State private var photo:PhotosPickerItem?=nil
+    @State private var bytes:Data?=nil
+    @State private var requestId=UUID().uuidString.lowercased()
+    @State private var show=false
     var total:Int{let p=pos.dashboard.rows("products");return (0..<min(3,p.count)).reduce(0){$0+q[$1]*p[$1].num("price")}}
     var body:some View{Form{
         Quantities(products:pos.dashboard.rows("products"),quantities:$q)
@@ -214,13 +225,18 @@ struct Proof:View{
     @EnvironmentObject var pos:POS
     @Environment(\.dismiss) var dismiss
     let id:String;let physical:Bool
-    @State private var data:Data?,mime="",failure=""
-    var body:some View{NavigationStack{Group{if let data=data{if mime=="application/pdf"{PDFPreview(data:data)}else if let image=UIImage(data:data){ScrollView([.horizontal,.vertical]){Image(uiImage:image).resizable().scaledToFit().frame(width:650)}}}else if !failure.isEmpty{Text(failure)}else{ProgressView()}}.navigationTitle("Comprobante").toolbar{Button("Cerrar"){dismiss()}}.task{do{let r=try await (physical ? pos.request("action",["action":"photo","id":id]):pos.request("payment-proof",nil,[.init(name:"id",value:id)]));mime=physical ? "image/jpeg":r.str("mime");data=Data(base64Encoded:r.str(physical ? "message":"data"));if data==nil{failure="Archivo no disponible"}}catch{failure=error.localizedDescription}}}}
+    init(id:String,physical:Bool){self.id=id;self.physical=physical}
+    @State private var data:Data?=nil
+    @State private var mime=""
+    @State private var failure=""
+    var body:some View{NavigationStack{Group{if let data=data{if mime=="application/pdf"{PDFPreview(data:data)}else if let image=UIImage(data:data){ScrollView([.horizontal,.vertical]){Image(uiImage:image).resizable().scaledToFit().frame(width:650)}}}else if !failure.isEmpty{Text(failure)}else{ProgressView()}}.navigationTitle("Comprobante").toolbar{Button("Cerrar"){dismiss()}}.task{do{let r:JSON;if physical{r=try await pos.request("action",["action":"photo","id":id])}else{r=try await pos.request("payment-proof",nil,[.init(name:"id",value:id)])};mime=physical ? "image/jpeg":r.str("mime");data=Data(base64Encoded:r.str(physical ? "message":"data"));if data==nil{failure="Archivo no disponible"}}catch{failure=error.localizedDescription}}}}
 }
 struct PDFPreview:UIViewRepresentable{let data:Data;func makeUIView(context:Context)->PDFView{let v=PDFView();v.autoScales=true;v.document=PDFDocument(data:data);return v};func updateUIView(_ v:PDFView,context:Context){}}
 struct Settings:View{
     @EnvironmentObject var pos:POS
-    @State private var host="",key="",closing=""
+    @State private var host=""
+    @State private var key=""
+    @State private var closing=""
     var body:some View{Form{
         Section("Servidor privado"){TextField("IP Tailscale 100.x.x.x",text:$host).keyboardType(.decimalPad).autocorrectionDisabled();SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled();Button("Guardar y conectar"){do{try pos.configure(host,key);key="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}};Button("Desconectar",role:.destructive){pos.disconnect()}}
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");Text("Real").tag("real")}.disabled(pos.busy)}
@@ -234,8 +250,12 @@ struct Settings:View{
 }
 struct MenuSettings:View{
     @EnvironmentObject var pos:POS
-    @State private var config:JSON=[:],fields:[String:String]=[:],enabled=true
-    @State private var photo:PhotosPickerItem?,image:Data?,imageChanged=false
+    @State private var config:JSON=[:]
+    @State private var fields:[String:String]=[:]
+    @State private var enabled=true
+    @State private var photo:PhotosPickerItem?=nil
+    @State private var image:Data?=nil
+    @State private var imageChanged=false
     let keys=["welcome","deliveryQuestion","delivery","pickup","farewell","transferInfo"]
     let labels=["Bienvenida","Tipo de entrega","Domicilio","Recogida","Despedida","Datos de transferencia"]
     var body:some View{Form{if config.isEmpty{ProgressView()}else{
@@ -249,6 +269,9 @@ struct MenuSettings:View{
 }
 struct EmergencySettings:View{
     @EnvironmentObject var pos:POS
-    @State private var enabled=false,wait=60,configured=false,loaded=false
+    @State private var enabled=false
+    @State private var wait=60
+    @State private var configured=false
+    @State private var loaded=false
     var body:some View{Form{Toggle("Aviso al WhatsApp autorizado",isOn:$enabled);Stepper("Espera: \(wait) s",value:$wait,in:60...3600,step:30);Text(configured ? "Destinatario autorizado":"Configura el destinatario privado en Termux.");ConfirmAction(title:"Guardar aviso",path:"emergency-alert",payload:["enabled":enabled,"waitSeconds":wait]).disabled(!loaded||(enabled && !configured))}.navigationTitle("Emergencia").task{do{let r=try await pos.request("emergency-alert");enabled=r.flag("enabled");wait=r.num("waitSeconds");configured=r.flag("configured");loaded=true}catch{pos.notice=error.localizedDescription}}}
 }
