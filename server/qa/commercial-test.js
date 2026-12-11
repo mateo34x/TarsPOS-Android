@@ -919,3 +919,49 @@ test('Modificar información reconoce el nombre del campo y revalida dirección 
  assert.equal(f.get(id).stage,'accept_total');
  assert.equal(f.read().next,1);assert.equal(f.prints(),0);
 });
+
+test('Español colombiano: abreviaturas, variantes y frases de WhatsApp sin alterar datos originales',()=>{
+ const {analyzeOrder,conversationalIntent,deliveryType}=require('../commercial/order-interpreter');
+ const catalog=['personal','media','grande'].map(word=>({name:'Arroz paisa '+word,word}));
+ for(const [input,expected] of [
+  ['Bnas, me regala el menú xfa','menu'],
+  ['Cómo va lo mío?','como va mi pedido'],
+  ['Me comunica con alguien','quiero hablar con un humano'],
+  ['Ya no, muchas gracias','no nada gracias'],
+  ['Grax','gracias'],
+  ['Me regala otro arroz','quiero otro arroz']
+ ])assert.equal(conversationalIntent(input),expected,input);
+ for(const input of ['No quiero hablar con un humano','No me envíe el menú','Deja así','No confirmo','Gracias, pero quiero cambiar el pedido'])
+  assert.equal(conversationalIntent(input),null,input);
+ assert.equal(deliveryType('Me lo trae a la casa'),'delivery');
+ assert.equal(deliveryType('Yo paso x él'),'pickup');
+ assert.equal(deliveryType('Domi'),'delivery');
+ assert.equal(deliveryType('No quiero domicilio'),null);
+ assert.equal(deliveryType('Domicilio o recoger'),null);
+ assert.deepEqual(analyzeOrder('2 pers y 1 med',catalog).values.items,[{i:0,q:2},{i:1,q:1}]);
+ assert.deepEqual(analyzeOrder('Me regala 1 gde xfa',catalog).values.items,[{i:2,q:1}]);
+ assert.equal(analyzeOrder('Me regala 1 gde?',catalog).values.items,undefined);
+ assert.equal(analyzeOrder('Pago en efec',catalog).values.payment,'cash');
+ assert.equal(analyzeOrder('Por Nequi',catalog).values.payment,'transfer');
+ assert.equal(analyzeOrder('Mz B cs 23',catalog,{pending:['address','name']}).values.address,'Mz B cs 23');
+ const multiline=analyzeOrder('2 pers y 1 med\nMz B cs 23\n3001234567\nEfec\nMaría Pérez',catalog,{pending:['items','address','phone','payment','name']});
+ assert.deepEqual(multiline.values,{items:[{i:0,q:2},{i:1,q:1}],address:'Mz B cs 23',phone:'3001234567',payment:'cash',name:'María Pérez',delivery:'delivery'});
+});
+test('Solicitud coloquial permite editar el cel sin aceptar una pregunta como confirmación',async t=>{
+ const f=fixture(t),pos=f.make();
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'principal');
+ await f.customerMessage(pos,customer,'Bnas');
+ await f.customerMessage(pos,customer,'Yo paso x él');
+ await f.customerMessage(pos,customer,'1 pers\n3001234567\nEfec\nMaría Pérez');
+ const id=f.read().active[customer];
+ assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(pos,customer,'Quiero cambiar el cel xfa');
+ assert.equal(f.get(id).editField,'phone');
+ await f.customerMessage(pos,customer,'3011234567');
+ assert.equal(f.get(id).recipientPhone,'3011234567');
+ assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(pos,customer,'Confirmo?');
+ assert.equal(f.read().next,1);assert.equal(f.prints(),0);
+ await f.customerMessage(pos,customer,'Confirmo');
+ assert.equal(f.read().next,2);assert.equal(f.prints(),1);
+});
