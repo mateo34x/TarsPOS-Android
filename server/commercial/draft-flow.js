@@ -1,6 +1,6 @@
 'use strict';
 
-const {analyzeOrder, normalize, deliveryType, cashAmount}=require('./order-interpreter');
+const {analyzeOrder, intentPhrase, deliveryType, cashAmount}=require('./order-interpreter');
 
 const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
 const fieldLabels={items:'Tu pedido (cantidad y tamaño)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
@@ -16,9 +16,9 @@ const explicitEdit={
   name:/^(?:cambia(?:r)?|corrige) (?:mi |el )?nombre$/,
   payment:/^(?:cambia(?:r)?|corrige) (?:mi |el |la )?(?:pago|forma de pago)$/
 };
-const phrase=text=>normalize(text).trim().replace(/^[¡¿]+|[.!?]+$/g,'').replace(/\s+/g,' ');
+const phrase=intentPhrase;
 const editChoice=t=>{
- const field=t.replace(/^(?:(?:quiero|quisiera|necesito|puedo) )?(?:cambiar|cambia|modificar|modifica|corregir|corrige|actualizar|actualiza) /,'').replace(/^(?:el|la|los|las|mi) /,'');
+ const field=t.replace(/ (?:por favor|gracias)$/,'').replace(/^(?:(?:quiero|quisiera|necesito|puedo) )?(?:cambiar|cambia|modificar|modifica|corregir|corrige|actualizar|actualiza) /,'').replace(/^(?:el|la|los|las|mi) /,'');
  const options={items:/^(?:pedido|productos?|arroz|cantidad|tamano)$/,address:/^direccion$/,phone:/^(?:telefono|numero(?: de telefono)?|celular)$/,name:/^(?:nombre(?: de quien recibe)?|destinatario)$/,payment:/^(?:pago|forma de pago|metodo de pago)$/,location:/^(?:ubicacion|gps|coordenadas)$/,delivery:/^(?:entrega|tipo de entrega|modalidad de entrega)$/};
  return Object.keys(options).find(k=>options[k].test(field));
 };
@@ -200,7 +200,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      }
      return true;
    }
-   if(draft.stage==='accept_total'&&confirm.test(p)){
+   if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text)){
      if(!draft.reviewReady){await offer(socket,draft);return true;}
      draft.customerAcceptedAt=Date.now();
      if(draft.payment==='transfer'){
