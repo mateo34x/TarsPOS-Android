@@ -32,7 +32,7 @@ const server=http.createServer(async(req,res)=>{
    const sum=a=>a.reduce((n,o)=>n+o.total,0),filter=url.searchParams.get("filter");
    const rows=["active","all","kitchen"].includes(filter)||!filter?orders:[];
    const offset=Math.max(0,Number(url.searchParams.get("offset"))||0);
-   return response(res,200,{test:true,online:false,enabled:false,products,orders:rows.slice(offset,offset+50),nextOffset:rows.length>offset+50?offset+50:null,sales:sum(daily),salesCount:daily.length,posSales:sum(daily),whatsappSales:0,cashSales:sum(daily.filter(o=>o.payment==="cash")),transferSales:sum(daily.filter(o=>o.payment==="transfer")),stateCounts:{pending:0,preparing:orders.length,dispatched:0},pilot:true,deployment:"isolated-demo"});
+   return response(res,200,{test:true,online:false,enabled:false,products,orders:rows.slice(offset,offset+50).map(({fingerprint,requestId,...o})=>o),nextOffset:rows.length>offset+50?offset+50:null,sales:sum(daily),salesCount:daily.length,posSales:sum(daily),whatsappSales:0,cashSales:sum(daily.filter(o=>o.payment==="cash")),transferSales:sum(daily.filter(o=>o.payment==="transfer")),stateCounts:{pending:0,preparing:orders.length,dispatched:0},pilot:true,deployment:"isolated-demo"});
   }
   if(req.method==="GET"&&url.pathname==="/api/inbox")return response(res,200,{conversations:[],online:false});
   if(req.method==="GET"&&url.pathname==="/api/session-health")return response(res,200,{state:"test"});
@@ -57,9 +57,9 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){if(!res.headersSent)response(res,400,{error:String(e.message).slice(0,180)});}
 });
 server.requestTimeout=20000;server.headersTimeout=10000;server.maxConnections=32;
-let child,stopped=false,origin="",retry,interval,publishing=false,epoch=0;
+let child,stopped=false,origin="",retry,interval,publishing=false,epoch=0,nextPublish=0;
 async function publish(){
- if(!origin||publishing||stopped)return;
+ if(!origin||publishing||stopped||Date.now()<nextPublish)return;
  publishing=true;const current=origin,g=epoch;
  try{
   const nonce=randomBytes(32).toString("hex");
@@ -69,11 +69,12 @@ async function publish(){
   const expires=Math.floor(Date.now()/1000)+300;
   const r=await fetch(config.registry+"/v1/endpoint",{method:"PUT",redirect:"error",headers:{"Authorization":"Bearer "+config.publish,"Content-Type":"application/json"},body:JSON.stringify({origin:current,expires,signature:sign("endpoint-v1\n"+current+"\n"+expires)}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error("Registro HTTP "+r.status);
+  if(g===epoch)nextPublish=Date.now()+120000;
   console.log("[AUTOCONNECT] Dirección publicada:",current);
- }catch(e){console.warn("[AUTOCONNECT]",e.message);}finally{publishing=false;}
+ }catch(e){if(g===epoch)nextPublish=Date.now()+15000;console.warn("[AUTOCONNECT]",e.message);}finally{publishing=false;}
 }
 function launch(){
- if(stopped)return;origin="";epoch++;
+ if(stopped)return;origin="";epoch++;nextPublish=0;
  child=spawn("cloudflared",["tunnel","--url","http://127.0.0.1:8878"],{stdio:["ignore","pipe","pipe"]});
  let buffer="";
  const inspect=chunk=>{buffer=(buffer+chunk.toString()).slice(-8192);const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);if(match&&!origin){origin=match[0];void publish();}};
@@ -82,5 +83,5 @@ function launch(){
  child.on("close",()=>{origin="";epoch++;if(!stopped){console.warn("[TÚNEL] Reiniciando en 10 s");retry=setTimeout(launch,10000);}});
 }
 server.on("error",e=>{console.error("[PILOTO]",e.message);process.exit(1);});
-server.listen(8878,"127.0.0.1",()=>{console.log("[PILOTO] Puerto 8878 · nunca usa 8766");launch();interval=setInterval(publish,120000);});
+server.listen(8878,"127.0.0.1",()=>{console.log("[PILOTO] Puerto 8878 · nunca usa 8766");launch();interval=setInterval(publish,10000);});
 for(const sig of ["SIGINT","SIGTERM"])process.on(sig,()=>{stopped=true;clearInterval(interval);clearTimeout(retry);child?.kill();server.close();setTimeout(()=>process.exit(0),2000).unref();});
