@@ -965,3 +965,35 @@ test('Solicitud coloquial permite editar el cel sin aceptar una pregunta como co
  await f.customerMessage(pos,customer,'Confirmo');
  assert.equal(f.read().next,2);assert.equal(f.prints(),1);
 });
+
+test('Compra repetida después de entrega: nuevo borrador, menú vigente y pedido histórico intacto',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});await pickup(f,pos);
+ const id=Object.values(f.read().orders)[0].id;
+ await pos.appAction(f.socket,{action:'state',id,expected:'preparing',revision:0,value:'dispatched'},false,'admin');
+ await pos.appAction(f.socket,{action:'state',id,expected:'dispatched',revision:1,value:'delivered'},false,'admin');
+ const saved=f.read(),image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCb8AAAAASUVORK5CYII=';
+ await pos.updateMenu({revision:pos.menuSettings().revision,image,enabled:true});
+ await f.customerMessage(pos,customer,'Hola');
+ assert.equal(f.read().active[customer],undefined);
+ const before=f.messages.length;
+ await f.customerMessage(pos,customer,'Quiero pedir otra vez');
+ const draftId=f.read().active[customer];
+ assert.ok(draftId);assert.equal(f.get(draftId).stage,'choose_delivery');
+ const outgoing=f.messages.slice(before);
+ assert.equal(outgoing.length,3);
+ assert.equal(outgoing[1].image.toString('base64'),image);
+ assert.match(outgoing[2].text,/domicilio/i);
+ assert.deepEqual(f.read().orders,saved.orders);assert.equal(f.read().next,saved.next);
+ await f.customerMessage(pos,customer,'Quiero volver a pedir');
+ assert.equal(f.read().active[customer],draftId);
+ assert.equal(f.messages.slice(before).filter(m=>m.image).length,1);
+ assert.equal(f.prints(),1);
+});
+test('Variantes de recompra explícita no confunden negaciones ni consultas',()=>{
+ const {conversationalIntent}=require('../commercial/order-interpreter');
+ for(const phrase of ['Quiero pedir otra vez','Me gustaría volver a pedir','Quiero comprar de nuevo','Puedo hacer otro pedido','Quisiera repetir mi pedido','Quiero hacer un pedido nuevamente','Voy a pedir otra vez xfa'])
+  assert.equal(conversationalIntent(phrase),'quiero otro pedido',phrase);
+ for(const phrase of ['No quiero pedir otra vez','Gracias','Mi pedido','¿Cómo va mi pedido?','Tal vez vuelva a pedir','No sé si pedir otra vez'])
+  assert.notEqual(conversationalIntent(phrase),'quiero otro pedido',phrase);
+});
