@@ -925,7 +925,7 @@ if(!active){
   active=begin(false);
   if(ongoing.length&&additional)active.additionalTo=latest.id;
   trackDraft(active);save();
-  await draftFlow.greet(s,active,{returning:!!(ongoing.length||recentDelivery)});
+  await draftFlow.greet(s,active,{returning:!!ongoing.length});
   if(greeting(p))return true;
   if(supplied)return draftFlow.handle(s,active,body,msgContent(m),m.key.id);
   return true;
