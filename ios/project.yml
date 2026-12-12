@@ -16,6 +16,8 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: TARS POS
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Conectar con el servidor privado TARS POS.
         NSAppTransportSecurity:
