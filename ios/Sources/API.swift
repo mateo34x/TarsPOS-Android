@@ -35,6 +35,23 @@ enum Vault {
         guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else {throw APIError(message:"No se pudo guardar la clave")}
     }
     static func clear(remote:Bool) {SecItemDelete(query(remote) as CFDictionary)}
+    private static var accessQuery:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.tars.pos.ios",kSecAttrAccount as String:"commercial-access-v1"]}
+    static func loadAccess(_ host:String)->AccessProfile?{
+        var q=accessQuery;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne
+        var result:CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let bytes=result as? Data,
+              let profile=try? JSONDecoder().decode(AccessProfile.self,from:bytes),profile.valid,profile.origin==host else{return nil}
+        return profile
+    }
+    static func saveAccess(_ profile:AccessProfile)throws{
+        let data=try JSONEncoder().encode(profile),q=accessQuery
+        let status=SecItemUpdate(q as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if status==errSecSuccess{return}
+        guard status==errSecItemNotFound else{throw APIError(message:"No se pudo guardar Access")}
+        var new=q;new[kSecValueData as String]=data;new[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(new as CFDictionary,nil)==errSecSuccess else{throw APIError(message:"No se pudo guardar Access")}
+    }
+    static func clearAccess(){SecItemDelete(accessQuery as CFDictionary)}
 }
 @MainActor final class POS: ObservableObject {
     @Published var host = UserDefaults.standard.string(forKey:"host") ?? ""
@@ -55,6 +72,9 @@ enum Vault {
         return connected && !busy && !token.isEmpty && pending.host==host && pending.mode==mode && pending.identity==saleIdentity
     }
     init(){
+        if AccessProfile.origin(host)==host{
+            accessProfile=Vault.loadAccess(host);token=accessProfile?.apiKey ?? ""
+        }else{token=Vault.load(remote:Self.validRegistry(host))}
         do{pendingSale=try PendingSale.load()}
         catch{recoveryError="No se pudo leer la recuperación local. No registres otra venta hasta revisar el historial."}
     }
@@ -72,7 +92,10 @@ enum Vault {
     }
     @Published var filter = "active"
     @Published var nextOffset: Int? = nil
-    private var token = Vault.load(remote: UserDefaults.standard.string(forKey:"host")?.hasPrefix("https://") == true)
+    private var token = ""
+    private var accessProfile:AccessProfile?
+    var secureCommercial:Bool {AccessProfile.origin(host)==host}
+    var commercialAvailable:Bool {connected && dashboard.str("deployment")=="commercial"}
     @Published var connectionStatus = "Sin conexión"
     @Published private(set) var lastConnected: Date? = nil
     private var cachedOrigin:String?
@@ -132,13 +155,20 @@ enum Vault {
         let clean=h.hasSuffix("/") ? String(h.dropLast()) : h
         let remote=Self.validRegistry(clean)
         guard (remote || Self.validHost(clean)),k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else {throw APIError(message:"Usa la URL workers.dev o la IP privada y la clave de 64 caracteres")}
-        try Vault.save(k,remote:remote);self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
+        try Vault.save(k,remote:remote);accessProfile=nil;self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
+    }
+    func configureAccess(_ host:String,_ key:String,_ clientID:String,_ secret:String)throws{
+        guard !busy,let origin=AccessProfile.origin(host) else{throw APIError(message:"Usa el dominio HTTPS propio protegido con Access")}
+        let profile=AccessProfile(origin:origin,apiKey:key.trimmingCharacters(in:.whitespacesAndNewlines),clientID:clientID.trimmingCharacters(in:.whitespacesAndNewlines),clientSecret:secret.trimmingCharacters(in:.whitespacesAndNewlines))
+        guard profile.valid else{throw APIError(message:"Revisa la clave individual y las credenciales Access")}
+        try Vault.saveAccess(profile);accessProfile=profile;self.host=origin;token=profile.apiKey
+        UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil}
-    func switchMode(_ value:String) {guard !busy else{return};if remote && value != "test"{notice="AutoConnect solo admite el piloto de pruebas";return};mode=value;reset()}
-    func disconnect(){guard !busy else{return};Vault.clear(remote:remote);token="";configurationID=UUID();reset()}
+    func switchMode(_ value:String) {guard !busy,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
+    func disconnect(){guard !busy else{return};if secureCommercial{Vault.clearAccess();accessProfile=nil}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}
     func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
-        guard (Self.validHost(host)||remote),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
+        guard (Self.validHost(host)||remote||secureCommercial),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
         let g=generation, key=token, currentMode=mode
         var url=URLComponents()
         if remote {
@@ -146,15 +176,21 @@ enum Vault {
             let origin=try await resolveOrigin()
             guard g==generation,let parts=URLComponents(string:origin) else{throw CancellationError()}
             url=parts
+        } else if secureCommercial {
+            guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales Access")}
+            url=parts
         } else {url.scheme="http";url.host=host;url.port=8766}
         url.path="/api/"+path;url.queryItems=[URLQueryItem(name:"mode",value:currentMode)]+extra
         guard let endpoint=url.url else{throw APIError(message:"Dirección inválida")}
         var req=URLRequest(url:endpoint);req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization");req.setValue("application/json",forHTTPHeaderField:"Accept")
+        if secureCommercial,let profile=accessProfile,profile.origin==host{req.setValue(profile.clientID,forHTTPHeaderField:"CF-Access-Client-Id");req.setValue(profile.clientSecret,forHTTPHeaderField:"CF-Access-Client-Secret")}
         if let body=body {req.httpMethod="POST";req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.httpBody=try JSONSerialization.data(withJSONObject:body)}
         let data:Data,response:URLResponse
         do {(data,response)=try await session.data(for:req)}catch{if g==generation{cachedOrigin=nil;connected=false};throw error}
         guard g==generation else{throw CancellationError()}
-        guard data.count<=5*1024*1024,let response=response as? HTTPURLResponse,let result=try JSONSerialization.jsonObject(with:data) as? JSON else {throw APIError(message:"Respuesta inválida")}
+        guard let response=response as? HTTPURLResponse else{throw APIError(message:"Respuesta inválida")}
+        if secureCommercial && [302,303,307,308,401,403].contains(response.statusCode){throw APIError(message:"Acceso rechazado · revisa la política Access y la clave individual")}
+        guard data.count<=5*1024*1024,let result=try JSONSerialization.jsonObject(with:data) as? JSON else {throw APIError(message:"Respuesta inválida")}
         guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"))}
         return result
     }
@@ -164,9 +200,10 @@ enum Vault {
         let g=generation, f=filter
         do {
             let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50")])
+            if secureCommercial && (d.str("deployment") != "commercial" || d.flag("test") != (mode=="test")){throw APIError(message:"Identidad comercial o entorno incorrecto")}
             let i=try await request("inbox")
             guard g==generation,f==filter,!busy else{return}
-            lastConnected=Date();dashboard=d;orders=d.rows("orders");nextOffset=d["nextOffset"] as? Int;chats=i.rows("conversations");connected=true;connectionStatus=remote ? "HTTPS · Piloto verificado":"Servidor privado conectado"
+            lastConnected=Date();dashboard=d;orders=d.rows("orders");nextOffset=d["nextOffset"] as? Int;chats=i.rows("conversations");connected=true;connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":"Servidor privado conectado"
         } catch is CancellationError {} catch {if g==generation{connected=false;cachedOrigin=nil;connectionStatus=error.localizedDescription}}
     }
     func searchServer() async {

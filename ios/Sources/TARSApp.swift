@@ -556,17 +556,26 @@ struct Settings:View{
     @State private var host=""
     @State private var key=""
     @State private var closing=""
+    @State private var accessID=""
+    @State private var accessSecret=""
+    @State private var useAccess=false
     var body:some View{Form{
         Section("TARS AutoConnect / servidor privado"){
-            TextField("URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Toggle("Cloudflare Access comercial",isOn:$useAccess).disabled(pos.busy)
+            TextField(useAccess ? "https://dominio-propio":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if useAccess{
+                TextField("Access Client ID",text:$accessID).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Access Client Secret",text:$accessSecret).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("Solo un dominio propio protegido con Access y validado por el administrador. No uses workers.dev ni trycloudflare.com.").font(.caption)
+            }
             SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Guardar y conectar"){do{try pos.configure(host,key);key="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
+            Button("Guardar y conectar"){do{if useAccess{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
             Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
             if let last=pos.lastConnected{LabeledContent("Última conexión"){Text(last,style:.time)}}
             Button("Buscar servidor"){Task{await pos.searchServer()}}.disabled(pos.busy)
             Button("Desconectar",role:.destructive){pos.disconnect()}.disabled(pos.busy)
         }
-        Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if !pos.remote{Text("Real").tag("real")}}.disabled(pos.busy)}
+        Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if pos.commercialAvailable || pos.mode=="real"{Text("Real").tag("real")}}.disabled(pos.busy)}
         if pos.mode=="real"&&pos.connected{
             Section("Negocio"){let service=pos.dashboard.obj("businessService");ConfirmAction(title:pos.dashboard.flag("enabled") ? "Desactivar bot":"Activar bot",path:"action",payload:["action":"enabled","value":!pos.dashboard.flag("enabled")]);TextField("Mensaje de cierre",text:$closing,axis:.vertical);ConfirmAction(title:service.flag("open") ? "Cerrar negocio":"Abrir negocio",path:"action",payload:["action":"businessService","open":!service.flag("open"),"message":closing.isEmpty ? service.str("message"):closing]);ConfirmAction(title:"Domicilios automáticos",path:"action",payload:["action":"mode","value":"auto"]);ConfirmAction(title:"Domicilios manuales",path:"action",payload:["action":"mode","value":"manual"])}
             NavigationLink("Personal y cargos"){StaffSettings()}
@@ -575,7 +584,7 @@ struct Settings:View{
         }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;useAccess=pos.secureCommercial}}
 }
 struct MenuSettings:View{
     @EnvironmentObject var pos:POS

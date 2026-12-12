@@ -26,6 +26,12 @@ jobs:
           node --test ios/autoconnect/test.mjs
           bash -n ios/autoconnect/setup.sh
           bash -n ios/autoconnect/install-boot.sh
+      - name: Verify commercial HTTPS profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars-access-test"
+          cp ios/qa/access-profile-main.swift "$RUNNER_TEMP/tars-access-test/main.swift"
+          swiftc ios/Sources/AccessProfile.swift "$RUNNER_TEMP/tars-access-test/main.swift" -o "$RUNNER_TEMP/tars-access-test/check"
+          "$RUNNER_TEMP/tars-access-test/check"
       - name: Prepare Xcode project
         run: |
           set -euo pipefail
