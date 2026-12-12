@@ -37,7 +37,7 @@ case "$cmd" in
   read -r -p 'WhatsApp nuevo (código país, solo dígitos): ' phone
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
-  for n in access app-api auth-store catalog commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
+  for n in access app-api auth-store catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
   cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/"
   node - "$stage" "$business" "$address" "$phone" <<'JS'
 const [root,name,address,phone]=process.argv.slice(2);

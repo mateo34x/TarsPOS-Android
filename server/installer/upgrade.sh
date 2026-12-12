@@ -18,7 +18,7 @@ flock -n "$root/.lock" tar --exclude=node_modules --exclude=.lock --exclude=.acc
 (cd "$backup";sha256sum pos.tar > SHA256SUMS;sha256sum -c SHA256SUMS)
 echo "Respaldo verificado: $backup"
 stage="$(mktemp -d "$HOME/.tars-update.XXXXXX")";trap 'rm -rf "$stage"' EXIT
-for n in access app-api auth-store catalog commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders;do cp "$repo/server/commercial/$n.js" "$stage/";done
+for n in access app-api auth-store catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders;do cp "$repo/server/commercial/$n.js" "$stage/";done
 cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/"
 for f in "$stage/"*.js "$stage/"*.cjs;do node --check "$f";done
 for f in "$stage/"*;do install -m 600 "$f" "$root/$(basename "$f").new";mv -T "$root/$(basename "$f").new" "$root/$(basename "$f")";done

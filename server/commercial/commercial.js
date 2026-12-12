@@ -16,6 +16,7 @@ const BUSINESS=process.env.TARS_BUSINESS_NAME||'PAICHIN — Arroz Chino y Paisa'
 const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
 const PRODUCTS = DYNAMIC?[]:['personal','media','grande'].map((word,i)=>({name:'Arroz paisa '+word,price:[22000,40000,58000][i],word}));
 const catalog=require('./catalog');
+const orderChange=require('./order-change');
 const activeProduct=i=>!!PRODUCTS[i]&&PRODUCTS[i].active!==false;
 const activeCount=()=>PRODUCTS.filter(p=>p.active!==false).length;
 const ADDRESS=process.env.TARS_BUSINESS_ADDRESS||'Carrera 5 con calle 137, esquina, barrio Ceiba Norte';
@@ -575,8 +576,8 @@ const editableDraft=o=>!!o&&cancellableDraft(o)&&!o.assistedOffer?.state?.match(
 const editableConfirmed=o=>!!o&&!o.test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&o.payment==='cash'&&!o.verified&&!o.proof&&!o.posPhoto&&!o.cashCollectedAt&&o.source!=='pos'&&o.printStatus!=='sending'&&(o.printStatus!=='uncertain'||!autoPrint());
 function changeView(o){
  const p=o?.assistedChange;if(!p)return null;
- const state=['pending','accepted','sending','uncertain'].includes(p.state)&&Date.now()>=p.expiresAt?'expired':p.state;
- return {state,code:p.code,items:p.items.map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price,...(DYNAMIC?{index:i.i}:{})})),total:total({...o,items:p.items}),expiresAt:p.expiresAt};
+ const state=!orderChange.paymentPending(p)&&['pending','accepted','sending','uncertain'].includes(p.state)&&Date.now()>=p.expiresAt?'expired':p.state;
+ return {state,code:p.code,items:p.items.map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price,...(DYNAMIC?{index:i.i}:{})})),total:total({...o,...p.next,items:p.items}),expiresAt:p.expiresAt,...(p.next?{delivery:p.next.delivery,address:p.next.address,fee:p.next.deliveryFee,name:p.next.recipientName,phone:p.next.recipientPhone,payment:p.next.payment,proofReceived:!!p.proof}:{})};
 }
 function liveChange(o){return ['sending','pending','accepted','uncertain'].includes(changeView(o)?.state);}
 async function assistedAction(s,a,test,actor,chat,h){
@@ -631,11 +632,13 @@ async function assistedAction(s,a,test,actor,chat,h){
   if(!validRequestId(a.requestId)||a.kitchenConfirmed!==true||a.cashUncollected!==true)throw Error('Confirma disponibilidad de cocina y que no se ha recibido dinero');
   if(liveChange(o))throw Error('Ya existe un cambio pendiente; resuélvelo primero');
   const items=assistedItems(a.items);
-  if(JSON.stringify(items)===JSON.stringify([...o.items].sort((x,y)=>x.i-y.i)))throw Error('No hay cambios en los productos');
+  const {previous,next}=orderChange.details(o,a,items);
+  if(next.payment==='transfer'&&!DYNAMIC)throw Error('Cambio de pago no disponible');
+  if(next.payment==='transfer'&&!(whatsappMenu.view().transferInfo||process.env.POS_TRANSFER_INFO))throw Error('Configura primero los datos de transferencia en Ajustes');
   const code=require('node:crypto').randomBytes(4).toString('hex').toUpperCase();
-  const proposal={requestId:a.requestId,code,items,revision:o.stateRevision||0,token:h.token,state:'sending',expiresAt:Date.now()+ASSISTED_CHANGE_MS};
+  const proposal={requestId:a.requestId,code,items,previous,next,revision:o.stateRevision||0,token:h.token,state:'sending',expiresAt:Date.now()+ASSISTED_CHANGE_MS};
   o.assistedChange=proposal;save();
-  const message='*Propuesta de cambio del pedido #'+o.id+'*\n'+summary({...o,items})+'\nTotal anterior: '+cop(total(o))+'\nSe conserva la entrega y el pago en efectivo. Responde exactamente CONFIRMO CAMBIO '+code+' o RECHAZO CAMBIO '+code+' en los próximos 15 minutos. El encargado confirmará la modificación final.';
+  const message='*Propuesta de cambio del pedido #'+o.id+'*\n'+summary({...o,...next})+'\nDestinatario: '+next.recipientName+'\nTeléfono: '+next.recipientPhone+'\nEntrega: '+(next.delivery==='delivery'?next.address:'Recoger en '+ADDRESS)+'\nPago: '+(next.payment==='transfer'?'Transferencia (pendiente de verificación)':'Efectivo')+'\nTotal anterior: '+cop(total(o))+'\nResponde exactamente CONFIRMO CAMBIO '+code+' o RECHAZO CAMBIO '+code+' en los próximos 15 minutos. El encargado confirmará la modificación final.';
   const sent=await sendDraftNotice(s,chat,message);proposal.state=sent?'pending':'uncertain';
   if(sent){humanReplied(h);inboxLog(h,'out',message,'change:'+a.requestId);}
   save();if(!sent)throw Error('Envío incierto; revisa el chat. No se ha modificado el pedido');
@@ -645,21 +648,34 @@ async function assistedAction(s,a,test,actor,chat,h){
  if(!p||p.token!==h.token||p.code!==a.code)throw Error('Propuesta no disponible');
  if(a.action==='discardChange'){
   if(!liveChange(o))throw Error('La propuesta ya terminó');
+  if(orderChange.paymentPending(p)&&a.paymentCleared!==true)throw Error('Comprueba que no hay dinero recibido o que fue devuelto antes de descartar');
+  if(orderChange.paymentPending(p))p.paymentCleared={at:Date.now(),actor:'app:'+actor};
   p.state='cancelled';save();return 'Propuesta descartada; pedido original conservado';
  }
- if(a.action!=='applyChange'||p.state!=='accepted'||Date.now()>=p.expiresAt||p.revision!==(o.stateRevision||0)||a.kitchenConfirmed!==true||a.cashUncollected!==true)throw Error('Requiere aceptación vigente del cliente y revisión de cocina y cobro');
+ if(a.action!=='applyChange'||p.state!=='accepted'||(!orderChange.paymentPending(p)&&Date.now()>=p.expiresAt)||p.revision!==(o.stateRevision||0)||a.kitchenConfirmed!==true||a.cashUncollected!==true)throw Error('Requiere aceptación vigente del cliente y revisión de cocina y cobro');
  const oldTotal=total(o),oldItems=o.items;
- o.items=p.items.map(x=>({...x}));if(o.cash!=null&&o.cash<total(o))delete o.cash;
+ const previous=p.previous||null;
+ if(orderChange.paymentPending(p)){
+  const reference=typeof a.reference==='string'?a.reference.trim():'';
+  if(!p.proof||a.bankVerified!==true||reference.length<3||reference.length>120)throw Error('Revisa el comprobante en WhatsApp, verifica el abono real y registra la referencia bancaria');
+  orderChange.apply(o,p.next);o.proof={...p.proof};o.verified=true;p.bankReference=reference;
+ }else if(p.next)orderChange.apply(o,p.next);
+ else{o.items=p.items.map(x=>({...x}));if(o.cash!=null&&o.cash<total(o))delete o.cash;}
  o.stateRevision=(o.stateRevision||0)+1;
- (o.changeHistory??=[]).push({at:Date.now(),actor:'app:'+actor,code:p.code,oldItems,oldTotal,newItems:o.items,newTotal:total(o),revision:o.stateRevision});
+ (o.changeHistory??=[]).push({at:Date.now(),actor:'app:'+actor,code:p.code,oldItems,oldTotal,newItems:o.items,newTotal:total(o),revision:o.stateRevision,...(p.next?{previous,next:p.next,bankReference:p.bankReference||null}: {})});
  p.state='applied';p.appliedAt=Date.now();save();
  await printOrder(o,true);
- const message='✅ Cambio confirmado del pedido #'+o.id+'.\n'+summary(o)+'\nTu pedido sigue '+status(o).toLowerCase()+'.';
+ const message='✅ Cambio confirmado del pedido #'+o.id+'.\n'+summary(o)+(p.next?'\nDestinatario: '+o.recipientName+'\nTeléfono: '+o.recipientPhone+'\nEntrega: '+(o.delivery==='delivery'?o.address:'Recoger en '+ADDRESS)+'\nPago: '+(o.payment==='transfer'?'Transferencia verificada':'Efectivo'):'')+'\nTu pedido sigue '+status(o).toLowerCase()+'.';
  const sent=await sendDraftNotice(s,chat,message);if(sent)inboxLog(h,'out',message,'applied:'+p.code);save();
  await adminNotice(s,'Pedido #'+o.id+' modificado. Revisa la orden corregida de cocina. '+printLabel(o));
  return 'Cambio aplicado al mismo pedido'+(' · '+printLabel(o))+(sent?'':' · aviso al cliente incierto');
 }
 async function acceptAssistedChange(s,chat,m,body,matches,h){
+ const media=msgContent(m);const awaiting=matches.find(o=>orderChange.paymentPending(o.assistedChange)&&h&&o.assistedChange.token===h.token&&h.order===o.id);
+ if(awaiting&&(media.imageMessage||media.documentMessage?.mimetype==='application/pdf')){
+  const p=awaiting.assistedChange;p.proof={id:m.key.id,receivedAt:Date.now()};h.at=Date.now();inboxLog(h,'in','[Comprobante del cambio de pago]',m.key.id);save();
+  await locationMessage(s,chat,h,'Comprobante recibido. El encargado verificará el abono en el banco antes de aplicar el cambio.');await adminNotice(s,'Pedido #'+awaiting.id+': revisa el comprobante del cambio a transferencia en WhatsApp y verifica el abono.');return true;
+ }
  const match=phrase(body).match(/^(confirmo|rechazo) cambio ([a-f0-9]{8})$/);
  if(!match)return false;
  const o=matches.find(x=>x.assistedChange?.code===match[2].toUpperCase()),p=o?.assistedChange;
@@ -667,7 +683,7 @@ async function acceptAssistedChange(s,chat,m,body,matches,h){
   await sendDraftNotice(s,chat,'Este cambio ya no está disponible. El pedido no se ha modificado por este mensaje. Consulta al encargado.');return true;
  }
  p.state=match[1]==='confirmo'?'accepted':'declined';p.respondedAt=Date.now();h.at=Date.now();inboxLog(h,'in',body,m.key.id);save();
- const response=p.state==='accepted'?'Gracias. El encargado recibió tu aprobación y revisará la modificación antes de aplicarla.':'Entendido. Conservamos tu pedido original.';
+ const response=p.state==='accepted'?(orderChange.paymentPending(p)?'Gracias. Para cambiar a transferencia, abona '+cop(total({...o,...p.next}))+' a los datos del negocio:\n'+transferInfo()+'\nEnvía foto o PDF del comprobante. El pedido original permanece vigente hasta que verifiquemos el pago.':'Gracias. El encargado recibió tu aprobación y revisará la modificación antes de aplicarla.'):'Entendido. Conservamos tu pedido original.';
  if(await sendDraftNotice(s,chat,response)){inboxLog(h,'out',response,'change-response:'+p.code);save();}
  return true;
 }
@@ -785,7 +801,7 @@ async function draftOperation(s,action,draft){
 
 const humanRole=id=>['admin','cajero'].includes(role(id));
 const humanToken=()=>require('node:crypto').randomUUID();
-async function finishHuman(s,chat,reason){const h=humanChats()[chat];if(!h)return;if(locationChangePending(draftStore.get(h.order)))throw Error('Resuelve o descarta el cambio de ubicación antes de finalizar la atención');const test=!!draftStore.get(h.order)?.test;const archive=db.inboxArchive??={};
+async function finishHuman(s,chat,reason){const h=humanChats()[chat];if(!h)return;if(locationChangePending(draftStore.get(h.order)))throw Error('Resuelve o descarta el cambio de ubicación antes de finalizar la atención');if(Object.values(db.orders).some(o=>o.assistedChange?.token===h.token&&orderChange.paymentPending(o.assistedChange)))throw Error('Resuelve el cambio de pago antes de finalizar la atención');const test=!!draftStore.get(h.order)?.test;const archive=db.inboxArchive??={};
  archive[archiveKey(chat,test)]={messages:(h.messages||[]).slice(-200),at:Date.now()};
  const linked=draftStore.get(h.order);
  if(draftStore.isDraft(linked)){

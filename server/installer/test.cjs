@@ -82,3 +82,13 @@ test('supervisor auth and fixed operation allowlist even with stopped upstream',
   const r=await fetch(url,{headers:{Authorization:'Bearer '+key}});assert.equal(r.status,200);assert.equal((await r.json()).job.state,'done');assert.equal(count,1);
  }finally{if(server)await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('full change pickup to delivery, customer data, payment and history',()=>{
+ const {details,apply,paymentPending}=require('../commercial/order-change');
+ const old={items:[{i:0,q:1}],recipientName:'Ana',recipientPhone:'3001234567',delivery:'pickup',deliveryFee:0,payment:'cash',chat:'3009999999@s.whatsapp.net',id:'0005',cash:40000};
+ const body={deliveryConfirmed:true,details:{name:'Maria',phone:'3011234567',delivery:'delivery',address:'Calle 12 casa 3',fee:5000,payment:'transfer'}};
+ const {previous,next}=details(old,body,old.items);assert.equal(previous.delivery,'pickup');assert.equal(old.delivery,'pickup');assert.equal(next.deliveryFee,5000);assert.equal(next.payment,'transfer');
+ assert.throws(()=>details(old,{...body,deliveryConfirmed:false},old.items));assert.equal(paymentPending({state:'accepted',next}),true);
+ apply(old,next);assert.equal(old.id,'0005');assert.equal(old.chat,'3009999999@s.whatsapp.net');assert.equal(old.recipientName,'Maria');assert.equal(old.cash,undefined);
+ const back=details(old,{details:{name:'Maria',phone:'3011234567',delivery:'pickup',address:'',fee:0,payment:'cash'}},old.items);apply(old,back.next);assert.equal(old.deliveryFee,0);assert.equal(old.address,undefined);
+});

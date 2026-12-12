@@ -460,12 +460,36 @@ struct ProductChange:View {
     @EnvironmentObject var pos:POS
     let chat:String;let order:JSON
     @State private var q=Array(repeating:0,count:512)
+    @State private var name=""
+    @State private var phone=""
+    @State private var address=""
+    @State private var fee="0"
+    @State private var delivery="pickup"
+    @State private var payment="cash"
+    @State private var reference=""
     var change:JSON{order.obj("change")}
+    var products:[JSON]{pos.dashboard.rows("products")}
+    var total:Int{products.indices.filter{$0<512}.reduce(0){$0+q[$1]*products[$1].num("price")}+(delivery=="delivery" ? (Int(fee) ?? 0):0)}
     func payload(_ action:String,_ extra:JSON=[:])->JSON{var p:JSON=["action":action,"id":chat,"orderId":order.str("id"),"revision":order.num("stateRevision"),"code":change.str("code")];for(k,v)in extra{p[k]=v};return p}
-    var body:some View{Section("Modificar productos"){
-        if ["pending","accepted","sending","uncertain"].contains(change.str("state")){Text(change.str("state"));if change.str("state")=="accepted"{ConfirmAction(title:"Aplicar cambio",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true]),message:"Confirma que cocina acepta el cambio y no se ha cobrado.")};ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange"))}
-        else{Quantities(products:pos.dashboard.rows("products"),quantities:$q);ConfirmAction(title:"Proponer cambio",path:"inbox",payload:payload("proposeChange",["items":selectedItems(q),"requestId":UUID().uuidString.lowercased(),"kitchenConfirmed":true,"cashUncollected":true]),message:"Confirma que cocina puede realizar los cambios y que no se ha cobrado.").disabled(q.allSatisfy{$0==0})}
-    }}
+    var body:some View{Section("Modificar pedido"){
+        if ["pending","accepted","sending","uncertain"].contains(change.str("state")){
+            Text(change.str("state")+" · "+money(change.num("total")))
+            if change.str("state")=="accepted"{
+                if change.str("payment")=="transfer"{Text(change.flag("proofReceived") ? "Comprobante recibido: verifica el banco":"Esperando comprobante");TextField("Referencia bancaria",text:$reference);ConfirmAction(title:"Verificar abono y aplicar",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true,"bankVerified":true,"reference":reference]),message:"Confirma el abono real y la disponibilidad del pedido.").disabled(!change.flag("proofReceived")||reference.trimmingCharacters(in:.whitespacesAndNewlines).count<3)}
+                else{ConfirmAction(title:"Aplicar cambio",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true]),message:"Confirma disponibilidad y que no se ha cobrado.")}
+            }
+            ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange",["paymentCleared":true]),message:change.str("payment")=="transfer" && change.str("state")=="accepted" ? "Verifica que no se recibió dinero o que ya se devolvió.":"Se conserva el pedido original.")
+        }else{
+            Quantities(products:products,quantities:$q)
+            TextField("Nombre del destinatario",text:$name)
+            TextField("Teléfono",text:$phone).keyboardType(.phonePad)
+            Picker("Entrega",selection:$delivery){Text("Recoger").tag("pickup");Text("Domicilio").tag("delivery")}
+            if delivery=="delivery"{TextField("Dirección y barrio",text:$address);TextField("Tarifa COP",text:$fee).keyboardType(.numberPad)}
+            Picker("Pago",selection:$payment){Text("Efectivo").tag("cash");Text("Transferencia").tag("transfer")}
+            Text("Nuevo total: "+money(total)).font(.headline)
+            ConfirmAction(title:"Enviar propuesta",path:"inbox",payload:payload("proposeChange",["items":selectedItems(q),"requestId":UUID().uuidString.lowercased(),"kitchenConfirmed":true,"cashUncollected":true,"deliveryConfirmed":true,"details":["name":name,"phone":phone,"delivery":delivery,"address":address,"fee":Int(fee) ?? -1,"payment":payment]]),message:"Confirma disponibilidad, cobertura y tarifa. El pedido debe estar sin cobrar.").disabled(q.allSatisfy{$0==0}||name.count<2||phone.isEmpty||(delivery=="delivery"&&(address.count<5||Int(fee)==nil||(Int(fee) ?? -1)<0)))
+        }
+    }.onAppear{name=order.str("name");phone=order.str("phone");address=order.str("address");delivery=order.str("delivery","pickup");payment=order.str("payment","cash");fee=String(order.num("deliveryFee"));for item in order.rows("items"){if let i=products.indices.first(where:{index in item["index"] != nil ? index==item.num("index"):products[index].str("name")==item.str("name")}),i<512,products[i]["active"] as? Bool ?? true{q[i]=min(30,max(0,item.num("qty")))}}}}
 }
 func jpeg(_ data: Data, maxBytes: Int) -> Data? {
     guard !data.isEmpty, data.count <= 32 * 1024 * 1024,

@@ -415,8 +415,8 @@ public class MainActivity extends AppCompatActivity {
  if(o.optBoolean("canModify")){
   if(Arrays.asList("pending","accepted","uncertain","sending").contains(changeState)){
    card.addView(text("Cambio · "+("accepted".equals(changeState)?"Cliente aprobó": "uncertain".equals(changeState)?"Envío incierto":"Esperando aprobación")+" · "+money(change.optLong("total")),14,INK,true));
-   if("accepted".equals(changeState))button(card,"Aplicar cambio aprobado",()->confirm("Aplicar cambio #"+o.optString("id"),"Confirma que cocina acepta los cambios y que no se ha cobrado dinero. Se imprimirá un comprobante que reemplaza el anterior.",()->submitAssisted(obj("action","applyChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true))));
-   button(card,"Descartar propuesta",()->confirm("Descartar cambio","Se conservará el pedido original.",()->submitAssisted(obj("action","discardChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code")))));
+   if("accepted".equals(changeState)){if("transfer".equals(change.optString("payment"))){card.addView(text(change.optBoolean("proofReceived")?"Comprobante recibido · verifica el banco":"Esperando comprobante de transferencia",13,MUTED,false));if(change.optBoolean("proofReceived"))button(card,"Verificar abono y aplicar",()->{EditText ref=new TextInputEditText(this);ref.setHint("Referencia bancaria");new MaterialAlertDialogBuilder(this).setTitle("Verifica el abono real en el banco").setView(ref).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar abono",(d,w)->submitAssisted(obj("action","applyChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true,"bankVerified",true,"reference",ref.getText().toString().trim()))).show();});}else button(card,"Aplicar cambio aprobado",()->confirm("Aplicar cambio #"+o.optString("id"),"Confirma disponibilidad y que el pedido no se ha cobrado.",()->submitAssisted(obj("action","applyChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true))));}
+   button(card,"Descartar propuesta",()->confirm("Descartar cambio","transfer".equals(change.optString("payment"))&&"accepted".equals(changeState)?"Comprueba primero que no se recibió dinero o que fue devuelto realmente. El pedido original se conserva.":"Se conservará el pedido original.",()->submitAssisted(obj("action","discardChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"paymentCleared",true))));
   }else button(card,"Modificar pedido",()->assistedForm(conversation,true));
  }else card.addView(text("Edición protegida por pago, estado o impresión.",12,MUTED,false));
  if(conversation.optBoolean("canTakeOrder"))button(card,draft==null?"Tomar otro pedido":"Completar pedido adicional",()->assistedForm(conversation,false));
@@ -487,7 +487,7 @@ public class MainActivity extends AppCompatActivity {
  final android.widget.Spinner delivery=new android.widget.Spinner(this);delivery.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Recoger en el punto","Domicilio"}));
  delivery.setSelection(draft!=null&&"delivery".equals(draft.optString("delivery"))?1:0);
  final EditText fee=new TextInputEditText(this);fee.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);fee.setText(draft==null?"0":String.valueOf(draft.optLong("deliveryFee")));
- final Runnable totalUpdate=()->{long value=0;for(int j=0;j<products.length();j++)value+=(long)quantities[j]*products.optJSONObject(j).optLong("price");if(modifying&&confirmed!=null)value+=confirmed.optLong("deliveryFee");else if(delivery.getSelectedItemPosition()==1)try{value+=Math.max(0,Long.parseLong(fee.getText().toString()));}catch(Exception ignored){}totalView.setText("Total: "+money(value));};
+ final Runnable totalUpdate=()->{long value=0;for(int j=0;j<products.length();j++)value+=(long)quantities[j]*products.optJSONObject(j).optLong("price");if(delivery.getSelectedItemPosition()==1)try{value+=Math.max(0,Long.parseLong(fee.getText().toString()));}catch(Exception ignored){}totalView.setText("Total: "+money(value));};
  for(int j=0;j<products.length();j++){final int index=j;JSONObject product=products.optJSONObject(j);if(!product.optBoolean("active",true))continue;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(product.optString("name")+" · "+money(product.optLong("price")),14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
  TextView q=text(""+quantities[j],18,INK,true);q.setGravity(Gravity.CENTER);
  MaterialButton minus=control("−",()->{quantities[index]=Math.max(0,quantities[index]-1);q.setText(""+quantities[index]);totalUpdate.run();});
@@ -495,15 +495,15 @@ public class MainActivity extends AppCompatActivity {
  minus.setMinWidth(0);minus.setMinimumWidth(0);minus.setPadding(0,0,0,0);plus.setMinWidth(0);plus.setMinimumWidth(0);plus.setPadding(0,0,0,0);
  row.addView(minus,new LinearLayout.LayoutParams(dp(42),dp(44)));row.addView(q,new LinearLayout.LayoutParams(dp(32),dp(44)));row.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(44)));content.addView(row);}
  EditText name=null,phone=null,address=null;android.widget.Spinner payment=new android.widget.Spinner(this);payment.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Efectivo","Transferencia"}));
- if(!modifying){
+ {
   name=assistedInput(content,"Nombre del destinatario",draft==null?conversation.optString("name",""):draft.optString("name"),android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
   phone=assistedInput(content,"Teléfono del destinatario",draft==null?"":draft.optString("phone"),android.text.InputType.TYPE_CLASS_PHONE);
   content.addView(text("Entrega",13,MUTED,true));content.addView(delivery);
   address=assistedInput(content,"Dirección y barrio",draft==null?"":draft.optString("address"),android.text.InputType.TYPE_CLASS_TEXT);
-  content.addView(text("El domicilio se cotizará después de recibir la ubicación del cliente.",13,MUTED,false));content.addView(text("Forma de pago preferida",13,MUTED,true));content.addView(payment);
+  if(modifying){content.addView(field("Tarifa de domicilio (COP)",fee));content.addView(text("Confirma la cobertura y tarifa con el cliente. Puedes pasar a recogida o a domicilio.",13,MUTED,false));}else content.addView(text("El domicilio se cotizará después de recibir la ubicación del cliente.",13,MUTED,false));content.addView(text("Forma de pago",13,MUTED,true));content.addView(payment);
   payment.setSelection(draft!=null&&"transfer".equals(draft.optString("assistedPayment",draft.optString("payment")))?1:0);
-  if(confirmed!=null)content.addView(text("Pedido adicional separado del #"+confirmed.optString("id")+".",13,MUTED,false));
- }else content.addView(text("Se mantiene la dirección, tarifa de domicilio y pago en efectivo. El cliente deberá aprobar el cambio.",13,MUTED,false));
+  if(modifying)content.addView(text("El cliente aprobará todos los cambios. Si cambia a transferencia, verifica el abono antes de aplicar.",13,MUTED,false));else if(confirmed!=null)content.addView(text("Pedido adicional separado del #"+confirmed.optString("id")+".",13,MUTED,false));
+ }
  final EditText n=name,p=phone,ad=address;
  delivery.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> v,View x,int at,long id){if(ad!=null){ad.setEnabled(at==1);fee.setEnabled(at==1);}totalUpdate.run();}public void onNothingSelected(android.widget.AdapterView<?> v){}});
  fee.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){totalUpdate.run();}public void afterTextChanged(android.text.Editable e){}});
@@ -515,8 +515,11 @@ public class MainActivity extends AppCompatActivity {
   if(chosen.length()==0){Toast.makeText(this,"Selecciona los productos",Toast.LENGTH_SHORT).show();return;}
   JSONObject payload;
   if(modifying){
-   payload=obj("action","proposeChange","id",conversation.optString("id"),"orderId",confirmed.optString("id"),"revision",confirmed.optLong("stateRevision"),"items",chosen,"requestId",UUID.randomUUID().toString(),"kitchenConfirmed",true,"cashUncollected",true);
-   form.dismiss();confirm("Enviar propuesta","Confirma que cocina puede realizar el cambio y que el cliente no ha pagado.",()->submitAssisted(payload));return;
+   String recipient=n.getText().toString().trim(),tel=p.getText().toString().trim(),location=ad.getText().toString().trim();boolean home=delivery.getSelectedItemPosition()==1;long charge=0;
+   if(home){try{charge=Long.parseLong(fee.getText().toString());}catch(Exception e){fee.setError("Valor entero requerido");return;}}
+   if(recipient.length()<2){n.setError("Nombre requerido");return;}if(!tel.replaceAll("[\\s()+-]","").matches("(57)?[0-9]{10}")){p.setError("Teléfono colombiano");return;}if(home&&location.length()<5){ad.setError("Dirección completa");return;}if(charge<0||charge>99999999){fee.setError("Valor inválido");return;}
+   payload=obj("action","proposeChange","id",conversation.optString("id"),"orderId",confirmed.optString("id"),"revision",confirmed.optLong("stateRevision"),"items",chosen,"requestId",UUID.randomUUID().toString(),"kitchenConfirmed",true,"cashUncollected",true,"deliveryConfirmed",true,"details",obj("name",recipient,"phone",tel,"delivery",home?"delivery":"pickup","address",location,"fee",charge,"payment",payment.getSelectedItemPosition()==1?"transfer":"cash"));
+   form.dismiss();confirm("Enviar propuesta","Confirma que el negocio puede realizar el cambio, que la cobertura y tarifa son correctas y que el pedido aún no se ha cobrado.",()->submitAssisted(payload));return;
   }
   String recipient=n.getText().toString().trim(),tel=p.getText().toString().trim(),location=ad.getText().toString().trim();boolean home=delivery.getSelectedItemPosition()==1;long charge=0;
   if(home)charge=0;
