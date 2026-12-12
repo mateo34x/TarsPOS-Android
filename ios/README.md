@@ -16,7 +16,7 @@ Cliente SwiftUI independiente para la API comercial de la compilación Android 1
 
 Panel, pedidos, solicitudes, cocina, historial, caja, Inbox, toma asistida, cotización, verificación de transferencia, comprobantes, cambios de productos y domicilio, menú configurable, negocio y emergencia. El servidor impone las restricciones de cada acción y conserva los datos.
 
-La app actualiza en primer plano. No tiene todavía APNs, ejecución continua con pantalla bloqueada, cola offline persistente, gestión completa de personal ni paridad visual con Android. Mantén activo el aviso de emergencia a un WhatsApp autorizado. Los comprobantes adicionales de cambios de domicilio se consultan en WhatsApp. Revisa el envío incierto antes de repetir una venta, mensaje o impresión.
+La app actualiza en primer plano. No tiene todavía APNs, ejecución continua con pantalla bloqueada ni cola offline general. Los cargos de WhatsApp están disponibles desde Ajustes. Mantén activo el aviso de emergencia a un WhatsApp autorizado. Los comprobantes adicionales de cambios de domicilio se consultan en WhatsApp. Revisa el envío incierto antes de repetir una venta, mensaje o impresión.
 
 ## Construcción
 
@@ -25,3 +25,11 @@ GitHub Actions genera el proyecto Xcode con XcodeGen y compila para iphoneos arm
 ## Aceptación
 
 Comprobar en un entorno controlado: conexión entre redes, revocación, separación TEST/REAL, una venta simulada, Inbox y toma de pedido, cotización, transferencia con verificación bancaria, cambios de domicilio, impresión y sincronización con Android. No probar cobros con clientes reales sin autorización.
+
+## Documentación del candidato
+
+- [Instalar, actualizar y revertir desde iPhone y Android](INSTALL-PHONES.md)
+- [Matriz de paridad con Android](PARITY.md)
+- [Configuración comercial](ACCESS-COMMERCIAL.md)
+- [Aceptación física](RELEASE-CHECKLIST.md)
+- [Arquitectura reutilizable y APNs](ARCHITECTURE.md)

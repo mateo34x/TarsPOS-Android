@@ -13,7 +13,14 @@ concurrency:
   group: tars-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  termux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Termux service layout
+        run: bash ios/qa/termux-service-test.sh
   build:
+    needs: termux
     runs-on: macos-15
     timeout-minutes: 25
     steps:

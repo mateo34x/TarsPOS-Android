@@ -49,3 +49,12 @@ test("isolated gateway: auth, challenge, test-only routes, sale validation and e
  assert.equal(dashboard.sales,44000);assert.equal(dashboard.salesCount,1);assert.equal(dashboard.orders.length,1);
  assert.equal(dashboard.orders[0].items[0].qty,2);assert.equal(dashboard.orders[0].printStatus,"simulated");assert.equal(dashboard.orders[0].fingerprint,undefined);
 });
+
+test("tunnel readiness distinguishes URL assignment and actual registration", async () => {
+ const {retryDelay,tunnelOutput}=await import("./tunnel-policy.mjs");
+ assert.deepEqual([1,2,3,4,5,6,10].map(retryDelay),[3000,6000,12000,24000,48000,60000,60000]);
+ assert.deepEqual(tunnelOutput("https://pilot.trycloudflare.com"),{origin:"https://pilot.trycloudflare.com",connected:false});
+ assert.equal(tunnelOutput("ERR Unable to register tunnel connection").connected,false);
+ assert.equal(tunnelOutput("INF Registered tunnel connection connIndex=0").connected,true);
+ assert.equal(tunnelOutput("https://example.com").origin,undefined);
+});

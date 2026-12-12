@@ -9,4 +9,4 @@ export TARS_WS_PATH="$here/deps/node_modules/ws"
 test -f "$TARS_WS_PATH/package.json"
 cd "$base"
 command -v flock >/dev/null
-exec flock -n "$base/.tars-commercial.lock" node "$base/index.js"
+exec flock -n -E 73 --no-fork "$base/.tars-commercial.lock" node "$base/index.js"

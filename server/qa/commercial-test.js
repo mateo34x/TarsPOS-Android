@@ -310,6 +310,21 @@ test('Estrés HTTP aislado: 25, 50 y 100 ventas simuladas; 8 clientes concurrent
     assert.equal((await (await req('dashboard')).json()).salesCount,0);
   }
   delays.disable();
+  const reportRoute='dashboard?mode=test&view=day&filter=all&limit=25';
+  const firstResponse=await req(reportRoute,undefined,null);
+  assert.equal(firstResponse.status,200);
+  const first=await firstResponse.json();
+  assert.equal(first.deployment,'commercial');
+  assert.equal(first.test,true);
+  assert.equal(first.report.sales,total*22000);
+  assert.equal(first.report.salesCount,total);
+  assert.deepEqual(first.report.units,[total,0,0]);
+  assert.equal(first.nextOffset,25);
+  const second=await (await req(reportRoute+'&offset='+first.nextOffset,undefined,null)).json();
+  assert.equal(second.nextOffset,50);
+  assert.equal(second.report.day,first.report.day);
+  assert.equal(new Set([...first.orders,...second.orders].map(o=>o.id)).size,50);
+  assert.equal((await req('dashboard?mode=test&view=report',undefined,null)).status,409);
   assert.equal(f.prints(),0);
   assert.equal(Object.keys(f.read().orders).length,total);
   assert.equal(f.messages.length,0);

@@ -1,10 +1,11 @@
 // Isolated remote pilot: NEVER connects to the commercial port 8766.
 import http from "node:http";
 import {createHmac,randomBytes,timingSafeEqual} from "node:crypto";
-import {readFileSync,writeFileSync,renameSync,existsSync,mkdirSync} from "node:fs";
+import {readFileSync,writeFileSync,renameSync,existsSync} from "node:fs";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {spawn} from "node:child_process";
+import {publishInterval,startupTimeout,proofTimeout,retryDelay,tunnelOutput} from "./tunnel-policy.mjs";
 const root=join(homedir(),".tars-autoconnect");
 const config=JSON.parse(readFileSync(join(root,"config.json"),"utf8"));
 const hex=s=>typeof s==="string"&&/^[a-f0-9]{64}$/.test(s);
@@ -57,36 +58,104 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){if(!res.headersSent)response(res,400,{error:String(e.message).slice(0,180)});}
 });
 server.requestTimeout=20000;server.headersTimeout=10000;server.maxConnections=32;
-let child,stopped=false,origin="",retry,interval,publishing=false,epoch=0,nextPublish=0;
-let failures=0,ready=false;
-function failureLabel(e){
- const code=e.cause?.code||e.code||e.name;
- return [e.message,code&&code!==e.message?code:null].filter(Boolean).join(" · ");
+let child, retry, interval, killTimer, stopped=false, origin="", epoch=0;
+let publishing=false, ready=false, nextPublish=0, lastProof=0, launched=0;
+let publishFailures=0, launchFailures=0;
+
+function stopTunnel(){
+ const processToStop=child;
+ if(!processToStop || killTimer)return;
+ origin="";epoch++;
+ processToStop.kill("SIGTERM");
+ killTimer=setTimeout(()=>processToStop.kill("SIGKILL"),4000);
 }
+
 async function publish(){
  if(!origin||publishing||stopped||Date.now()<nextPublish)return;
  publishing=true;const current=origin,g=epoch;let phase="Verificando túnel";
  try{
   const nonce=randomBytes(32).toString("hex");
-  const check=await fetch(current+"/autoconnect/proof?nonce="+nonce,{redirect:"error",signal:AbortSignal.timeout(10000)});
+  const check=await fetch(current+"/autoconnect/proof?nonce="+nonce,{redirect:"error",signal:AbortSignal.timeout(8000)});
   if(!check.ok||!equal((await check.json()).proof||"",sign("proof-v1\n"+nonce)))throw Error("Prueba de identidad fallida");
   if(g!==epoch||stopped)return;
+  lastProof=Date.now();
   phase="Publicando registro";
   const expires=Math.floor(Date.now()/1000)+300;
-  const r=await fetch(config.registry+"/v1/endpoint",{method:"PUT",redirect:"error",headers:{"Authorization":"Bearer "+config.publish,"Content-Type":"application/json"},body:JSON.stringify({origin:current,expires,signature:sign("endpoint-v1\n"+current+"\n"+expires)}),signal:AbortSignal.timeout(10000)});
+  const r=await fetch(config.registry+"/v1/endpoint",{method:"PUT",redirect:"error",headers:{"Authorization":"Bearer "+config.publish,"Content-Type":"application/json"},body:JSON.stringify({origin:current,expires,signature:sign("endpoint-v1\n"+current+"\n"+expires)}),signal:AbortSignal.timeout(8000)});
   if(!r.ok)throw Error("Registro HTTP "+r.status);
-  if(g===epoch&&!stopped){nextPublish=Date.now()+120000;failures=0;if(!ready){ready=true;console.log("[AUTOCONNECT] Dirección publicada:",current);}else console.log("[AUTOCONNECT] Registro renovado");}
- }catch(e){if(g===epoch&&!stopped){ready=false;failures++;const delay=Math.min(15000,1000*2**Math.min(failures,4));nextPublish=Date.now()+delay;console.warn("[AUTOCONNECT]",phase+" · "+failureLabel(e)+" · reintento en "+delay/1000+" s");}}finally{publishing=false;}
+  if(g===epoch&&!stopped){
+   nextPublish=Date.now()+publishInterval;
+   publishFailures=0;launchFailures=0;
+   if(!ready){ready=true;console.log("[AUTOCONNECT] Dirección publicada");}
+   else console.log("[AUTOCONNECT] Registro renovado");
+  }
+ }catch(e){
+  if(g===epoch&&!stopped){
+   ready=false;publishFailures++;
+   const delay=retryDelay(publishFailures);
+   nextPublish=Date.now()+delay;
+   const raw=e.cause?.code||e.code||e.name;
+   const code=typeof raw==="string"&&/^[A-Z_a-z0-9]{1,40}$/.test(raw)?raw:"error";
+   console.warn("[AUTOCONNECT]",phase+" · "+code+" · reintento en "+delay/1000+" s");
+  }
+ }finally{publishing=false;}
 }
+
+function supervise(){
+ if(!child||killTimer||stopped)return;
+ const now=Date.now();
+ if((!origin && now-launched>startupTimeout) || (origin && now-(lastProof||launched)>proofTimeout)){
+  console.warn("[TÚNEL] Sin respuesta; reiniciando el proceso de prueba");
+  stopTunnel();
+  return;
+ }
+ void publish();
+}
+
 function launch(){
- if(stopped)return;origin="";epoch++;nextPublish=0;ready=false;failures=0;console.log("[TÚNEL] Iniciando conexión HTTPS de prueba");
+ if(stopped)return;
+ origin="";epoch++;ready=false;nextPublish=0;lastProof=0;publishFailures=0;launched=Date.now();
+ console.log("[TÚNEL] Iniciando conexión HTTPS de prueba");
  child=spawn("cloudflared",["tunnel","--url","http://127.0.0.1:8878"],{stdio:["ignore","pipe","pipe"]});
- let buffer="";
- const inspect=chunk=>{buffer=(buffer+chunk.toString()).slice(-8192);const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);if(match&&!origin){origin=match[0];nextPublish=Date.now()+2000;console.log("[TÚNEL] URL asignada; esperando disponibilidad");}};
- child.stdout.on("data",inspect);child.stderr.on("data",inspect);
- child.on("error",e=>console.warn("[TÚNEL]",e.message));
- child.on("close",()=>{origin="";epoch++;if(!stopped){console.warn("[TÚNEL] Reiniciando en 10 s");retry=setTimeout(launch,10000);}});
+ let registered=false;
+ function inspect(stream){
+  let buffer="";
+  stream.on("data",chunk=>{
+   const lines=(buffer+chunk.toString()).split(/\r?\n/);
+   buffer=(lines.pop()||"").slice(-8192);
+   for(const line of lines){
+    if(stopped||killTimer)continue;
+    const info=tunnelOutput(line);
+    if(!origin&&info.origin){
+     origin=info.origin;nextPublish=Date.now()+(registered?1000:10000);
+     console.log("[TÚNEL] URL asignada; esperando disponibilidad");
+    }
+    if(info.connected&&!registered){
+     registered=true;
+     if(origin)nextPublish=Math.min(nextPublish,Date.now()+1000);
+    }
+   }
+  });
+ }
+ inspect(child.stdout);inspect(child.stderr);
+ child.on("error",e=>console.warn("[TÚNEL] cloudflared no inició:",e.code||"error"));
+ child.on("close",()=>{
+  clearTimeout(killTimer);killTimer=undefined;child=undefined;origin="";epoch++;
+  if(!stopped){
+   const delay=retryDelay(++launchFailures);
+   console.warn("[TÚNEL] Reiniciando en "+delay/1000+" s");
+   retry=setTimeout(launch,delay);
+  }
+ });
 }
-server.on("error",e=>{console.error("[PILOTO]",e.message);process.exit(1);});
-server.listen(8878,"127.0.0.1",()=>{console.log("[PILOTO] Puerto 8878 · nunca usa 8766");launch();interval=setInterval(publish,1000);});
-for(const sig of ["SIGINT","SIGTERM"])process.on(sig,()=>{stopped=true;clearInterval(interval);clearTimeout(retry);child?.kill();server.close();setTimeout(()=>process.exit(0),2000).unref();});
+
+server.on("error",e=>{console.error("[PILOTO] No se pudo iniciar el puerto 8878:",e.code||"error");process.exitCode=1;});
+server.listen(8878,"127.0.0.1",()=>{
+ console.log("[PILOTO] Puerto 8878 · modo TEST");
+ launch();interval=setInterval(supervise,1000);
+});
+for(const sig of ["SIGINT","SIGTERM"])process.on(sig,()=>{
+ if(stopped)return;
+ stopped=true;clearInterval(interval);clearTimeout(retry);stopTunnel();server.close();
+ server.closeAllConnections();
+});

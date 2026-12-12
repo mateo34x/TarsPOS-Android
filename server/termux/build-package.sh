@@ -10,7 +10,7 @@ for name in access app-api auth-store commercial draft-flow draft-store order-in
  cp "$here/../commercial/$name.js" "$stage/overlay/"
 done
 cp "$here/../package.json" "$here/../package-lock.json" "$stage/deps/"
-cp "$here"/{README.md,preflight.sh,backup.sh,apply-overlay.sh,rollback-code.sh,start.sh} "$stage/"
+cp "$here"/{README.md,preflight.sh,backup.sh,apply-overlay.sh,rollback-code.sh,start.sh,install-service.sh} "$stage/"
 (
  cd "$stage"
  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$temp/SHA256SUMS"

@@ -1,6 +1,8 @@
 import SwiftUI
 import PhotosUI
 import PDFKit
+import ImageIO
+import UniformTypeIdentifiers
 
 @main struct TARSApp: App {
     @StateObject private var pos=POS()
@@ -22,6 +24,7 @@ struct Root: View {
         .preferredColorScheme(.dark)
         .toolbarBackground(TarsTheme.surface,for:.tabBar)
         .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)"){if phase == .active{await pos.poll()}}
+        .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)-\(pos.mode)"){if phase == .active{await pos.streamInbox()}}
         .alert("TARS POS",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
     }
 }
@@ -154,14 +157,18 @@ struct SalesSummary:View{
     @State private var day=Date()
     @State private var report:JSON=[:]
     @State private var reportError=""
+    @State private var reportOrders:[JSON]=[]
+    @State private var reportOffset:Int?
+    @State private var reportLoading=false
+    private let businessTimeZone=TimeZone(identifier:"America/Bogota") ?? .current
     private var dayKey:String{
-        let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=TimeZone(identifier:"America/Bogota");f.dateFormat="yyyy-MM-dd";return f.string(from:day)
+        let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=businessTimeZone;f.dateFormat="yyyy-MM-dd";return f.string(from:day)
     }
     var body:some View{
         ScrollView{VStack(alignment:.leading,spacing:16){
             PageHeader(title:pos.remote ? "Ventas de hoy":"Informe de ventas",subtitle:pos.mode=="real" ? "Producción · pesos colombianos":"Modo pruebas · pesos colombianos")
             if !pos.remote{
-                DatePicker("Fecha",selection:$day,in:...Date(),displayedComponents:.date)
+                DatePicker("Fecha",selection:$day,in:...Date(),displayedComponents:.date).environment(\.timeZone,businessTimeZone)
                 Button("Volver a hoy"){day=Date()}
             }
             if !reportError.isEmpty{Text(reportError).font(.caption).foregroundStyle(.orange)}
@@ -178,23 +185,41 @@ struct SalesSummary:View{
                         ForEach(Array(units.prefix(3).enumerated()),id:\.offset){entry in LabeledContent(["Personal","Media","Grande"][entry.offset],value:String(entry.element))}
                         LabeledContent("Otros productos",value:String(d.num("otherUnits")))
                     }}
+                    if !reportOrders.isEmpty { Text("Registros del día").font(.headline) }
+                    ForEach(reportOrders.map{ $0.str("id") },id:\.self){id in
+                        if let order=reportOrders.first(where:{ $0.str("id")==id }) { Panel{OrderRow(order:order)} }
+                    }
+                    if reportOffset != nil { Button("Cargar más registros"){Task{await load(more:true)}}.disabled(reportLoading) }
                 }
             }
         }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Ventas").navigationBarTitleDisplayMode(.inline)
-        .task(id:dayKey+pos.mode+pos.host){await load()}
+        .task(id:dayKey+pos.mode+pos.configurationID.uuidString){await load()}
         .refreshable{await load()}
     }
-    func load() async{
+    func load(more:Bool = false) async {
         if pos.remote{await pos.refresh();return}
-        let key=dayKey,mode=pos.mode,host=pos.host
-        report=[:];reportError=""
-        do{
-            let result=try await pos.request("dashboard",nil,[.init(name:"view",value:"day"),.init(name:"day",value:key),.init(name:"limit",value:"1")])
-            guard !Task.isCancelled,key==dayKey,mode==pos.mode,host==pos.host else{return}
+        let key=dayKey,mode=pos.mode,configuration=pos.configurationID
+        if more && reportLoading { return }
+        reportLoading=true
+        let offset=more ? reportOffset ?? 0 : 0
+        if !more { report=[:];reportOrders=[];reportOffset=nil }
+        reportError=""
+        defer {
+            if key==dayKey && mode==pos.mode && configuration==pos.configurationID && !Task.isCancelled { reportLoading=false }
+        }
+        do {
+            let result=try await pos.request("dashboard",nil,[.init(name:"view",value:"day"),.init(name:"day",value:key),
+                .init(name:"limit",value:"25"),.init(name:"offset",value:String(offset))])
+            guard !Task.isCancelled,key==dayKey,mode==pos.mode,configuration==pos.configurationID else{return}
             let data=result.obj("report")
-            guard data.str("day")==key else{throw APIError(message:"Informe no disponible")}
+            guard data.str("day")==key,result.str("deployment")=="commercial",result.flag("test") == (mode=="test") else {
+                throw APIError(message:"Informe no disponible para este entorno")
+            }
+            let seen=Set(reportOrders.map{ $0.str("id") })
+            reportOrders += result.rows("orders").filter{ !seen.contains($0.str("id")) }
+            reportOffset=result["nextOffset"] as? Int
             report=data
-        }catch{if !Task.isCancelled,key==dayKey,mode==pos.mode,host==pos.host{reportError=error.localizedDescription}}
+        }catch{if !Task.isCancelled,key==dayKey,mode==pos.mode,configuration==pos.configurationID{reportError=error.localizedDescription}}
     }
 }
 struct OrderRow: View {
@@ -229,7 +254,12 @@ struct OrderRow: View {
 }
 struct Orders:View {
     @EnvironmentObject var pos:POS
-    let filters=[("requests","Solicitudes"),("active","Activos"),("kitchen","Cocina"),("finished","Finalizados"),("all","Todos"),("pending","Pendientes"),("dispatched","Despachados"),("deliveries","Domicilios")]
+    var filters: [(String, String)] {
+        if pos.remote { return [("active","Activos"),("all","Todos"),("kitchen","Cocina")] }
+        return [("requests","Solicitudes"),("active","Activos"),("kitchen","Cocina"),("finished","Finalizados"),
+                ("all","Todos"),("pending","Pendientes"),("dispatched","Despachados"),("assign","Por asignar"),
+                ("deliveries","Domicilios"),("reprint","Reimpresión")]
+    }
     var body:some View{
         ScrollView{
             LazyVStack(alignment:.leading,spacing:12){
@@ -275,7 +305,7 @@ struct ConfirmAction:View {
     let title:String;let path:String;let payload:JSON
     var message="Confirma esta operación en el servidor."
     @State private var showing=false
-    var body:some View{Button(title){showing=true}.disabled(pos.busy).confirmationDialog(title,isPresented:$showing,titleVisibility:.visible){Button("Confirmar"){Task{await pos.send(path,payload)}};Button("Volver",role:.cancel){}}message:{Text(message)}}
+    var body:some View{Button(title){showing=true}.disabled(pos.busy || !pos.connected).confirmationDialog(title,isPresented:$showing,titleVisibility:.visible){Button("Confirmar"){Task{await pos.send(path,payload)}};Button("Volver",role:.cancel){}}message:{Text(message)}}
 }
 struct OrderActions:View {
     @EnvironmentObject var pos:POS
@@ -437,15 +467,25 @@ struct ProductChange:View {
         else{Quantities(products:pos.dashboard.rows("products"),quantities:$q);ConfirmAction(title:"Proponer cambio",path:"inbox",payload:payload("proposeChange",["items":selectedItems(q),"requestId":UUID().uuidString.lowercased(),"kitchenConfirmed":true,"cashUncollected":true]),message:"Confirma que cocina puede realizar los cambios y que no se ha cobrado.").disabled(q.allSatisfy{$0==0})}
     }}
 }
-func jpeg(_ data:Data,maxBytes:Int)->Data?{
-    guard let image=UIImage(data:data),image.size.width>0,image.size.height>0 else{return nil}
-    let factor=min(1,1600/max(image.size.width,image.size.height))
-    let format=UIGraphicsImageRendererFormat();format.scale=1
-    let size=CGSize(width:max(1,image.size.width*factor),height:max(1,image.size.height*factor))
-    let scaled=UIGraphicsImageRenderer(size:size,format:format).image{_ in image.draw(in:CGRect(origin:.zero,size:size))}
-    for quality in [0.85,0.65,0.45,0.25]{if let bytes=scaled.jpegData(compressionQuality:quality),bytes.count<=maxBytes{return bytes}}
+func jpeg(_ data: Data, maxBytes: Int) -> Data? {
+    guard !data.isEmpty, data.count <= 32 * 1024 * 1024,
+          let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600
+          ] as CFDictionary) else { return nil }
+    for quality in [0.85, 0.65, 0.45, 0.25] {
+        let output = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        if CGImageDestinationFinalize(target), output.length <= maxBytes { return output as Data }
+    }
     return nil
 }
+
 struct Cashier:View {
     @EnvironmentObject var pos:POS
     @State private var q=[0,0,0]
@@ -518,7 +558,10 @@ struct Cashier:View {
             Button{show=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text(pos.mode=="test" ? "Registrar prueba":"Registrar venta").fontWeight(.bold);Spacer();Text(money(total)).fontWeight(.bold)}.padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}
             .buttonStyle(.plain).disabled(!valid||locked).opacity(valid && !locked ? 1:0.45).padding(.horizontal,16).padding(.vertical,8).background(TarsTheme.bg)
         }
-        .task(id:photo){guard !locked else{return};verified=false;bytes=nil;if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{bytes=jpeg(raw,maxBytes:1_400_000)}}
+        .task(id:photo){guard !locked else{return};verified=false;bytes=nil;if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{
+            let converted=await Task.detached(priority:.userInitiated){jpeg(raw,maxBytes:1_400_000)}.value
+            if !Task.isCancelled { bytes=converted }
+        }}
         .confirmationDialog("Registrar "+money(total),isPresented:$show){
             Button("Confirmar"){
                 guard valid,!locked else{return}
@@ -606,7 +649,10 @@ struct MenuSettings:View{
         PhotosPicker("Cambiar imagen",selection:$photo,matching:.images);Button("Eliminar imagen",role:.destructive){image=nil;imageChanged=true}
         ForEach(keys.indices,id:\.self){i in Section(labels[i]){TextEditor(text:Binding(get:{fields[keys[i]] ?? ""},set:{fields[keys[i]]=$0})).frame(minHeight:85)}}
         Button("Guardar"){var payload:JSON=["revision":config.num("revision"),"enabled":enabled];for(k,v)in fields{payload[k]=v};if imageChanged{payload["image"]=image?.base64EncodedString() as Any? ?? NSNull()};Task{if await pos.send("whatsapp-menu",payload){await load()}}}.disabled(pos.busy)
-    }}.navigationTitle("Menú automático").task{await load()}.task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self),let data=jpeg(raw,maxBytes:1_000_000){image=data;imageChanged=true}}}
+    }}.navigationTitle("Menú automático").task{await load()}.task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{
+            let converted=await Task.detached(priority:.userInitiated){jpeg(raw,maxBytes:1_000_000)}.value
+            if let converted,!Task.isCancelled{image=converted;imageChanged=true}
+        }}}
     func load() async{do{let c=try await pos.request("whatsapp-menu");config=c;enabled=c.flag("enabled");fields=Dictionary(uniqueKeysWithValues:keys.map{($0,c.str($0))});image=Data(base64Encoded:c.str("image"));imageChanged=false}catch{pos.notice=error.localizedDescription}}
 }
 struct EmergencySettings:View{

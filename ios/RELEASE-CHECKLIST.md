@@ -1,0 +1,16 @@
+# Criterios físicos para 1.0.0 Stable
+
+Registra SHA, número de compilación, dispositivo, modo, topología, fecha/hora y resultado. Usa identificadores ficticios y captura evidencia sin clientes, claves, direcciones, JID ni comprobantes reales. Toda esta lista está pendiente para el candidato. El antecedente físico comunicado cubre conexión, venta ficticia y reconexión del Build 3.
+
+1. **SideStore y arranque.** Instala en el iPhone 14 sobre la versión anterior con la misma firma. Verifica número de compilación, Keychain, modo inicial y reinicio del iPhone. Ensaya el rollback sobre instalación aislada.
+2. **Acceso.** Desde otra red verifica Tailscale y ACL. Ensaya el perfil Access con los casos negativos y positivos de la guía. Revoca una clave iOS ficticia y confirma rechazo HTTP/WS sin afectar una clave Android. Comprueba ausencia de rutas directas a 8766 desde Internet.
+3. **Piloto.** Verifica 8878, expiración del Worker, recuperación tras cortar Internet y un reinicio del Redmi. Detén solo el proceso piloto y comprueba que el supervisor lo recupera tras un fallo. Comprueba que el bot comercial siguió operativo y el piloto jamás ofreció modo REAL.
+4. **Termux comercial.** En un ensayo aislado y con una sesión autorizada distinta, verifica primer desbloqueo, presupuesto de batería, diagnostico con logs rotados, conflicto de proceso, parada manual, reinicio y rollback de código. Verifica que se conserva la sesión, el último pedido y sus comprobantes.
+5. **Caja e impresión.** Simula efectivo/cambio y transferencia. Corta la red antes y después de aceptar una venta, vuelve a abrir la app, localiza el registro y, solo si corresponde, repite el ID original. Comprueba un único asiento y la impresión simulada. Ensaya impresión física y reimpresión explícita en entorno autorizado.
+6. **Pedidos y sincronización.** Usa Android e iOS sobre la misma instalación de ensayo. Prueba dos altas simultáneas, dos cambios sobre la misma revisión, solicitudes, Cocina, domicilio, recogida, cancelación, asignación, filtros y más de una página. Compara historial y copia impresa.
+7. **WhatsApp.** Usa un número ficticio autorizado. Verifica Inbox en primer plano, WS y fallback al bloquear únicamente el upgrade, atención y cierre, pedido asistido, cobro, cambio de productos/dirección y comprobantes JPEG/PDF. Comprueba una respuesta tras pérdida de conexión sin reenviar por incertidumbre.
+8. **Informes.** Verifica por fecha Bogotá, efectivo, transferencia, unidades, cancelaciones y totales contra Android e historial. Incluye un cambio de fecha cerca de medianoche.
+9. **Administración.** En entorno de ensayo comprueba apertura, cierre, texto, bot, tarifa manual/automática, menú/imagen, datos de transferencia, cargos WhatsApp y acceso API independiente. Confirma aviso de emergencia al único administrador autorizado.
+10. **Notificaciones y uso continuo.** Verifica permiso aceptado y denegado, avisos sin PII, primer contacto silencioso, mensajes nuevos y desconexión en primer plano. Repite con accesibilidad VoiceOver, tipografía grande, alternancia de pantallas y múltiples comprobantes. Con pantalla bloqueada, valida el canal WhatsApp autorizado; el candidato carece de push remoto.
+
+Mantén pendiente la denominación Stable hasta superar todas las comprobaciones obligatorias y asegurar protección de la rama comercial en GitHub.

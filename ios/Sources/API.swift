@@ -70,6 +70,7 @@ enum Vault {
     private let notifications = LocalNotifications()
     private var alertBaseline: OperationalSnapshot?
     private var inboxLoaded = false
+    private var inboxStreamID: UUID?
     private var observedMessages: [String: Set<String>] = [:]
 
     func setAlerts(_ enabled: Bool) async {
@@ -82,6 +83,7 @@ enum Vault {
     private func markDisconnected(_ reason: String) {
         if connected && mode == "real" && alertsEnabled { notifications.deliver([.disconnected]) }
         connected = false
+        inboxStreamID = nil
         cachedOrigin = nil
         connectionStatus = reason
     }
@@ -172,7 +174,7 @@ enum Vault {
         value.range(of:"^https://[a-z0-9-]+\\.trycloudflare\\.com$",options:.regularExpression) != nil
     }
     private func signed(_ message:String,_ signature:String,_ key:String)->Bool {
-        guard signature.count==64 else{return false}
+        guard signature.utf8.count==64, signature.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else{return false}
         var bytes=[UInt8]();var i=signature.startIndex
         while i<signature.endIndex {let j=signature.index(i,offsetBy:2);guard let byte=UInt8(signature[i..<j],radix:16) else{return false};bytes.append(byte);i=j}
         return HMAC<SHA256>.isValidAuthenticationCode(Data(bytes),authenticating:Data(message.utf8),using:SymmetricKey(data:Data(key.utf8)))
@@ -230,10 +232,10 @@ enum Vault {
         try Vault.saveAccess(profile);accessProfile=profile;self.host=origin;token=profile.apiKey
         UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
-    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil;alertBaseline=nil;observedMessages=[:];inboxLoaded=false}
-    func switchMode(_ value:String) {guard !busy,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
+    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil;alertBaseline=nil;observedMessages=[:];inboxLoaded=false;inboxStreamID=nil}
+    func switchMode(_ value:String) {guard !busy,value != mode,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
     func disconnect(){guard !busy else{return};if secureCommercial{Vault.clearAccess();accessProfile=nil}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}
-    func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
+    private func makeRequest(_ path:String, _ body:JSON?, _ extra:[URLQueryItem], webSocket:Bool = false) async throws -> URLRequest {
         guard (Self.validHost(host)||remote||secureCommercial),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
         let g=generation, key=token, currentMode=mode
         var url=URLComponents()
@@ -246,11 +248,18 @@ enum Vault {
             guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales Access")}
             url=parts
         } else {url.scheme="http";url.host=host;url.port=8766}
+        if webSocket { url.scheme = url.scheme == "https" ? "wss" : "ws" }
         url.path="/api/"+path;url.queryItems=[URLQueryItem(name:"mode",value:currentMode)]+extra
         guard let endpoint=url.url else{throw APIError(message:"Dirección inválida")}
         var req=URLRequest(url:endpoint);req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization");req.setValue("application/json",forHTTPHeaderField:"Accept")
         if secureCommercial,let profile=accessProfile,profile.origin==host{req.setValue(profile.clientID,forHTTPHeaderField:"CF-Access-Client-Id");req.setValue(profile.clientSecret,forHTTPHeaderField:"CF-Access-Client-Secret")}
         if let body=body {req.httpMethod="POST";req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.httpBody=try JSONSerialization.data(withJSONObject:body)}
+        return req
+    }
+    func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
+        let g=generation
+        let req=try await makeRequest(path,body,extra)
+        guard g==generation,!Task.isCancelled else{throw CancellationError()}
         let data:Data,response:URLResponse
         do { (data,response) = try await session.data(for:req) }
         catch {
@@ -276,6 +285,55 @@ enum Vault {
         guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"))}
         return result
     }
+    func streamInbox() async {
+        guard networkAvailable,!remote,mode=="real" else{return}
+        let g=generation
+        var delay: UInt64 = 5
+        while g==generation && !Task.isCancelled {
+            if connected {
+                let id=UUID()
+                do {
+                    let request=try await makeRequest("inbox/ws",nil,[],webSocket:true)
+                    guard g==generation,!Task.isCancelled else{return}
+                    let socket=session.webSocketTask(with:request)
+                    socket.maximumMessageSize=5*1024*1024
+                    socket.resume()
+                    defer {
+                        socket.cancel(with:.goingAway,reason:nil)
+                        if inboxStreamID==id { inboxStreamID=nil }
+                    }
+                    try await withTaskCancellationHandler {
+                        while g==generation && !Task.isCancelled {
+                            let frame=try await socket.receive()
+                            guard g==generation,connected,!Task.isCancelled else{return}
+                            let bytes: Data
+                            switch frame {
+                            case .data(let value): bytes=value
+                            case .string(let value): bytes=Data(value.utf8)
+                            @unknown default: throw APIError(message:"Aviso de Inbox inválido")
+                            }
+                            guard let value=try JSONSerialization.jsonObject(with:bytes) as? JSON,
+                                  let conversations=value["conversations"] as? [JSON],
+                                  let online=value["online"] as? Bool else {
+                                throw APIError(message:"Respuesta de Inbox inválida")
+                            }
+                            inboxStreamID=id;inboxLoaded=true;delay=5
+                            chats=conversations
+                            observeInbox(conversations,online:online)
+                        }
+                    } onCancel: {
+                        socket.cancel(with:.goingAway,reason:nil)
+                    }
+                } catch {
+                    // An unavailable or unsupported stream leaves HTTP polling in charge.
+                }
+            }
+            do { try await Task.sleep(nanoseconds:delay * 1_000_000_000) }
+            catch { return }
+            delay=min(delay * 2,30)
+        }
+    }
+
     func poll() async {
         guard networkAvailable else { return }
         var delay: UInt64 = 5
@@ -307,15 +365,17 @@ enum Vault {
                     orders=firstPage
                     nextOffset=d["nextOffset"] as? Int
                 } else {
-                    orders=firstPage + orders.dropFirst(firstPage.count)
+                    orders=firstPage + Array(orders.dropFirst(firstPage.count))
                 }
                 lastConnected=Date();dashboard=d;connected=true
                 connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":"Servidor privado conectado"
-                if !remote && (mode == "real" || !inboxLoaded) {
+                if !remote && inboxStreamID == nil && (mode == "real" || !inboxLoaded) {
                     let i=try await request("inbox")
                     guard g==generation,!busy else{return}
-                    chats=i.rows("conversations");inboxLoaded=true
-                    observeInbox(chats,online:i.flag("online"))
+                    if inboxStreamID == nil {
+                        chats=i.rows("conversations");inboxLoaded=true
+                        observeInbox(chats,online:i.flag("online"))
+                    }
                 }
                 if f == filter { return }
             } catch is CancellationError { return }
