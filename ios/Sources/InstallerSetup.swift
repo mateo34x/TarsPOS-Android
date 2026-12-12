@@ -10,7 +10,7 @@ struct InstallerSetup:View{
     var body:some View{
         Form{
             Section("1 · Preparar servidor Android"){
-                Text("En el Android nuevo, usa TARS POS Installer en Termux: prepare, pair, service y start. Configura Cloudflare Private y genera una clave individual con key iphone.")
+                Text("En el Android nuevo, usa TARS POS Installer en Termux: el comando único de instalación (all). Configura Cloudflare Private y genera una clave individual durante el asistente.")
                 Link("Guía de instalación",destination:URL(string:"https://github.com/mateo34x/TarsPOS-Android/blob/installer-v100/server/installer/README.md")!)
                 Toggle("Servidor y ruta privada verificados",isOn:$ready)
             }

@@ -9,15 +9,19 @@ svc="$prefix/var/service"
 name=tars-installer-pos
 state="$HOME/.tars-services"
 export SVDIR="$svc"
-cmd="${1:-menu}"
+cmd="${1:-all}"
 fail(){ echo "$*" >&2; exit 1; }
 need(){ for t in "$@"; do command -v "$t" >/dev/null || fail "Falta $t; instala los paquetes de la guía."; done; }
 guard(){ [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$svc/tars-commercial" && ! -L "$svc/tars-commercial" ]] || fail 'Detecté la instalación anterior. Usa un Android nuevo; no se sobrescribe.'; }
 ready(){ test -f "$root/business.json" && test -f "$root/runtime.cjs" || fail 'Ejecuta prepare primero.'; }
 case "$cmd" in
+ all)
+  guard
+  bash "$here/setup-all.sh"
+  ;;
  menu)
   echo 'TARS POS Installer · 1.0.0 candidato'
-  echo 'prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
+  echo 'all | prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
   ;;
  prepare)
   guard;need node npm flock
@@ -25,17 +29,13 @@ case "$cmd" in
   read -r -p 'Nombre del negocio: ' business
   read -r -p 'Dirección completa de recogida: ' address
   read -r -p 'WhatsApp nuevo (código país, solo dígitos): ' phone
-  read -r -p 'Precio personal COP: ' p1
-  read -r -p 'Precio media COP: ' p2
-  read -r -p 'Precio grande COP: ' p3
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
-  for n in access app-api auth-store commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
+  for n in access app-api auth-store catalog commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
   cp "$here/"{config.cjs,runtime.cjs} "$stage/"
-  node - "$stage" "$business" "$address" "$phone" "$p1" "$p2" "$p3" <<'JS'
-const [root,name,address,phone,...prices]=process.argv.slice(2);
-if(!prices.every(x=>/^\d+$/.test(x)))throw Error('Precios enteros positivos');
-require(root+'/config.cjs').create(root,{name,address,phone,prices:prices.map(Number)});
+  node - "$stage" "$business" "$address" "$phone" <<'JS'
+const [root,name,address,phone]=process.argv.slice(2);
+require(root+'/config.cjs').create(root,{name,address,phone});
 JS
   printf '{"name":"tars-pos-installer-runtime","private":true,"version":"1.0.0","dependencies":{"@whiskeysockets/baileys":"7.2.1","pino":"10.4.0","ws":"8.23.2"}}\n' > "$stage/package.json"
   (cd "$stage"; npm install --ignore-scripts --no-audit --no-fund; node runtime.cjs --check)

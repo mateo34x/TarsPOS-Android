@@ -3,7 +3,7 @@
 const {analyzeOrder, intentPhrase, deliveryType, cashAmount}=require('./order-interpreter');
 
 const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
-const fieldLabels={items:'Tu pedido (cantidad y tamaño)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
+const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
 const keys={items:'items',address:'address',phone:'recipientPhone',payment:'payment',name:'recipientName'};
 const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash']);
 const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
@@ -73,8 +73,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
        console.warn('[POS menú] Envío de imagen falló; se usa catálogo textual');
      }
    }else console.info('[POS menú] Sin imagen configurada; se usa catálogo textual');
-   if(draft)await reply(socket,draft,menuText);
-   else await socket.sendMessage(chat,{text:menuText});
+   const text=typeof menuText==='function'?menuText():menuText;
+   if(draft)await reply(socket,draft,text);
+   else await socket.sendMessage(chat,{text});
  }
  async function greet(socket,draft,{returning=false}={}){
    if(draft.greeted)return;
@@ -266,7 +267,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      await reply(socket,draft,prompt(draft));return true;
    }
    const priorStage=draft.stage;
-   if(!apply(draft,details)){await reply(socket,draft,'Para más de 30 unidades del mismo tamaño, pide atención humana.');return true;}
+   if(!apply(draft,details)){await reply(socket,draft,'Para más de 30 unidades del mismo producto, pide atención humana.');return true;}
    if(priorStage==='cash'&&draft.payment==='cash'&&draft.delivery==='delivery'&&draft.cash==null&&draft.deliveryPricingMode&&!missing(draft).length){
      change(draft,'cash');
      await reply(socket,draft,prompt(draft));

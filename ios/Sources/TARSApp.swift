@@ -182,7 +182,7 @@ struct SalesSummary:View{
                         LabeledContent("Cancelaciones",value:String(d.num("cancelled")))
                         LabeledContent("Sin fecha exacta",value:String(d.num("cancelledUnknown")))
                         let units=d["units"] as? [Int] ?? []
-                        ForEach(Array(units.prefix(3).enumerated()),id:\.offset){entry in LabeledContent(["Personal","Media","Grande"][entry.offset],value:String(entry.element))}
+                        ForEach(Array(units.enumerated()).filter{$0.offset<pos.dashboard.rows("products").count && $0.element>0},id:\.offset){entry in LabeledContent(pos.dashboard.rows("products")[entry.offset].str("name"),value:String(entry.element))}
                         LabeledContent("Otros productos",value:String(d.num("otherUnits")))
                     }}
                     if !reportOrders.isEmpty { Text("Registros del día").font(.headline) }
@@ -414,7 +414,7 @@ struct Chat:View {
 struct Quantities:View {
     let products:[JSON]
     @Binding var quantities:[Int]
-    var body:some View{ForEach(0..<min(3,products.count),id:\.self){i in Stepper("\(products[i].str("name")) · \(quantities[i])",value:$quantities[i],in:0...30);Text(money(products[i].num("price"))).font(.caption)}}
+    var body:some View{ForEach(Array(products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}),id:\.self){i in Stepper("\(products[i].str("name")) · \(quantities[i])",value:$quantities[i],in:0...30);Text(money(products[i].num("price"))).font(.caption)}}
 }
 func selectedItems(_ q:[Int])->[JSON]{q.indices.filter{q[$0]>0}.map{["i":$0,"q":q[$0]]}}
 struct Assisted:View {
@@ -422,7 +422,7 @@ struct Assisted:View {
     @Environment(\.dismiss) var dismiss
     let chat:JSON
     init(chat:JSON){self.chat=chat}
-    @State private var q=[0,0,0]
+    @State private var q=Array(repeating:0,count:512)
     @State private var name=""
     @State private var phone=""
     @State private var address=""
@@ -433,7 +433,7 @@ struct Assisted:View {
     var body:some View{
         NavigationStack{Form{Quantities(products:pos.dashboard.rows("products"),quantities:$q);TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);Picker("Entrega",selection:$delivery){Text("Recoger").tag("pickup");Text("Domicilio").tag("delivery")};if delivery=="delivery"{TextField("Dirección",text:$address);Text("TARS solicitará ubicación y cotizará antes de confirmar.")};Picker("Pago",selection:$payment){Text("Efectivo").tag("cash");Text("Transferencia").tag("transfer")}
             Button("Enviar solicitud"){Task{if await pos.send("inbox",["action":"takeOrder","id":chat.str("id"),"orderId":draft.str("id"),"expected":draft.str("stage"),"revision":draft.num("stateRevision"),"items":selectedItems(q),"name":name,"phone":phone,"address":address,"delivery":delivery,"fee":0,"payment":payment,"requestId":requestId,"additional":!chat.obj("activeOrder").isEmpty]){dismiss()}}}.disabled(pos.busy||q.allSatisfy{$0==0}||name.isEmpty||phone.isEmpty||(delivery=="delivery"&&address.isEmpty))
-        }.navigationTitle("Tomar pedido").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{name=draft.str("name",chat.str("name"));phone=draft.str("phone");address=draft.str("address");delivery=draft.str("delivery","pickup");payment=draft.str("payment","cash");for item in draft.rows("items"){if let i=pos.dashboard.rows("products").firstIndex(where:{$0.str("name")==item.str("name")}),i<3{q[i]=min(30,max(0,item.num("qty")))}}}}
+        }.navigationTitle("Tomar pedido").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{name=draft.str("name",chat.str("name"));phone=draft.str("phone");address=draft.str("address");delivery=draft.str("delivery","pickup");payment=draft.str("payment","cash");for item in draft.rows("items"){if let i=pos.dashboard.rows("products").firstIndex(where:{$0.str("name")==item.str("name")}),i<512,(pos.dashboard.rows("products")[i]["active"] as? Bool ?? true){q[i]=min(30,max(0,item.num("qty")))}}}}
     }
 }
 struct LocationControls:View {
@@ -459,7 +459,7 @@ struct LocationControls:View {
 struct ProductChange:View {
     @EnvironmentObject var pos:POS
     let chat:String;let order:JSON
-    @State private var q=[0,0,0]
+    @State private var q=Array(repeating:0,count:512)
     var change:JSON{order.obj("change")}
     func payload(_ action:String,_ extra:JSON=[:])->JSON{var p:JSON=["action":action,"id":chat,"orderId":order.str("id"),"revision":order.num("stateRevision"),"code":change.str("code")];for(k,v)in extra{p[k]=v};return p}
     var body:some View{Section("Modificar productos"){
@@ -488,7 +488,7 @@ func jpeg(_ data: Data, maxBytes: Int) -> Data? {
 
 struct Cashier:View {
     @EnvironmentObject var pos:POS
-    @State private var q=[0,0,0]
+    @State private var q=Array(repeating:0,count:512)
     @State private var payment="cash"
     @State private var cash=""
     @State private var photo:PhotosPickerItem?=nil
@@ -498,13 +498,13 @@ struct Cashier:View {
     @State private var showRecovery=false
 
     var products:[JSON]{pos.dashboard.rows("products")}
-    var total:Int{(0..<min(3,products.count)).reduce(0){$0+q[$1]*products[$1].num("price")}}
+    var total:Int{products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}.reduce(0){$0+q[$1]*products[$1].num("price")}}
     var locked:Bool{pos.pendingSale != nil || !pos.recoveryError.isEmpty || pos.busy}
     var valid:Bool{pos.connected && !pos.busy && total>0 && (payment=="cash" ? (Int(cash) ?? 0)>=total && (Int(cash) ?? 0)<=99999999 : bytes != nil && verified)}
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:16){
-                PageHeader(title:"Caja",subtitle:"Punto de venta · Arroz Paichin")
+                PageHeader(title:"Caja",subtitle:"Punto de venta")
                 HStack{TagPill(text:pos.mode=="test" ? "PRUEBAS":"REAL",color:pos.mode=="test" ? TarsTheme.accent:TarsTheme.mint);Spacer();Label(pos.connected ? "Conectado":"Sin conexión",systemImage:pos.connected ? "wifi":"wifi.slash").font(.caption).foregroundStyle(pos.connected ? TarsTheme.mint:.orange)}
                 if pos.remote{Text("Piloto aislado · no envía WhatsApp ni imprime recibos reales.").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if !pos.recoveryError.isEmpty{EmptyPanel(icon:"exclamationmark.shield",title:"Caja bloqueada",message:pos.recoveryError)}
@@ -523,8 +523,9 @@ struct Cashier:View {
                     Text("\(q.reduce(0,+)) unidades").font(.caption)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
                 Text("Productos").font(.title2.bold())
-                if products.isEmpty{EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Conecta el servidor para cargar los productos.")}
-                ForEach(0..<min(3,products.count),id:\.self){i in
+                Button("Vaciar selección"){q=Array(repeating:0,count:512);cash="";bytes=nil;photo=nil;verified=false}.disabled(locked)
+                if products.isEmpty{EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Añade productos desde Ajustes → Productos.")}
+                ForEach(Array(products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}),id:\.self){i in
                     Panel{HStack(spacing:12){
                         Image(systemName:"takeoutbag.and.cup.and.straw.fill").font(.title2).foregroundStyle(TarsTheme.accent).frame(width:44,height:44).background(TarsTheme.accent.opacity(0.10),in:RoundedRectangle(cornerRadius:12))
                         VStack(alignment:.leading,spacing:4){Text(products[i].str("name","Producto")).font(.headline);Text(money(products[i].num("price"))).font(.subheadline).foregroundStyle(TarsTheme.muted)}
@@ -580,7 +581,7 @@ struct Cashier:View {
         Button{payment=value;verified=false}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.subheadline.weight(.semibold))}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain).disabled(locked)
     }
     func submit() async {
-        if await pos.resumeSale(){q=[0,0,0];cash="";bytes=nil;photo=nil;verified=false}
+        if await pos.resumeSale(){q=Array(repeating:0,count:512);cash="";bytes=nil;photo=nil;verified=false}
     }
 }
 struct Proof:View{
@@ -604,6 +605,7 @@ struct Settings:View{
     @State private var connectionKind="legacy"
     @State private var fingerprint=""
     var body:some View{Form{
+        if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
             NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)

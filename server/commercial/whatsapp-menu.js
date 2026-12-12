@@ -10,8 +10,8 @@ const details = fields => [
   'Hola, somos '+business+'.',
   'Ubicados en '+address+'.',
   'Agradecemos que en un solo mensaje nos indiques:\n\n'+fields.map(field=>'* '+field+':').join('\n'),
-  'En nuestro menú encuentras:\n\n* PRECIOS\n* CANTIDAD DE PERSONAS\n* Y LO QUE CONTIENE CADA ARROZ',
-  'Gracias, quedamos atentos para la toma de tu pedido. 🍚'
+  'En nuestro menú encuentras:\n\n* PRECIOS\n* PRODUCTOS Y CANTIDADES',
+  'Gracias, quedamos atentos para la toma de tu pedido.'
 ].join('\n\n');
 
 const defaults = {

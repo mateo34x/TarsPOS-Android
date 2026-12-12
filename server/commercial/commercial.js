@@ -8,21 +8,25 @@ const readModel=require('./read-model');
 const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
-const {analyzeOrder,deliveryType,conversationalIntent}=require('./order-interpreter');
+const {analyzeOrder,deliveryType,conversationalIntent,productParser}=require('./order-interpreter');
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'PAICHIN — Arroz Chino y Paisa';
-const PRODUCTS = ['personal','media','grande'].map((word,i)=>({name:'Arroz paisa '+word,price:process.env.TARS_INSTALLER==='1'?Number(process.env['TARS_PRICE_'+i]):[22000,40000,58000][i],word}));
+const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
+const PRODUCTS = DYNAMIC?[]:['personal','media','grande'].map((word,i)=>({name:'Arroz paisa '+word,price:[22000,40000,58000][i],word}));
+const catalog=require('./catalog');
+const activeProduct=i=>!!PRODUCTS[i]&&PRODUCTS[i].active!==false;
+const activeCount=()=>PRODUCTS.filter(p=>p.active!==false).length;
 const ADDRESS=process.env.TARS_BUSINESS_ADDRESS||'Carrera 5 con calle 137, esquina, barrio Ceiba Norte';
 const cop = n => '$'+Number(n).toLocaleString('es-CO');
 const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,' ').slice(0,240);
 // PAICHIN_NATURAL_V3
-const menu = '🍚 *Nuestro menú*\n'+PRODUCTS.map((product,i)=>
+const menu = () => DYNAMIC?('*Nuestro menú*\n'+(activeCount()?PRODUCTS.filter(p=>p.active!==false).map(p=>'• '+p.name+': '+cop(p.price)).join('\n')+'\n\nIndica el nombre y cantidad de los productos.':'Catálogo en preparación. Consulta al encargado.')):'🍚 *Nuestro menú*\n'+PRODUCTS.map((product,i)=>
  '• '+product.name+' ('+['1–2','3–4','5–6'][i]+' personas): '+cop(product.price)).join('\n')+
  '\n\nCuéntanos qué tamaño y cantidad deseas. Ej.: dos personales y una media.';
-const welcome = '¡Hola! 👋 Bienvenido a *'+BUSINESS+'*.\n¡Qué gusto atenderte!\n\n'+menu;
+const welcome = '¡Hola! 👋 Bienvenido a *'+BUSINESS+'*.\n¡Qué gusto atenderte!\n\n'+menu();
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
 const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
@@ -46,6 +50,7 @@ const itemWords = {un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7
 const total = o => o.items.reduce((n,i)=>n+PRODUCTS[i.i].price*i.q,0)+(o.deliveryFee||0);
 const summary = o => o.items.map(i=>`${i.q} x ${PRODUCTS[i.i].name}: ${cop(PRODUCTS[i.i].price*i.q)}`).join('\n') + (o.delivery==='delivery' && o.deliveryFee!=null?`\nDomicilio: ${cop(o.deliveryFee)}`:'') + `\n*Total: ${cop(total(o))}*`;
 function parseItems(text,{numeric=true}={}){
+  if(DYNAMIC)return productParser(PRODUCTS)(text);
   let t=phrase(text);if(numeric&&/^[123]$/.test(t))return [{i:Number(t)-1,q:1}];
   // Only unambiguous affirmative item phrases. Questions, negatives and unsupported words do not change the cart.
   if(/[¿?]/.test(text)||/\b(?:no|sin|cuanto|cuesta|precio|tienen|hay|o|quitar|menos|mitad)\b/.test(t))return null;
@@ -268,6 +273,7 @@ async function printer(bytes) {
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
 function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+if(DYNAMIC){if(!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');catalog.validate(db.catalog);PRODUCTS.splice(0,PRODUCTS.length,...db.catalog.slots);}
 const draftStore=openDrafts(db);
 const whatsappMenu=openMenu(dir);
 const dashboardCache=new Map();
@@ -397,7 +403,7 @@ async function groupHandle(m,s,body){
   remember(mk);if(!can(who,perms[quick])){await say('Sin permiso.');return true;}
   if(quick==='!poscola'){const rows=queueOrders();await say('Cola real: '+rows.length+' pedidos\n'+rows.map((o,i)=>visible(o,who)?`${i+1}. #${o.id} · ${status(o)}`:'').filter(Boolean).join('\n'));return true;}
   if(quick==='!pospedidos'){await orderList(s,j,'pending',who);return true;}
-  if(quick==='!pos'){if(args.length>2||(args[1]&&!['on','off'].includes(args[1]))){await say('Uso: !pos on | off');return true;}if(args[1]){db.enabled=args[1]==='on';save();}await say('POS comercial: '+(db.enabled?'ACTIVO':'INACTIVO'));return true;}
+  if(quick==='!pos'){if(args.length>2||(args[1]&&!['on','off'].includes(args[1]))){await say('Uso: !pos on | off');return true;}if(args[1]){if(DYNAMIC&&args[1]==='on'&&!activeCount()){await say('Añade productos primero.');return true;}db.enabled=args[1]==='on';save();}await say('POS comercial: '+(db.enabled?'ACTIVO':'INACTIVO'));return true;}
   if(quick==='!posdomicilio'){const mode=args[1];if(args.length>2||(mode&&!['auto','manual','estado'].includes(mode))){await say('Uso: !posdomicilio auto | manual | estado');return true;}if(mode==='auto'&&!process.env.POS_GEOAPIFY_API_KEY?.trim()){await say('Falta la clave Geoapify.');return true;}if(mode==='auto'||mode==='manual'){db.deliveryMode=mode;save();}await say('Domicilios: '+deliveryMode());return true;}
   const id=adminReference(args[1]);const q=draftStore.get(id);if(!q){await say('Pedido no encontrado.');return true;}
   if(quick==='!posreimprimir'){if(args.length!==2||q.stage!=='confirmed'){await say('Usa !posreimprimir ID de un pedido confirmado.');return true;}await control(s,j,`Reimprimir ${q.test?'[PRUEBA] ':''}#${id}?\n1. Confirmar copia\n2. Cancelar`,{kind:'reprint',order:id,actor:who});return true;}
@@ -435,7 +441,7 @@ async function groupHandle(m,s,body){
   else if(t==='7')await control(s,j,`${BUSINESS} · ${ADDRESS}\nWhatsApp: ${process.env.POS_PUBLIC_PHONE||'No configurado'}\nAtención: ${db.enabled?'activa':'inactiva'}\n1. Activar atención\n2. Desactivar atención\nResponde citando este mensaje.`,{kind:'business'});else await say('Opción no válida. Cita el menú y responde del 1 al 7.');return true;
  }
  if(c.kind==='mode'){if(!['1','2'].includes(t)){await say('Elige 1 o 2.');return true;}if(t==='2'&&!process.env.POS_GEOAPIFY_API_KEY?.trim()){await say('Falta la clave de Geoapify.');return true;}db.deliveryMode=t==='2'?'auto':'manual';save();await say('Domicilios: '+deliveryMode());return true;}
- if(c.kind==='business'){if(!['1','2'].includes(t)){await say('Elige 1 o 2.');return true;}db.enabled=t==='1';save();await say('Atención: '+(db.enabled?'activa':'inactiva'));return true;}
+ if(c.kind==='business'){if(!['1','2'].includes(t)){await say('Elige 1 o 2.');return true;}if(DYNAMIC&&t==='1'&&!activeCount()){await say('Añade productos primero.');return true;}db.enabled=t==='1';save();await say('Atención: '+(db.enabled?'activa':'inactiva'));return true;}
  if(c.kind==='orders'){
   const id=/^\d{1,12}$/.test(t)?t.padStart(4,'0'):'';const order=db.orders[id];if(!order||!c.ids.includes(id)||!visible(order,who)){await say('Pedido no incluido en esta lista.');return true;}
   if(c.mode==='pending'){if(order.stage==='quote')await quoteNotice(s,order);else if(order.stage==='verify_transfer')await proofNotice(s,order);else await say(`#${id}: ${status(order)}`);}
@@ -551,7 +557,7 @@ async function captureLocationChange(s,chat,m,body,matches,h){
 }
 const validRequestId=x=>typeof x==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
 const assistedItems=items=>{
- if(!Array.isArray(items)||!items.length||items.length>PRODUCTS.length||items.some(x=>!Number.isInteger(x.i)||!PRODUCTS[x.i]||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(items.map(x=>x.i)).size!==items.length)throw Error('Productos inválidos');
+ if(!Array.isArray(items)||!items.length||items.length>PRODUCTS.length||items.some(x=>!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(items.map(x=>x.i)).size!==items.length)throw Error('Productos inválidos');
  return items.map(x=>({i:x.i,q:x.q})).sort((a,b)=>a.i-b.i);
 };
 function assistedDrafts(chat,h){
@@ -562,7 +568,7 @@ const editableConfirmed=o=>!!o&&!o.test&&o.stage==='confirmed'&&['pending','prep
 function changeView(o){
  const p=o?.assistedChange;if(!p)return null;
  const state=['pending','accepted','sending','uncertain'].includes(p.state)&&Date.now()>=p.expiresAt?'expired':p.state;
- return {state,code:p.code,items:p.items.map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total({...o,items:p.items}),expiresAt:p.expiresAt};
+ return {state,code:p.code,items:p.items.map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price,...(DYNAMIC?{index:i.i}:{})})),total:total({...o,items:p.items}),expiresAt:p.expiresAt};
 }
 function liveChange(o){return ['sending','pending','accepted','uncertain'].includes(changeView(o)?.state);}
 async function assistedAction(s,a,test,actor,chat,h){
@@ -890,7 +896,7 @@ async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finis
  if(customerRequested)inboxLog(h,'in',message||'Solicitud de atención humana',inbound.id);
  humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
 async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)return false;h.at=Date.now();inboxLog(h,"in",body||"[Archivo multimedia]",m.key?.id);save();if(db.adminGroup){await control(s,db.adminGroup,`💬 ${draftStore.get(h.order)?.test?'[PRUEBA] ':''}Cliente #${h.order}\n${body||'[Archivo multimedia: consultar chat original]'}\n${h.by==='customer'?'Cita con Sí para atender.':'Cita para responder o escribe Finalizar.'}`,{kind:'human',order:h.order,token:h.token});}return true;}
-function stagePrompt(o){if(!o)return menu;if(draftStore.isDraft(o))return draftFlow.prompt(o);switch(o.stage){case 'items':return menu;case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu;}}
+function stagePrompt(o){if(!o)return menu();if(draftStore.isDraft(o))return draftFlow.prompt(o);switch(o.stage){case 'items':return menu();case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu();}}
 const CLOSED_DEFAULT='¡Hola! 😊 Gracias por comunicarte con '+BUSINESS+'.\n\nHoy no tendremos servicio. Agradecemos tu comprensión y esperamos atenderte pronto. ❤️';
 function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||CLOSED_DEFAULT};}
 let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remoteJid;if(!chat)return false;if(chat.endsWith('@g.us'))return groupHandle(m,s,body);if(!(/@(?:s\.whatsapp\.net|lid)$/.test(chat)))return false;let own=!!m.key.fromMe;let selfIds=[s.user?.id,s.user?.lid].map(jidNorm).filter(Boolean);let self=[chat,m.key.remoteJidAlt].map(jidNorm).some(j=>selfIds.includes(j));const alias=inboundAlias(m.key,chat);
@@ -908,7 +914,7 @@ const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Di
 async function payment(o){await offer(s,o);}
 async function startPayment(o){o.stage='payment';o.customerAcceptedAt=Date.now();save();await send(o.chat,'¡Perfecto! ¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia');await notice(`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id}: cliente aceptó el total. Pendiente de completar el pago.`);}
 async function finalize(o){await finalizeOrder(s,o);}
-if(admin){let a=t.split(/\s+/);if(cmd==='!pos'){if(a[1]==='on'||a[1]==='off'){db.enabled=a[1]==='on';save();}await reply(`POS comercial: ${db.enabled?'ACTIVO':'INACTIVO'}. !pos on / !pos off. !posdemo para prueba.`);return true;}
+if(admin){let a=t.split(/\s+/);if(cmd==='!pos'){if(a[1]==='on'||a[1]==='off'){if(DYNAMIC&&a[1]==='on'&&!activeCount()){await reply('Añade productos primero.');return true;}db.enabled=a[1]==='on';save();}await reply(`POS comercial: ${db.enabled?'ACTIVO':'INACTIVO'}. !pos on / !pos off. !posdemo para prueba.`);return true;}
 if(cmd==='!posgrupo'){await reply(db.adminGroup?'Grupo administrativo vinculado.':'Crea un grupo privado y escribe !posgrupo dentro del grupo desde esta misma cuenta.');return true;}
 if(cmd==='!posdomicilio'){
   const mode=a[1];
@@ -935,7 +941,7 @@ if(cmd==='!posdemo'){
   save();if(h)await adminNotice(s,`[PRUEBA] Atención #${h.order} finalizada: nueva demostración.`);
   const demo=begin(true);
   if(mode==='humano'){await changeHuman(s,demo,true,'customer',m.key,body);await reply('[PRUEBA] Solicitud enviada al grupo. Cita la alerta con Sí; luego escribe aquí como cliente.');}
-  else await reply('[PRUEBA - imprime recibo real si confirmas un pedido]\n'+menu+'\n\nPara probar atención humana escribe: Quiero hablar con una persona. Para salir: !posdemo salir.');
+  else await reply('[PRUEBA - imprime recibo real si confirmas un pedido]\n'+menu()+'\n\nPara probar atención humana escribe: Quiero hablar con una persona. Para salir: !posdemo salir.');
   return true;
 }
 if(cmd==='!pospedidos'){let rows=Object.values(db.orders).slice(-15).reverse().map(o=>`#${o.id} ${o.test?'PRUEBA ':''}${o.stage} ${cop(total(o))} ${o.printStatus||''}${o.stage==='quote'?' | '+o.address:''}`);await reply(rows.join('\n')||'No hay pedidos.');return true;}
@@ -1022,14 +1028,14 @@ if(!own&&ongoing.length&&(!active||emptyDraft)){
    await reply(statusText()+'\nSi deseas otro pedido, escribe «Quiero otro arroz». Si deseas cambiar tu orden, escribe «Quiero modificar mi pedido».');return true;
  }
  // Reuse an existing empty draft rather than creating another; never alter the confirmed order.
- if(active){active.additionalTo=latest.id;trackDraft(active);const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else{save();await reply(menu);}return true;}
+ if(active){active.additionalTo=latest.id;trackDraft(active);const items=parseItems(body,{numeric:false});if(items){active.items=items;active.stage='cart';save();await reply(summary(active)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');}else{save();await reply(menu());}return true;}
 }
 if(!active){
   if(latest&&cancelIntent(p)){await reply('Tu pedido ya está registrado. Un encargado revisará si se puede cancelar.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
   if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
   if(acknowledgement(p)||!p)return true;
   if(menuIntent(p)){await draftFlow.sendMenu(s,chat);return true;}
-  if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p)){await reply(menu);return true;}
+  if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p)){await reply(menu());return true;}
   const details=analyzeOrder(body,PRODUCTS);
   const supplied=Object.keys(details.values).some(k=>k==='items'||k==='delivery');
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
@@ -1064,10 +1070,10 @@ if(cancelIntent(t)||cancelIntent(p)||(o.stage==='accept_total'&&p==='3')||(o.sta
 if(menuIntent(p)){if(!ongoing.length&&!['proof','verify_transfer'].includes(o.stage))await draftFlow.sendMenu(s,chat);else await reply(stagePrompt(o));return true;}
 if(thanks(p)){await reply('¡Con mucho gusto! 😊');return true;}
 if(greeting(p)){await reply('¡Hola de nuevo! 😊 '+stagePrompt(o));return true;}
-if(o.stage==='items'){let items=parseItems(body);if(!items){await reply('Cuéntanos el tamaño y la cantidad que deseas.\n\n'+menu);return true;}o.items=items;o.stage='cart';save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;}
+if(o.stage==='items'){let items=parseItems(body);if(!items){await reply('Cuéntanos el producto y la cantidad que deseas.\n\n'+menu());return true;}o.items=items;o.stage='cart';save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;}
 if(o.stage==='cart'){
   if(finishItems(p)){o.stage='recipient_name';save();await reply('¡Perfecto! ¿Cuál es el nombre de la persona que recibirá o recogerá el pedido?');return true;}
-  if(/^(?:modificar|cambiar|empezar de nuevo|cambiar productos|modificar productos)$/.test(p)){o.items=[];o.stage='items';save();await reply('Claro, elige de nuevo los productos.\n\n'+menu);return true;}
+  if(/^(?:modificar|cambiar|empezar de nuevo|cambiar productos|modificar productos)$/.test(p)){o.items=[];o.stage='items';save();await reply('Claro, elige de nuevo los productos.\n\n'+menu());return true;}
   const add=parseItems(body,{numeric:false});if(!add){await reply('Puedes decirnos qué más deseas agregar, escribir finalizar o cambiar productos.');return true;}
   const quantities=[0,0,0];for(const item of [...o.items,...add])quantities[item.i]+=item.q;if(quantities.some(q=>q>30)){await reply('Para cantidades superiores a 30 de un tamaño, pide atención humana.');return true;}o.items=quantities.flatMap((q,i)=>q?[{i,q}]:[]);save();await reply(summary(o)+'\n\n¿Deseas agregar algo más o finalizar tu pedido?');return true;
 }
@@ -1094,7 +1100,7 @@ if(o.stage==='accept_total'){
   if(yes(p)){await startPayment(o);}
   else if(modifyIntent(p)){
     o.items=[];o.deliveryFee=0;for(const k of ['delivery','address','coords','km','routeProvider','deliverySurcharge','deliveryPricingMode','autoQuoteOffered','payment','cash','proof','verified','customerAcceptedAt','offerAt'])delete o[k];
-    o.stage='items';save();await notice(`🟡 Pedido #${o.id}: el cliente está modificando el pedido. La cotización anterior ya no es válida.`);await reply(menu);
+    o.stage='items';save();await notice(`🟡 Pedido #${o.id}: el cliente está modificando el pedido. La cotización anterior ya no es válida.`);await reply(menu());
   }else if(no(p)){o.cancelRequested=true;save();await reply('¿Seguro que deseas cancelar tu pedido? Responde sí o no.');}
   else await reply('Responde 1 para confirmar, 2 para modificar o 3 para cancelar.');return true;
 }
@@ -1104,12 +1110,13 @@ if(o.stage==='cash'){let amount=t.replace(/^(?:pago con|pagare con|voy a pagar c
 if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado.');}else await reply('Responde sí para confirmar o no para cancelar.');return true;}
 if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await captureProof(s,o,m);await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
 // TARS_ANDROID_V002: all writes use the same serial chain as WhatsApp.
-const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,locationChangePending:locationChangePending(o),hasProof:!!o.proof?.file,proofReceivedAt:o.stage==='verify_transfer'?(o.proof?.receivedAt||0):0,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
+const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,locationChangePending:locationChangePending(o),hasProof:!!o.proof?.file,proofReceivedAt:o.stage==='verify_transfer'?(o.proof?.receivedAt||0):0,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price,...(DYNAMIC?{index:i.i}:{})})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
 function appPage(options){
  assertWritable();
  const key=JSON.stringify([readModel.dayKey(Date.now()),options]);
  if(dashboardCache.has(key))return dashboardCache.get(key);
- const page=readModel.build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS,address:ADDRESS,service});
+ const page=readModel.build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS.map(p=>({...p})),address:ADDRESS,service});
+ if(DYNAMIC)Object.assign(page,{catalogRevision:db.catalog.revision,businessName:BUSINESS});
  if(dashboardCache.size>=32)dashboardCache.delete(dashboardCache.keys().next().value);
  dashboardCache.set(key,page);
  return page;
@@ -1117,24 +1124,32 @@ function appPage(options){
 function appSnapshot(test,online){
  const orders=Object.values(db.orders).filter(o=>!!o.test===test).map(projectOrder);
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'});const confirmed=orders.filter(o=>o.stage==='confirmed'&&(o.payment!=='transfer'||o.verified)&&o.confirmedAt&&today.format(o.confirmedAt)===today.format(Date.now()));
- return {test,online,enabled:!!db.enabled,businessService:service(),mode:deliveryMode(),sales:confirmed.reduce((n,o)=>n+o.total,0),salesCount:confirmed.length,posSales:confirmed.filter(o=>o.source==='pos').reduce((n,o)=>n+o.total,0),whatsappSales:confirmed.filter(o=>o.source!=='pos').reduce((n,o)=>n+o.total,0),cashSales:confirmed.filter(o=>o.payment==='cash').reduce((n,o)=>n+o.total,0),transferSales:confirmed.filter(o=>o.payment==='transfer').reduce((n,o)=>n+o.total,0),queue:queueOrders(test).map(o=>o.id),orders:orders.sort((a,b)=>b.createdAt-a.createdAt),staff:allowed().map(id=>({id,role:role(id)})),products:PRODUCTS,address:ADDRESS,updated:Date.now()};
+ return {test,online,enabled:!!db.enabled,businessService:service(),mode:deliveryMode(),sales:confirmed.reduce((n,o)=>n+o.total,0),salesCount:confirmed.length,posSales:confirmed.filter(o=>o.source==='pos').reduce((n,o)=>n+o.total,0),whatsappSales:confirmed.filter(o=>o.source!=='pos').reduce((n,o)=>n+o.total,0),cashSales:confirmed.filter(o=>o.payment==='cash').reduce((n,o)=>n+o.total,0),transferSales:confirmed.filter(o=>o.payment==='transfer').reduce((n,o)=>n+o.total,0),queue:queueOrders(test).map(o=>o.id),orders:orders.sort((a,b)=>b.createdAt-a.createdAt),staff:allowed().map(id=>({id,role:role(id)})),products:PRODUCTS.map(p=>({...p})),address:ADDRESS,...(DYNAMIC?{catalogRevision:db.catalog.revision,businessName:BUSINESS}:{}),updated:Date.now()};
 }
 async function appAction(s,a,test,actor){
  const fail=m=>{throw Error(m);}; const action=a.action;
  if(test&&['businessService','mode','enabled','staff'].includes(action))fail('Ajuste reservado al modo real');
+ if(action==='catalog'){
+  if(!DYNAMIC)fail('Catálogo editable no disponible en este servidor');
+  const next=catalog.change(db.catalog,a);
+  if(!next.slots.some(p=>p.active)&&Object.values(db.whatsappDrafts||{}).some(o=>!['confirmed','cancelled'].includes(o.stage)))fail('Resuelve las solicitudes abiertas antes de retirar el último producto');
+  db.catalog=next;if(!next.slots.some(p=>p.active))db.enabled=false;
+  save();PRODUCTS.splice(0,PRODUCTS.length,...next.slots);
+  return 'Catálogo actualizado. Los pedidos anteriores conservan sus precios.';
+ }
  if(action==='businessService'){
   if(test)fail('El cierre solo puede modificarse en producción');
   if(typeof a.open!=='boolean'||typeof a.message!=='string'||!a.message.trim()||a.message.length>1000)fail('Mensaje de cierre inválido (1 a 1000 caracteres)');
   db.businessService={open:a.open,message:a.message.trim(),updatedAt:Date.now()};save();return a.open?'Negocio en servicio':'Negocio fuera de servicio';
  }
  if(action==='mode'){if(!['auto','manual'].includes(a.value))fail('Modo inválido');if(a.value==='auto'&&!process.env.POS_GEOAPIFY_API_KEY?.trim())fail('Falta la clave Geoapify');db.deliveryMode=a.value;save();return 'Modo de domicilios actualizado';}
- if(action==='enabled'){if(typeof a.value!=='boolean')fail('Valor inválido');db.enabled=a.value;save();return 'Atención actualizada';}
+ if(action==='enabled'){if(DYNAMIC&&a.value===true&&!activeCount())fail('Añade productos antes de activar la atención');if(typeof a.value!=='boolean')fail('Valor inválido');db.enabled=a.value;save();return 'Atención actualizada';}
  if(action==='staff'){const id=jidNorm(a.staff);if(!/^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(id))fail('Identificador de WhatsApp inválido');if(!['admin','cajero','cocina','domiciliario','remove'].includes(a.value))fail('Cargo inválido');db.staffRoles??={};if(a.value==='remove'){db.adminStaff=allowed().filter(x=>x!==id);delete db.staffRoles[id];}else{db.adminStaff=[...new Set([...allowed(),id])];db.staffRoles[id]=a.value;}save();return 'Personal actualizado';}
  if(action==='create'){
   if(!/^[a-f0-9-]{36}$/.test(a.requestId||''))fail('Identificador inválido');
   const prior=Object.values(db.orders).find(o=>o.requestId===a.requestId&&!!o.test===test);if(prior)return 'Pedido #'+prior.id+' ya registrado · '+prior.printStatus;
   if(!test&&!service().open)fail('Negocio fuera de servicio');
-  if(!Array.isArray(a.items)||!a.items.length||a.items.length>PRODUCTS.length||a.items.some(x=>!Number.isInteger(x.i)||!PRODUCTS[x.i]||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(a.items.map(x=>x.i)).size!==a.items.length)fail('Productos inválidos');
+  if(!Array.isArray(a.items)||!a.items.length||a.items.length>PRODUCTS.length||a.items.some(x=>!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(a.items.map(x=>x.i)).size!==a.items.length)fail('Productos inválidos');
   const o={source:'pos',requestId:a.requestId,test,items:a.items.map(x=>({i:x.i,q:x.q})),name:String(a.name||'Consumidor final').slice(0,80),delivery:'pickup',deliveryFee:0,createdAt:Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',payment:a.payment,printStatus:'sending'};
   if(a.payment==='cash'){if(!Number.isSafeInteger(a.cash)||a.cash<total(o)||a.cash>99999999)fail('Efectivo insuficiente o inválido');o.cash=a.cash;}
   else if(a.payment==='transfer'){if(a.verified!==true||typeof a.photo!=='string'||a.photo.length>2000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.photo))fail('Se requiere foto y verificación bancaria');const bytes=Buffer.from(a.photo,'base64');if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)fail('Foto JPEG inválida');const folder=path.join(dir,'proofs');fs.mkdirSync(folder,{recursive:true,mode:0o700});o.posPhoto=a.requestId+'.jpg';fs.writeFileSync(path.join(folder,o.posPhoto),bytes,{mode:0o600});o.verified=true;}else fail('Método inválido');

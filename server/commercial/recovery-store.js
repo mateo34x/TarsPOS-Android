@@ -3,15 +3,16 @@ const fs=require('node:fs'),path=require('node:path');
 const isObject=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 function validate(db){
  if(!isObject(db)||!Number.isSafeInteger(db.next)||db.next<1||!isObject(db.orders)||!isObject(db.active)||!Array.isArray(db.seen))throw Error('Estructura de base de datos inválida');
+ const maxSlot=db.catalog?require('./catalog').validate(db.catalog).slots.length-1:2;
  let max=0;for(const [id,o] of Object.entries(db.orders)){
-  if(!isObject(o)||o.id!==id||!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||!Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>2||!Number.isInteger(i.q)||i.q<1))throw Error('Registro de pedido inválido: '+id);
+  if(!isObject(o)||o.id!==id||!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||!Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>maxSlot||!Number.isInteger(i.q)||i.q<1))throw Error('Registro de pedido inválido: '+id);
   max=Math.max(max,Number(id));
  }
  if(db.whatsappDrafts!==undefined){
   if(!isObject(db.whatsappDrafts))throw Error('Estructura de solicitudes inválida');
   for(const [id,o] of Object.entries(db.whatsappDrafts)){
    if(!/^d-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||!isObject(o)||o.id!==id||
-      !Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>2||
+      !Array.isArray(o.items)||o.items.some(i=>!isObject(i)||!Number.isInteger(i.i)||i.i<0||i.i>maxSlot||
       !Number.isInteger(i.q)||i.q<1||i.q>30))throw Error('Registro de solicitud inválido');
   }
  }

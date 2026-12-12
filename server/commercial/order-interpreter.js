@@ -69,6 +69,7 @@ function address(text) {
 function productParser(catalog) {
   const names=new Map();
   for(const [i,product] of catalog.entries()){
+    if(product.active===false)continue;
     for(const value of [product.word,product.name].filter(Boolean)){
       const name=normalize(value);
       names.set(name,i);
@@ -79,6 +80,7 @@ function productParser(catalog) {
       if(name==='grande')for(const alias of ['gde','gr','grandecito'])names.set(alias,i);
     }
   }
+  if(!names.size)return ()=>null;
   const alternatives=[...names.keys()].sort((a,b)=>b.length-a.length).map(escape).join('|');
   const quantity=[...quantities.keys()].join('|');
   const pattern=new RegExp('(?:^|\\s)(?:(\\d{1,3}|'+quantity+')\\s+(?:x\\s+)?)?(?:(?:arroz|arroces)\\s+(?:(?:paisa|chino)s?\\s+)?)?('+alternatives+')(?=\\s|$)','g');
@@ -225,4 +227,4 @@ function cashAmount(text,total) {
   return /^(?:\d{1,8}|\d{1,3}(?:[., ]\d{3}){1,2})$/.test(digits)?Number(digits.replace(/[., ]/g,'')):null;
 }
 
-module.exports={analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
+module.exports={productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
