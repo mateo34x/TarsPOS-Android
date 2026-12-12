@@ -92,3 +92,37 @@ test('full change pickup to delivery, customer data, payment and history',()=>{
  apply(old,next);assert.equal(old.id,'0005');assert.equal(old.chat,'3009999999@s.whatsapp.net');assert.equal(old.recipientName,'Maria');assert.equal(old.cash,undefined);
  const back=details(old,{details:{name:'Maria',phone:'3011234567',delivery:'pickup',address:'',fee:0,payment:'cash'}},old.items);apply(old,back.next);assert.equal(old.deliveryFee,0);assert.equal(old.address,undefined);
 });
+
+test('R4 integration: same order changes pickup to delivery and cash to verified transfer',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r4-integration-'));
+ try{
+  const c={name:'Negocio QA',address:'Calle de prueba 10',phone:'573000000000'};cfg.create(dir,c);cfg.apply(c);
+  const fsPath=path.join(dir,'data-pos','orders.json'),db=JSON.parse(fs.readFileSync(fsPath));
+  const jid='10000000001@lid',owner='10000000003@s.whatsapp.net',id='0005',token='qa-change-token';
+  db.catalog={revision:1,slots:[{name:'Baño',price:30000,active:true},{name:'Corte de uñas',price:7000,active:true}]};db.next=6;db.enabled=true;
+  db.orders[id]={id,chat:jid,test:false,source:'whatsapp',stage:'confirmed',fulfillment:'preparing',payment:'cash',delivery:'pickup',deliveryFee:0,recipientName:'Maria',recipientPhone:'3001234567',items:[{i:0,q:1}],createdAt:Date.now(),confirmedAt:Date.now(),printStatus:'disabled'};
+  db.humanChats={[jid]:{token,order:id,by:'app:qa',createdAt:Date.now(),at:Date.now(),messages:[]}};
+  fs.writeFileSync(fsPath,JSON.stringify(db));
+  const messages=[],crypto=require('node:crypto');
+  const socket={user:{id:owner},sendMessage:async(j,p)=>{messages.push({j,...p});return {key:{id:crypto.randomUUID()}};}};
+  let prints=0;const pos=require('../commercial/commercial').createPOS({dir:path.dirname(fsPath),print:async()=>{prints++;}});
+  await pos.updateMenu({revision:0,transferInfo:'Cuenta de prueba QA'});
+  const change=(a)=>pos.inboxAction(socket,{id:token,orderId:id,revision:0,...a},false,'qa');
+  const receive=(body,message={conversation:body})=>pos.handle({key:{remoteJid:jid,fromMe:false,id:crypto.randomUUID()},message,messageTimestamp:Math.floor(Date.now()/1000)},socket,body);
+  const read=()=>JSON.parse(fs.readFileSync(fsPath));
+  const proposal={action:'proposeChange',requestId:crypto.randomUUID(),items:[{i:0,q:1},{i:1,q:1}],kitchenConfirmed:true,cashUncollected:true,deliveryConfirmed:true,details:{name:'Maria QA',phone:'3011234567',delivery:'delivery',address:'Calle 12 casa 3',fee:5000,payment:'transfer'}};
+  await change(proposal);const p=read().orders[id].assistedChange;
+  assert.equal(read().orders[id].delivery,'pickup');assert.equal(p.next.deliveryFee,5000);
+  const dispatch={action:'state',id,expected:'preparing',revision:0,value:'dispatched'};
+  await assert.rejects(pos.appAction(socket,dispatch,false,'qa'),/Resuelve o descarta/);
+  const apply={action:'applyChange',code:p.code,kitchenConfirmed:true,cashUncollected:true,bankVerified:true,reference:'QA-123'};
+  await assert.rejects(change(apply));await receive('CONFIRMO CAMBIO '+p.code);
+  await assert.rejects(change(apply));await assert.rejects(change({action:'discardChange',code:p.code}));
+  await receive('',{imageMessage:{mimetype:'image/jpeg'}});
+  assert.ok(read().orders[id].assistedChange.proof);await assert.rejects(change({...apply,bankVerified:false}));
+  await change(apply);const saved=read(),o=saved.orders[id];
+  assert.equal(saved.next,6);assert.equal(Object.keys(saved.orders).length,1);
+  assert.equal(o.delivery,'delivery');assert.equal(o.payment,'transfer');assert.equal(o.verified,true);assert.equal(o.recipientPhone,'3011234567');assert.equal(o.deliveryFee,5000);assert.equal(o.changeHistory[0].newTotal,42000);assert.equal(o.printStatus,'disabled');assert.equal(prints,0);
+  assert.equal(pos.appSnapshot(false,true).sales,42000);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

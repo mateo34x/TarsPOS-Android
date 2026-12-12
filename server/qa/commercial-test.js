@@ -640,7 +640,7 @@ test('Cambio de pedido en efectivo requiere código del cliente, cocina y cobro 
  assert.equal(saved.orders[order.id].changeHistory[0].newTotal,40000);
  const dashboard=await (await req('dashboard')).json();assert.equal(dashboard.salesCount,1);assert.equal(dashboard.whatsappSales,40000);
 });
-test('Propuesta de cambio no modifica pedido despachado y no admite transferencias',async t=>{
+test('Propuesta pendiente bloquea despacho; propuesta descartada no modifica pedido despachado ni transferencia verificada',async t=>{
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
  await req('action',{action:'enabled',value:true});await pickup(f,pos);
  await f.customerMessage(pos,customer,'quiero hablar con un humano');
@@ -649,7 +649,11 @@ test('Propuesta de cambio no modifica pedido despachado y no admite transferenci
  const payload={action:'proposeChange',id:chat.id,orderId:o.id,revision:0,items:[{i:2,q:1}],requestId:randomUUID(),kitchenConfirmed:true,cashUncollected:true};
  assert.equal((await req('inbox',payload)).status,200);
  const code=pos.inboxList(false)[0].activeOrder.change.code;
- await pos.appAction(f.socket,{action:'state',id:o.id,expected:'preparing',revision:0,value:'dispatched'},false,'admin');
+ const dispatch={action:'state',id:o.id,expected:'preparing',revision:0,value:'dispatched'};
+ await assert.rejects(pos.appAction(f.socket,dispatch,false,'admin'),/Resuelve o descarta/);
+ assert.equal(f.read().orders[o.id].fulfillment,'preparing');
+ assert.equal((await req('inbox',{action:'discardChange',id:chat.id,orderId:o.id,revision:0,code})).status,200);
+ await pos.appAction(f.socket,dispatch,false,'admin');
  await f.customerMessage(pos,customer,'CONFIRMO CAMBIO '+code);
  assert.equal((await req('inbox',{...payload,action:'applyChange',revision:1,code})).status,409);
  assert.deepEqual(f.read().orders[o.id].items,[{i:0,q:1}]);
