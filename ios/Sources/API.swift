@@ -45,6 +45,31 @@ enum Vault {
     @Published var orders: [JSON] = []
     @Published var chats: [JSON] = []
     @Published var notice = ""
+    @Published private(set) var pendingSale: PendingSale?
+    @Published private(set) var recoveryError = ""
+    private var saleIdentity:String {
+        SHA256.hash(data:Data(token.utf8)).map{String(format:"%02x",Int($0))}.joined()
+    }
+    var canResumeSale:Bool {
+        guard let pending=pendingSale else{return false}
+        return connected && !busy && !token.isEmpty && pending.host==host && pending.mode==mode && pending.identity==saleIdentity
+    }
+    init(){
+        do{pendingSale=try PendingSale.load()}
+        catch{recoveryError="No se pudo leer la recuperación local. No registres otra venta hasta revisar el historial."}
+    }
+    func prepareSale(_ payload:JSON) throws {
+        guard pendingSale==nil,recoveryError.isEmpty,connected,!busy,!token.isEmpty else{throw APIError(message:"Hay una venta pendiente o no hay conexión")}
+        let record=PendingSale(host:host,mode:mode,identity:saleIdentity,payload:try JSONSerialization.data(withJSONObject:payload))
+        try record.save()
+        pendingSale=record
+    }
+    func resumeSale() async -> Bool {
+        guard canResumeSale,let record=pendingSale,let payload=record.request else{return false}
+        guard await send("action",payload) else{return false}
+        do{try PendingSale.clear();pendingSale=nil;return true}
+        catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
+    }
     @Published var filter = "active"
     @Published var nextOffset: Int? = nil
     private var token = Vault.load(remote: UserDefaults.standard.string(forKey:"host")?.hasPrefix("https://") == true)

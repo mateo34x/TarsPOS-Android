@@ -455,14 +455,11 @@ struct Cashier:View {
     @State private var bytes:Data?=nil
     @State private var verified=false
     @State private var show=false
-    @State private var pending:JSON?=nil
-    @State private var pendingHost=""
-    @State private var pendingMode=""
-    @State private var pendingSession=UUID()
-    @State private var restored=false
+    @State private var showRecovery=false
+
     var products:[JSON]{pos.dashboard.rows("products")}
     var total:Int{(0..<min(3,products.count)).reduce(0){$0+q[$1]*products[$1].num("price")}}
-    var locked:Bool{pending != nil || pos.busy}
+    var locked:Bool{pos.pendingSale != nil || !pos.recoveryError.isEmpty || pos.busy}
     var valid:Bool{pos.connected && !pos.busy && total>0 && (payment=="cash" ? (Int(cash) ?? 0)>=total && (Int(cash) ?? 0)<=99999999 : bytes != nil && verified)}
     var body:some View{
         ScrollView{
@@ -470,8 +467,15 @@ struct Cashier:View {
                 PageHeader(title:"Caja",subtitle:"Punto de venta · Arroz Paichin")
                 HStack{TagPill(text:pos.mode=="test" ? "PRUEBAS":"REAL",color:pos.mode=="test" ? TarsTheme.accent:TarsTheme.mint);Spacer();Label(pos.connected ? "Conectado":"Sin conexión",systemImage:pos.connected ? "wifi":"wifi.slash").font(.caption).foregroundStyle(pos.connected ? TarsTheme.mint:.orange)}
                 if pos.remote{Text("Piloto aislado · no envía WhatsApp ni imprime recibos reales.").font(.caption).foregroundStyle(TarsTheme.muted)}
-                if pending != nil{
-                    Panel{VStack(alignment:.leading,spacing:10){Label("Venta pendiente de confirmar",systemImage:"exclamationmark.triangle.fill").foregroundStyle(.orange).font(.headline);Text("No cambies de servidor ni de modo. Reintenta exactamente la misma solicitud para evitar duplicados.").font(.caption);Button("Consultar / reintentar venta"){Task{await submit()}}.buttonStyle(.borderedProminent).disabled(!pos.connected||pos.busy||pendingHost != pos.host||pendingMode != pos.mode||pendingSession != pos.configurationID)}}
+                if !pos.recoveryError.isEmpty{EmptyPanel(icon:"exclamationmark.shield",title:"Caja bloqueada",message:pos.recoveryError)}
+                if let pending=pos.pendingSale{
+                    Panel{VStack(alignment:.leading,spacing:10){
+                        Label("Venta pendiente de confirmar",systemImage:"exclamationmark.triangle.fill").foregroundStyle(.orange).font(.headline)
+                        Text("Solicitud: "+pending.requestID).font(.caption2)
+                        Text("Revisa el historial. Solo puedes reintentar la solicitud original con el mismo servidor, entorno y clave. No se envía automáticamente.").font(.caption)
+                        if !pos.canResumeSale{Text("Conecta la configuración original ("+pending.mode.uppercased()+").").font(.caption).foregroundStyle(.orange)}
+                        Button("Reintentar solicitud original"){showRecovery=true}.buttonStyle(.borderedProminent).disabled(!pos.canResumeSale)
+                    }}
                 }
                 VStack(alignment:.leading,spacing:6){
                     Text("Total de la venta").font(.subheadline.weight(.semibold))
@@ -516,15 +520,24 @@ struct Cashier:View {
         }
         .task(id:photo){guard !locked else{return};verified=false;bytes=nil;if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{bytes=jpeg(raw,maxBytes:1_400_000)}}
         .confirmationDialog("Registrar "+money(total),isPresented:$show){
-            Button("Confirmar"){guard valid,!locked else{return};pending=["action":"create","requestId":UUID().uuidString.lowercased(),"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"&&verified];pendingHost=pos.host;pendingMode=pos.mode;pendingSession=pos.configurationID;Task{await submit()}}
+            Button("Confirmar"){
+                guard valid,!locked else{return}
+                do{
+                    try pos.prepareSale(["action":"create","requestId":UUID().uuidString.lowercased(),"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"&&verified])
+                    Task{await submit()}
+                }catch{pos.notice=error.localizedDescription}
+            }
         }message:{Text(pos.mode=="test" ? "Venta simulada. No se imprimirá un recibo real.":payment=="transfer" ? "Confirma el ingreso bancario y el comprobante.":"Confirma el importe recibido.")}
+        .confirmationDialog("Reintentar venta original",isPresented:$showRecovery,titleVisibility:.visible){
+            Button("Reintentar"){Task{await submit()}}
+            Button("Volver",role:.cancel){}
+        }message:{Text("Comprueba antes el historial. Se conserva el identificador original; no se solicita una nueva impresión.")}
     }
     func payButton(_ title:String,_ icon:String,_ value:String)->some View{
         Button{payment=value;verified=false}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.subheadline.weight(.semibold))}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain).disabled(locked)
     }
     func submit() async {
-        guard let payload=pending,pendingHost==pos.host,pendingMode==pos.mode,pendingSession==pos.configurationID,pos.connected,!pos.busy else{return}
-        if await pos.send("action",payload){pending=nil;q=[0,0,0];cash="";bytes=nil;photo=nil;verified=false}
+        if await pos.resumeSale(){q=[0,0,0];cash="";bytes=nil;photo=nil;verified=false}
     }
 }
 struct Proof:View{
@@ -556,9 +569,11 @@ struct Settings:View{
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if !pos.remote{Text("Real").tag("real")}}.disabled(pos.busy)}
         if pos.mode=="real"&&pos.connected{
             Section("Negocio"){let service=pos.dashboard.obj("businessService");ConfirmAction(title:pos.dashboard.flag("enabled") ? "Desactivar bot":"Activar bot",path:"action",payload:["action":"enabled","value":!pos.dashboard.flag("enabled")]);TextField("Mensaje de cierre",text:$closing,axis:.vertical);ConfirmAction(title:service.flag("open") ? "Cerrar negocio":"Abrir negocio",path:"action",payload:["action":"businessService","open":!service.flag("open"),"message":closing.isEmpty ? service.str("message"):closing]);ConfirmAction(title:"Domicilios automáticos",path:"action",payload:["action":"mode","value":"auto"]);ConfirmAction(title:"Domicilios manuales",path:"action",payload:["action":"mode","value":"manual"])}
+            NavigationLink("Personal y cargos"){StaffSettings()}
             NavigationLink("Menú y datos de transferencia"){MenuSettings()}
             NavigationLink("Aviso de emergencia"){EmergencySettings()}
         }
+        Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
     }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host}}
 }
@@ -588,4 +603,41 @@ struct EmergencySettings:View{
     @State private var configured=false
     @State private var loaded=false
     var body:some View{Form{Toggle("Aviso al WhatsApp autorizado",isOn:$enabled);Stepper("Espera: \(wait) s",value:$wait,in:60...3600,step:30);Text(configured ? "Destinatario autorizado":"Configura el destinatario privado en Termux.");ConfirmAction(title:"Guardar aviso",path:"emergency-alert",payload:["enabled":enabled,"waitSeconds":wait]).disabled(!loaded||(enabled && !configured))}.navigationTitle("Emergencia").task{do{let r=try await pos.request("emergency-alert");enabled=r.flag("enabled");wait=r.num("waitSeconds");configured=r.flag("configured");loaded=true}catch{pos.notice=error.localizedDescription}}}
+}
+
+struct StaffSettings:View{
+    @EnvironmentObject var pos:POS
+    @State private var staffID=""
+    @State private var role="cajero"
+    private let roles=[("admin","Administrador"),("cajero","Caja"),("cocina","Cocina"),("domiciliario","Domiciliario")]
+    private var allowed:Bool{!pos.remote && pos.mode=="real" && pos.connected && pos.dashboard.str("deployment")=="commercial"}
+    private var normalized:String{
+        let s=staffID.trimmingCharacters(in:.whitespacesAndNewlines)
+        return s.contains("@") ? s : s+"@s.whatsapp.net"
+    }
+    private var valid:Bool{normalized.range(of:"^[0-9]{5,20}@(s\\.whatsapp\\.net|lid)$",options:.regularExpression) != nil}
+    var body:some View{
+        Form{
+            if allowed{
+                Section("Personal registrado"){
+                    let staff=pos.dashboard.rows("staff").filter{!$0.str("id").isEmpty && $0.str("id") != "owner"}
+                    if staff.isEmpty{Text("No hay personal adicional registrado.")}
+                    ForEach(staff.map{$0.str("id")},id:\.self){id in
+                        let member=staff.first{$0.str("id")==id} ?? [:]
+                        VStack(alignment:.leading,spacing:8){
+                            Text(id).font(.subheadline)
+                            Text(roles.first{$0.0==member.str("role")}?.1 ?? member.str("role","Sin cargo")).font(.caption).foregroundStyle(TarsTheme.muted)
+                            Button("Editar cargo"){staffID=id;role=roles.contains{$0.0==member.str("role")} ? member.str("role"):"cajero"}
+                            ConfirmAction(title:"Retirar acceso de personal",path:"action",payload:["action":"staff","staff":id,"value":"remove"],message:"Retira el cargo de WhatsApp. No revoca por sí solo las claves individuales de la API.")
+                        }
+                    }
+                }
+                Section("Agregar o actualizar"){
+                    TextField("Número internacional sin + o JID",text:$staffID).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Picker("Cargo",selection:$role){ForEach(roles.indices,id:\.self){i in Text(roles[i].1).tag(roles[i].0)}}
+                    ConfirmAction(title:"Guardar cargo",path:"action",payload:["action":"staff","staff":normalized,"value":role],message:"Confirma el número y el cargo. Los permisos se aplican en el servidor.").disabled(!valid)
+                }
+            }else{Text("Disponible solo con el servidor comercial privado conectado en modo REAL.")}
+        }.navigationTitle("Personal y cargos").refreshable{await pos.refresh()}
+    }
 }
