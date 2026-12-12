@@ -46,6 +46,8 @@ linked || { echo 'Vinculación no confirmada; vuelve a ejecutar este mismo coman
 step '4/6 Impresora y supervisor'
 if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi
+if [[ ! -f "$root/control.cjs" ]];then echo 'Instalación R2 existente: ejecuta install.sh upgrade para conservar todo.';exit 1;fi
+run control
 # Source in a child shell without inherited nounset/errexit; runit may already be up.
 bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 9>&- || true
 for i in $(seq 1 25);do if sv status "$name" >/dev/null 2>&1;then break;fi;sleep 1;done

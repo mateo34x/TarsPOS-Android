@@ -607,6 +607,9 @@ struct Settings:View{
     var body:some View{Form{
         if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
+            if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
+            if pos.dashboard["printerMode"] != nil{NavigationLink("Impresora"){PrinterModeView()}}
+            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Menú e imagen de WhatsApp"){MenuSettings()}}
             NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
@@ -633,7 +636,7 @@ struct Settings:View{
         if pos.mode=="real"&&pos.connected{
             Section("Negocio"){let service=pos.dashboard.obj("businessService");ConfirmAction(title:pos.dashboard.flag("enabled") ? "Desactivar bot":"Activar bot",path:"action",payload:["action":"enabled","value":!pos.dashboard.flag("enabled")]);TextField("Mensaje de cierre",text:$closing,axis:.vertical);ConfirmAction(title:service.flag("open") ? "Cerrar negocio":"Abrir negocio",path:"action",payload:["action":"businessService","open":!service.flag("open"),"message":closing.isEmpty ? service.str("message"):closing]);ConfirmAction(title:"Domicilios automáticos",path:"action",payload:["action":"mode","value":"auto"]);ConfirmAction(title:"Domicilios manuales",path:"action",payload:["action":"mode","value":"manual"])}
             NavigationLink("Personal y cargos"){StaffSettings()}
-            NavigationLink("Menú y datos de transferencia"){MenuSettings()}
+            if pos.dashboard["catalogRevision"] == nil{NavigationLink("Menú y datos de transferencia"){MenuSettings()}}
             NavigationLink("Aviso de emergencia"){EmergencySettings()}
         }
         Section("Notificaciones"){
@@ -652,19 +655,22 @@ struct MenuSettings:View{
     @State private var photo:PhotosPickerItem?=nil
     @State private var image:Data?=nil
     @State private var imageChanged=false
+    @State private var menuMode="text"
+    @State private var menuText=""
     let keys=["welcome","deliveryQuestion","delivery","pickup","farewell","transferInfo"]
     let labels=["Bienvenida","Tipo de entrega","Domicilio","Recogida","Despedida","Datos de transferencia"]
     var body:some View{Form{if config.isEmpty{ProgressView()}else{
         Toggle("Enviar menú automático",isOn:$enabled)
+        if config["menuMode"] != nil{Picker("Formato",selection:$menuMode){Text("Solo texto").tag("text");Text("Texto e imagen").tag("both");Text("Solo imagen").tag("image")};Section("Texto del menú (vacío = catálogo automático)"){TextEditor(text:$menuText).frame(minHeight:85)}}
         if let image=image,let ui=UIImage(data:image){Image(uiImage:ui).resizable().scaledToFit().frame(maxHeight:240)}
-        PhotosPicker("Cambiar imagen",selection:$photo,matching:.images);Button("Eliminar imagen",role:.destructive){image=nil;imageChanged=true}
+        PhotosPicker("Seleccionar o cambiar imagen",selection:$photo,matching:.images);Button("Eliminar imagen",role:.destructive){image=nil;imageChanged=true}
         ForEach(keys.indices,id:\.self){i in Section(labels[i]){TextEditor(text:Binding(get:{fields[keys[i]] ?? ""},set:{fields[keys[i]]=$0})).frame(minHeight:85)}}
-        Button("Guardar"){var payload:JSON=["revision":config.num("revision"),"enabled":enabled];for(k,v)in fields{payload[k]=v};if imageChanged{payload["image"]=image?.base64EncodedString() as Any? ?? NSNull()};Task{if await pos.send("whatsapp-menu",payload){await load()}}}.disabled(pos.busy)
+        Button("Guardar"){var payload:JSON=["revision":config.num("revision"),"enabled":enabled];for(k,v)in fields{payload[k]=v};if config["menuMode"] != nil{payload["menuMode"]=menuMode;payload["menuText"]=menuText};if imageChanged{payload["image"]=image?.base64EncodedString() as Any? ?? NSNull()};Task{if await pos.send("whatsapp-menu",payload){await load()}}}.disabled(pos.busy || (config["menuMode"] != nil && menuMode != "text" && image == nil))
     }}.navigationTitle("Menú automático").task{await load()}.task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{
             let converted=await Task.detached(priority:.userInitiated){jpeg(raw,maxBytes:1_000_000)}.value
             if let converted,!Task.isCancelled{image=converted;imageChanged=true}
         }}}
-    func load() async{do{let c=try await pos.request("whatsapp-menu");config=c;enabled=c.flag("enabled");fields=Dictionary(uniqueKeysWithValues:keys.map{($0,c.str($0))});image=Data(base64Encoded:c.str("image"));imageChanged=false}catch{pos.notice=error.localizedDescription}}
+    func load() async{do{let c=try await pos.request("whatsapp-menu");config=c;enabled=c.flag("enabled");fields=Dictionary(uniqueKeysWithValues:keys.map{($0,c.str($0))});image=Data(base64Encoded:c.str("image"));menuMode=c.str("menuMode","text");menuText=c.str("menuText");imageChanged=false}catch{pos.notice=error.localizedDescription}}
 }
 struct EmergencySettings:View{
     @EnvironmentObject var pos:POS

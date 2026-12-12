@@ -185,12 +185,12 @@ async function preparePrinter() {
 }
 // USB_MONITOR_V2: comprobacion periodica sin root.
 let usbMonitorStarted=false;
-function startUsbMonitor(){
+function startUsbMonitor(shouldPrompt=()=>true){
   if(usbMonitorStarted)return;
   usbMonitorStarted=true;
   let last=null, busy=false;
   async function tick(){
-    if(busy)return;
+    if(busy||!shouldPrompt()){last=null;return;}
     busy=true;
     try{
       let device;
@@ -278,6 +278,14 @@ const draftStore=openDrafts(db);
 const whatsappMenu=openMenu(dir);
 const dashboardCache=new Map();
 function save(){dashboardCache.clear();persist();}
+const printerMode=()=>DYNAMIC?(db.printerMode||'automatic'):'automatic';
+const autoPrint=()=>printerMode()==='automatic';
+const skipped=()=>printerMode()==='off'?'disabled':'manual';
+const printLabel=o=>({sent:'Recibo enviado.',disabled:'Impresión desactivada.',manual:'Impresión manual pendiente.',uncertain:'Impresión no confirmada; revisa antes de repetir.'}[o.printStatus]||'Impresión pendiente.');
+async function printOrder(o,corrected=false){
+ if(!autoPrint()){if(o.printStatus==='uncertain')(o.printHistory??=[]).push({at:Date.now(),state:'uncertain',reason:'previous-revision'});o.printStatus=skipped();save();return;}
+ o.printStatus='sending';save();try{await print(receipt(o,false,corrected));o.printStatus='sent';}catch{o.printStatus='uncertain';}save();
+}
 const transferInfo=()=>whatsappMenu.view().transferInfo||process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.';
 const MAX_PROOF=2*1024*1024;
 async function captureProof(s,o,m){
@@ -448,7 +456,7 @@ async function groupHandle(m,s,body){
   else if(c.mode==='reprint'){if(order.stage!=='confirmed'){await say('Pedido no confirmado.');return true;}await control(s,j,`Reimprimir #${id}?\n1. Confirmar copia\n2. Cancelar`,{kind:'reprint',order:id});}
   else if(order.stage==='confirmed'&&(order.fulfillment||'preparing')===c.mode){await control(s,j,`Pedido #${id}: ${status(order)}\n1. Marcar ${c.mode==='preparing'?'despachado':'entregado'}\n2. Volver`,{kind:'fulfill',order:id,from:c.mode,actor:who});}else await say('El estado del pedido cambió.');return true;
  }
- if(c.kind==='reprint'){if(t==='1'&&o?.stage==='confirmed'){o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await say('Copia enviada.');delete controls()[quoted(m)];save();}catch(e){o.printStatus='uncertain';save();await say('Impresión no confirmada. Revisa antes de intentar otra copia.');}}else if(t==='2'){delete controls()[quoted(m)];save();await say('Cancelado.');}else await say('Elige 1 o 2.');return true;}
+ if(c.kind==='reprint'){if(t==='1'&&printerMode()==='off'){await say('Activa impresión manual o automática primero');return true;}if(t==='1'&&o?.stage==='confirmed'){o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await say('Copia enviada.');delete controls()[quoted(m)];save();}catch(e){o.printStatus='uncertain';save();await say('Impresión no confirmada. Revisa antes de intentar otra copia.');}}else if(t==='2'){delete controls()[quoted(m)];save();await say('Cancelado.');}else await say('Elige 1 o 2.');return true;}
  if(c.kind==='fulfill'){if(t==='1'&&o?.stage==='confirmed'&&(o.fulfillment||'preparing')===c.from){smart.transition(o,{expected:c.from,value:c.from==='preparing'?'dispatched':'delivered',actor:who,test:!!o.test});await say(`#${o.id}: ${status(o)}`);}else if(t==='2')await panel(s,j,who);else await say('Opción inválida o estado cambiado.');return true;}
  return true;
 }
@@ -459,7 +467,7 @@ async function finalizeOrder(s,o){
      (o.delivery==='delivery'&&!o.deliveryPricingMode))throw Error('La solicitud requiere confirmación y pago válido');
   draftStore.promote(o);
  }
- o.stage='confirmed';o.fulfillment='preparing';o.confirmedAt=Date.now();o.printStatus='sending';delete db.active[o.chat];save();try{await print(receipt(o));o.printStatus='sent';}catch(e){o.printStatus='uncertain';console.error('[POS impresión]',e.message);}save();let msg=`✅ Pedido #${o.id} registrado.\n${summary(o)}\n${o.payment==='transfer'?(o.verified?'Pago por transferencia verificado.':'Comprobante recibido. Pago pendiente de verificación.'):'Pago en efectivo al recibir o recoger.'}`;msg+=queueText(o);if(o.test)msg='[PRUEBA] '+msg;await s.sendMessage(o.chat,{text:msg});await adminNotice(s,`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id} registrado. ${o.printStatus==='sent'?'En preparación; recibo enviado.':'Revisa la impresora antes de preparar.'}`);if(o.printStatus!=='sent')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);if(o.payment==='transfer'&&!o.test&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);}
+ o.stage='confirmed';o.fulfillment='preparing';o.confirmedAt=Date.now();o.printStatus=autoPrint()?'sending':skipped();delete db.active[o.chat];save();await printOrder(o);let msg=`✅ Pedido #${o.id} registrado.\n${summary(o)}\n${o.payment==='transfer'?(o.verified?'Pago por transferencia verificado.':'Comprobante recibido. Pago pendiente de verificación.'):'Pago en efectivo al recibir o recoger.'}`;msg+=queueText(o);if(o.test)msg='[PRUEBA] '+msg;await s.sendMessage(o.chat,{text:msg});await adminNotice(s,`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id} registrado. ${printLabel(o)}`);if(o.printStatus==='uncertain')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);if(o.payment==='transfer'&&!o.test&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);}
 const humanChats=()=>db.humanChats??(db.humanChats={});
 const HUMAN_MS=600000;
 const HUMAN_REMINDER_MS=60000,HUMAN_OWNER_MS=180000,HUMAN_APOLOGY_MS=300000;
@@ -517,11 +525,11 @@ async function locationChangeAction(s,a,actor,chat,h,o){
  if(o.payment==='cash'&&delta!==0)delete o.cash;
  o.deliveryPricingMode='manual';o.stateRevision++;
  (o.locationHistory??=[]).push({at:Date.now(),actor:'app:'+actor,old,new:{address:o.address,coords:o.coords,fee:o.deliveryFee,total:total(o)},delta,reference,payment:o.payment,proof:p.proof||null,revision:o.stateRevision});
- p.state='applied';p.appliedAt=Date.now();o.printStatus='sending';save();
- try{await print(receipt(o,false,true));o.printStatus='sent';}catch{o.printStatus='uncertain';}save();
+ p.state='applied';p.appliedAt=Date.now();save();
+ await printOrder(o,true);
  await locationMessage(s,chat,h,'✅ Actualizamos el domicilio del pedido #'+o.id+'.\nNueva dirección: '+o.address+'\nNuevo total: '+cop(total(o))+(o.payment==='cash'?'\nPaga este total al recibir.':'\nDiferencia conciliada por el encargado.'));
  await adminNotice(s,'Pedido #'+o.id+': domicilio y total actualizados. Revisa el comprobante corregido y avisa al domiciliario asignado.');
- return 'Domicilio y total actualizados'+(o.printStatus==='sent'?' · comprobante corregido':' · revisa impresión');
+ return 'Domicilio y total actualizados'+(' · '+printLabel(o));
 }
 async function captureLocationChange(s,chat,m,body,matches,h){
  if(!h)return false;
@@ -564,7 +572,7 @@ function assistedDrafts(chat,h){
  return draftStore.all().filter(o=>sameCustomer(o,chat,h.chatAlias)&&o.stage!=='confirmed'&&o.stage!=='cancelled'&&db.active[o.chat]===o.id);
 }
 const editableDraft=o=>!!o&&cancellableDraft(o)&&!o.assistedOffer?.state?.match(/^(pending|uncertain)$/);
-const editableConfirmed=o=>!!o&&!o.test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&o.payment==='cash'&&!o.verified&&!o.proof&&!o.posPhoto&&!o.cashCollectedAt&&o.source!=='pos'&&o.printStatus!=='sending'&&o.printStatus!=='uncertain';
+const editableConfirmed=o=>!!o&&!o.test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&o.payment==='cash'&&!o.verified&&!o.proof&&!o.posPhoto&&!o.cashCollectedAt&&o.source!=='pos'&&o.printStatus!=='sending'&&(o.printStatus!=='uncertain'||!autoPrint());
 function changeView(o){
  const p=o?.assistedChange;if(!p)return null;
  const state=['pending','accepted','sending','uncertain'].includes(p.state)&&Date.now()>=p.expiresAt?'expired':p.state;
@@ -644,12 +652,12 @@ async function assistedAction(s,a,test,actor,chat,h){
  o.items=p.items.map(x=>({...x}));if(o.cash!=null&&o.cash<total(o))delete o.cash;
  o.stateRevision=(o.stateRevision||0)+1;
  (o.changeHistory??=[]).push({at:Date.now(),actor:'app:'+actor,code:p.code,oldItems,oldTotal,newItems:o.items,newTotal:total(o),revision:o.stateRevision});
- p.state='applied';p.appliedAt=Date.now();o.printStatus='sending';save();
- try{await print(receipt(o,false,true));o.printStatus='sent';}catch{ o.printStatus='uncertain'; }save();
+ p.state='applied';p.appliedAt=Date.now();save();
+ await printOrder(o,true);
  const message='✅ Cambio confirmado del pedido #'+o.id+'.\n'+summary(o)+'\nTu pedido sigue '+status(o).toLowerCase()+'.';
  const sent=await sendDraftNotice(s,chat,message);if(sent)inboxLog(h,'out',message,'applied:'+p.code);save();
- await adminNotice(s,'Pedido #'+o.id+' modificado. Revisa la orden corregida de cocina. '+(o.printStatus==='sent'?'Comprobante de cambio enviado.':'Impresión no confirmada; revisa manualmente.'));
- return 'Cambio aplicado al mismo pedido'+(o.printStatus==='sent'?' · comprobante corregido':' · revisa impresión')+(sent?'':' · aviso al cliente incierto');
+ await adminNotice(s,'Pedido #'+o.id+' modificado. Revisa la orden corregida de cocina. '+printLabel(o));
+ return 'Cambio aplicado al mismo pedido'+(' · '+printLabel(o))+(sent?'':' · aviso al cliente incierto');
 }
 async function acceptAssistedChange(s,chat,m,body,matches,h){
  const match=phrase(body).match(/^(confirmo|rechazo) cambio ([a-f0-9]{8})$/);
@@ -949,7 +957,7 @@ let o=draftStore.get(adminReference(a[1]));if(!o){await reply('Pedido no encontr
 if(cmd==='!posprecio'){let fee=money(a.slice(2).join(' '));if(o.stage!=='quote'||fee==null){await reply('Uso: !posprecio ID VALOR (pedido esperando cotización)');return true;}o.deliveryFee=fee;o.routeProvider=null;o.deliverySurcharge=0;o.deliveryPricingMode='manual';await payment(o);if(chat!==o.chat)await reply('Cotización enviada.');return true;}
 if(cmd==='!pospago'){if(o.stage==='verify_transfer'&&o.proof){await verifyNew(s,o);await reply('Pago verificado.');return true;}if(o.stage!=='confirmed'||o.payment!=='transfer'||!o.proof){await reply('No hay transferencia pendiente en ese pedido.');return true;}if(!o.verified){o.verified=true;save();await send(o.chat,`✅ Pago del pedido #${o.id} verificado.`);}await reply('Pago marcado como verificado.');return true;}
 if(cmd==='!poshumano'||cmd==='!posretomar'){if(o.test){await reply('No aplica a pedidos de prueba.');return true;}await changeHuman(s,o,cmd==='!poshumano','owner');await reply(cmd==='!poshumano'?'Atención humana activa para #'+o.id:'Atención automática reanudada para #'+o.id);return true;}
-if(cmd==='!posreimprimir'){if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
+if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresión manual o automática primero');return true;}if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
 const p=conversationalIntent(body)||phrase(body);
 const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
 const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
@@ -1116,7 +1124,7 @@ function appPage(options){
  const key=JSON.stringify([readModel.dayKey(Date.now()),options]);
  if(dashboardCache.has(key))return dashboardCache.get(key);
  const page=readModel.build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS.map(p=>({...p})),address:ADDRESS,service});
- if(DYNAMIC)Object.assign(page,{catalogRevision:db.catalog.revision,businessName:BUSINESS});
+ if(DYNAMIC)Object.assign(page,{catalogRevision:db.catalog.revision,businessName:BUSINESS,printerMode:printerMode()});
  if(dashboardCache.size>=32)dashboardCache.delete(dashboardCache.keys().next().value);
  dashboardCache.set(key,page);
  return page;
@@ -1124,11 +1132,12 @@ function appPage(options){
 function appSnapshot(test,online){
  const orders=Object.values(db.orders).filter(o=>!!o.test===test).map(projectOrder);
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'});const confirmed=orders.filter(o=>o.stage==='confirmed'&&(o.payment!=='transfer'||o.verified)&&o.confirmedAt&&today.format(o.confirmedAt)===today.format(Date.now()));
- return {test,online,enabled:!!db.enabled,businessService:service(),mode:deliveryMode(),sales:confirmed.reduce((n,o)=>n+o.total,0),salesCount:confirmed.length,posSales:confirmed.filter(o=>o.source==='pos').reduce((n,o)=>n+o.total,0),whatsappSales:confirmed.filter(o=>o.source!=='pos').reduce((n,o)=>n+o.total,0),cashSales:confirmed.filter(o=>o.payment==='cash').reduce((n,o)=>n+o.total,0),transferSales:confirmed.filter(o=>o.payment==='transfer').reduce((n,o)=>n+o.total,0),queue:queueOrders(test).map(o=>o.id),orders:orders.sort((a,b)=>b.createdAt-a.createdAt),staff:allowed().map(id=>({id,role:role(id)})),products:PRODUCTS.map(p=>({...p})),address:ADDRESS,...(DYNAMIC?{catalogRevision:db.catalog.revision,businessName:BUSINESS}:{}),updated:Date.now()};
+ return {test,online,enabled:!!db.enabled,businessService:service(),mode:deliveryMode(),sales:confirmed.reduce((n,o)=>n+o.total,0),salesCount:confirmed.length,posSales:confirmed.filter(o=>o.source==='pos').reduce((n,o)=>n+o.total,0),whatsappSales:confirmed.filter(o=>o.source!=='pos').reduce((n,o)=>n+o.total,0),cashSales:confirmed.filter(o=>o.payment==='cash').reduce((n,o)=>n+o.total,0),transferSales:confirmed.filter(o=>o.payment==='transfer').reduce((n,o)=>n+o.total,0),queue:queueOrders(test).map(o=>o.id),orders:orders.sort((a,b)=>b.createdAt-a.createdAt),staff:allowed().map(id=>({id,role:role(id)})),products:PRODUCTS.map(p=>({...p})),address:ADDRESS,...(DYNAMIC?{catalogRevision:db.catalog.revision,businessName:BUSINESS,printerMode:printerMode()}:{}),updated:Date.now()};
 }
 async function appAction(s,a,test,actor){
  const fail=m=>{throw Error(m);}; const action=a.action;
  if(test&&['businessService','mode','enabled','staff'].includes(action))fail('Ajuste reservado al modo real');
+ if(action==='printerMode'){if(!DYNAMIC||!['off','manual','automatic'].includes(a.value))fail('Modo de impresión inválido');db.printerMode=a.value;save();return 'Impresión: '+a.value;}
  if(action==='catalog'){
   if(!DYNAMIC)fail('Catálogo editable no disponible en este servidor');
   const next=catalog.change(db.catalog,a);
@@ -1150,14 +1159,14 @@ async function appAction(s,a,test,actor){
   const prior=Object.values(db.orders).find(o=>o.requestId===a.requestId&&!!o.test===test);if(prior)return 'Pedido #'+prior.id+' ya registrado · '+prior.printStatus;
   if(!test&&!service().open)fail('Negocio fuera de servicio');
   if(!Array.isArray(a.items)||!a.items.length||a.items.length>PRODUCTS.length||a.items.some(x=>!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(a.items.map(x=>x.i)).size!==a.items.length)fail('Productos inválidos');
-  const o={source:'pos',requestId:a.requestId,test,items:a.items.map(x=>({i:x.i,q:x.q})),name:String(a.name||'Consumidor final').slice(0,80),delivery:'pickup',deliveryFee:0,createdAt:Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',payment:a.payment,printStatus:'sending'};
+  const o={source:'pos',requestId:a.requestId,test,items:a.items.map(x=>({i:x.i,q:x.q})),name:String(a.name||'Consumidor final').slice(0,80),delivery:'pickup',deliveryFee:0,createdAt:Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',payment:a.payment,printStatus:autoPrint()?'sending':skipped()};
   if(a.payment==='cash'){if(!Number.isSafeInteger(a.cash)||a.cash<total(o)||a.cash>99999999)fail('Efectivo insuficiente o inválido');o.cash=a.cash;}
   else if(a.payment==='transfer'){if(a.verified!==true||typeof a.photo!=='string'||a.photo.length>2000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.photo))fail('Se requiere foto y verificación bancaria');const bytes=Buffer.from(a.photo,'base64');if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)fail('Foto JPEG inválida');const folder=path.join(dir,'proofs');fs.mkdirSync(folder,{recursive:true,mode:0o700});o.posPhoto=a.requestId+'.jpg';fs.writeFileSync(path.join(folder,o.posPhoto),bytes,{mode:0o600});o.verified=true;}else fail('Método inválido');
   o.id=String(db.next++).padStart(4,'0');
   if(test)o.printStatus='simulated';
   db.orders[o.id]=o;save();
   if(test)return 'Pedido #'+o.id+' registrado · impresión simulada';
-  try{await print(receipt(o));o.printStatus='sent';}catch(e){o.printStatus='uncertain';}save();return 'Pedido #'+o.id+' registrado · '+(o.printStatus==='sent'?'recibo enviado':'impresión no confirmada');
+  await printOrder(o);return 'Pedido #'+o.id+' registrado · '+printLabel(o);
  }
  const o=db.orders[String(a.id||'')];if(!o||!!o.test!==test)fail('Pedido no disponible en este modo');
  if(action==='photo'){if(!o.posPhoto)fail('Sin foto');return fs.readFileSync(path.join(dir,'proofs',o.posPhoto)).toString('base64');}
@@ -1169,7 +1178,7 @@ async function appAction(s,a,test,actor){
   if(!test&&(!Number.isSafeInteger(a.revision)||a.revision<0))fail('Actualiza la aplicación y vuelve a abrir el pedido');
   return smart.transition(o,{expected:a.expected,revision:a.revision,value:a.value,actor:'app:'+actor,test});
  }
- if(action==='reprint'){if(test)return 'Impresión simulada';if(o.stage!=='confirmed')fail('Solo pedidos confirmados');o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
+ if(action==='reprint'){if(test)return 'Impresión simulada';if(printerMode()==='off')fail('Activa impresión manual o automática primero');if(o.stage!=='confirmed')fail('Solo pedidos confirmados');o.printStatus='sending';save();try{await print(receipt(o,true));o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
  if(action==='quote'){online();if(o.stage!=='quote'||!Number.isSafeInteger(a.value)||a.value<0||a.value>99999999)fail('Cotización inválida');o.deliveryFee=a.value;o.routeProvider=null;o.deliverySurcharge=0;o.deliveryPricingMode='manual';await offer(s,o);return 'Cotización enviada';}
  if(action==='proof'){online();if(o.stage!=='verify_transfer'||!o.proof)fail('No hay comprobante pendiente');if(a.value==='approve'){await verifyNew(s,o);return 'Pago verificado';}if(a.value==='reject'){delete o.proof;o.stage='proof';save();return 'Nuevo comprobante solicitado'+await notify('No hemos podido verificar el pago. Envía nuevamente el comprobante.');}fail('Acción inválida');}
  if(action==='assign'){if(o.stage!=='confirmed'||o.delivery!=='delivery'||o.fulfillment==='delivered'||!courierList().includes(a.value))fail('Domicilio o domiciliario no disponible');o.courier=a.value;o.assignedAt=Date.now();o.assignedBy='owner';save();return 'Domiciliario asignado';}
@@ -1190,7 +1199,7 @@ for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerRemin
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}}
 if(recoveredAlerts)save();
 return {
- readProof,menuSettings:()=>whatsappMenu.view(), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
+ printerMode,readProof,menuSettings:()=>whatsappMenu.view(), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),

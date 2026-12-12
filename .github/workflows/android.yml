@@ -14,6 +14,9 @@ jobs:
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
           node --check server/installer/runtime.cjs
+          node --check server/installer/control.cjs
+          bash -n server/installer/control-service.sh
+          bash -n server/installer/upgrade.sh
           node --test server/installer/test.cjs
       - name: Compile USB printer helper (Linux ABI smoke test)
         run: |
@@ -36,7 +39,7 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unzip -tq "$apk"
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='13' versionName='1.0.0-installer.2'"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='14' versionName='1.0.0-installer.3'"
           "$tools/apksigner" verify --print-certs "$apk"
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4

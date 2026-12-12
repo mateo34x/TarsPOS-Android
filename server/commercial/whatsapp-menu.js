@@ -52,15 +52,16 @@ function decodeImage(image) {
 
 function openMenu(dir) {
   const file=path.join(dir,'whatsapp-menu.json');
-  let saved={...defaults,revision:0,image:null,transferInfo:''};
+  let saved={...defaults,revision:0,image:null,transferInfo:'',menuMode:'text',menuText:''};
   if(fs.existsSync(file)){
     const parsed=JSON.parse(fs.readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(parsed.revision)||parsed.revision<0||typeof parsed.enabled!=='boolean')throw Error('Configuración de menú inválida');
     if(parsed.image!==null)decodeImage(parsed.image);
-    saved={...defaults,...parsed};
+    saved={...saved,...parsed,menuMode:parsed.menuMode??(parsed.image?(process.env.TARS_CATALOG_DYNAMIC==='1'?'both':'image'):'text')};
+    if(!['text','image','both'].includes(saved.menuMode)||typeof saved.menuText!=='string'||saved.menuText.length>4000)throw Error('Modalidad de menú inválida');
   }
   function update(body) {
-    if(!body||Object.keys(body).some(k=>!['revision','enabled','welcome','deliveryQuestion','delivery','pickup','farewell','image','resetMessages','transferInfo'].includes(k))){
+    if(!body||Object.keys(body).some(k=>!['revision','enabled','welcome','deliveryQuestion','delivery','pickup','farewell','image','resetMessages','transferInfo','menuMode','menuText'].includes(k))){
       throw Error('Configuración de menú inválida');
     }
     if(body.revision!==saved.revision)throw Error('El menú cambió; ábrelo nuevamente');
@@ -84,6 +85,10 @@ function openMenu(dir) {
       if(body.image!==null)decodeImage(body.image);
       next.image=body.image;
     }
+    if('menuMode' in body){if(!['text','image','both'].includes(body.menuMode))throw Error('Modalidad inválida');next.menuMode=body.menuMode;}
+    else if('image' in body)next.menuMode=next.image?(process.env.TARS_CATALOG_DYNAMIC==='1'?'both':'image'):'text';
+    if('menuText' in body){if(typeof body.menuText!=='string'||body.menuText.length>4000)throw Error('Texto del menú inválido (máximo 4000 caracteres)');next.menuText=body.menuText.trim();}
+    if(next.menuMode!=='text'&&!next.image)throw Error('Selecciona una imagen para esta modalidad');
     atomic(file,JSON.stringify(next));
     saved=next;
     return view();

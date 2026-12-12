@@ -89,10 +89,10 @@ async function connect(){
  if(check){console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){if(fs.existsSync(path.join(auth,'creds.json'))){const old=await openAuth(auth,lib);if(old.state.creds.registered||old.state.creds.account)throw Error('Sesión ya vinculada; no se reemplaza.');}setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();await connect();return;}
  if(!fs.existsSync(path.join(auth,'creds.json')))throw Error('Sesión no vinculada');
- commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',sessionHealth:()=>health.snapshot()});
+ commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
- server.on('listening',()=>console.log('API local 127.0.0.1:8766'));
- if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor();
+ server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));
+ if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
  heartbeat=setInterval(()=>{if(getSocket())void commercial.tick(sock,getSocket).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
  await connect();
 })().catch(e=>flushExit(78,'Instalación incompleta: '+String(e.message).slice(0,180)));

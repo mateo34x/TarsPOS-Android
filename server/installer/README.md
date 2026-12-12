@@ -16,3 +16,9 @@ El asistente permite configurar TLS/túnel si ya tienes token, ruta privada y po
 
 ## Operación y límites
 `install.sh start|stop|status|backup`; backup detiene servidor y guarda datos sensibles, no incluye TLS/token externos. Arranque con Termux:Boot opcional, validar físicamente. Controlador USB Printer Class 7 bulk OUT; algunos modelos requieren controlador diferente. Concede permisos y comprueba impresión; transferencia USB no confirma papel. No instala aplicaciones Android/iOS silenciosamente ni crea una cuenta Cloudflare por ti. No incluye funciones sticker. La APK/IPA y WhatsApp, impresora y túnel requieren validación física. No modificar production-v100 ni ios-v100.
+
+## R3: actualizar R2 sin borrar datos
+```bash
+git -C ~/TARS-Installer pull --ff-only origin installer-v100 && bash ~/TARS-Installer/server/installer/install.sh upgrade
+``
+El supervisor escucha solo en loopback 8766 y reenvía al bot interno 8768. La ruta Cloudflare privada /32 TCP 8766 y certificado no cambian. Los botones están autenticados con la misma clave individual de administrador. No ejecutan texto arbitrario. El supervisor permanece activo cuando el POS se detiene; si Termux, Android o WARP/túnel dejan de funcionar, iOS no puede arrancarlo. Arranque automático requiere Termux:Boot y permisos de batería. Vincular solo si no hay sesión registrada; no se borra una sesión existente. Registros muestran eventos sanitizados del supervisor, no el log crudo de WhatsApp. Respaldo privado permanece en Android. El modo de impresión existente se conserva (automático por defecto en R2); en Ajustes elige Sin impresora para permitir cambios de pedidos en efectivo sin impresión confirmada. Nuevas instalaciones nacen sin impresora. Menú permite solo texto personalizado o catálogo automático, imagen sola y ambos; bienvenida y preguntas permanecen independientes. No envía una imagen arbitraria en Inbox en esta revisión.

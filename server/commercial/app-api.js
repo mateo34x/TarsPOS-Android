@@ -101,7 +101,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
           }
         };
         if (route === '/api/whatsapp-menu') {
-          if (test) return send(400,{error:'Configuración reservada al modo real'});
+          if (test && process.env.TARS_CATALOG_DYNAMIC!=='1') return send(400,{error:'Configuración reservada al modo real'});
           return send(200,await commercial.updateMenu(data,authorize));
         }
         if (route === '/api/emergency-alert') {

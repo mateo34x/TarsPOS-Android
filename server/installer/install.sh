@@ -15,13 +15,19 @@ need(){ for t in "$@"; do command -v "$t" >/dev/null || fail "Falta $t; instala 
 guard(){ [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$svc/tars-commercial" && ! -L "$svc/tars-commercial" ]] || fail 'Detecté la instalación anterior. Usa un Android nuevo; no se sobrescribe.'; }
 ready(){ test -f "$root/business.json" && test -f "$root/runtime.cjs" || fail 'Ejecuta prepare primero.'; }
 case "$cmd" in
+ upgrade)
+  guard;ready;bash "$here/upgrade.sh"
+  ;;
+ control)
+  ready;bash "$here/control-service.sh"
+  ;;
  all)
   guard
   bash "$here/setup-all.sh"
   ;;
  menu)
   echo 'TARS POS Installer · 1.0.0 candidato'
-  echo 'all | prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
+  echo 'all | upgrade | control | prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
   ;;
  prepare)
   guard;need node npm flock
@@ -32,7 +38,7 @@ case "$cmd" in
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
   for n in access app-api auth-store catalog commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
-  cp "$here/"{config.cjs,runtime.cjs} "$stage/"
+  cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/"
   node - "$stage" "$business" "$address" "$phone" <<'JS'
 const [root,name,address,phone]=process.argv.slice(2);
 require(root+'/config.cjs').create(root,{name,address,phone});

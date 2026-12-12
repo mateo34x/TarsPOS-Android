@@ -62,19 +62,19 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    save();
  }
  async function sendMenu(socket,chat,draft){
-   const image=settings.image();
+   const config=settings.view();const mode=config.menuMode??(settings.image()?'image':'text');
+   const image=mode==='text'?null:settings.image();
    if(image){
      try{
        await socket.sendMessage(chat,{image:image.bytes,mimetype:image.mime});
        console.info('[POS menú] Imagen enviada');
-       if(process.env.TARS_CATALOG_DYNAMIC!=='1')return;
-       // A printed menu image may be outdated; send current prices as text too.
+       if(mode==='image')return;
      }catch(e){
        // Do not expose error payloads which could contain customer or media data.
        console.warn('[POS menú] Envío de imagen falló; se usa catálogo textual');
      }
    }else console.info('[POS menú] Sin imagen configurada; se usa catálogo textual');
-   const text=typeof menuText==='function'?menuText():menuText;
+   const text=config.menuText?.trim()||(typeof menuText==='function'?menuText():menuText);
    if(draft)await reply(socket,draft,text);
    else await socket.sendMessage(chat,{text});
  }
