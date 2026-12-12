@@ -5,6 +5,7 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
+      - 'server/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify commercial server in isolation
+        run: |
+          npm ci --prefix server --ignore-scripts
+          npm test --prefix server
       - name: Verify AutoConnect pilot
         run: |
           node --check ios/autoconnect/run.mjs
@@ -32,6 +37,12 @@ jobs:
           cp ios/qa/access-profile-main.swift "$RUNNER_TEMP/tars-access-test/main.swift"
           swiftc ios/Sources/AccessProfile.swift "$RUNNER_TEMP/tars-access-test/main.swift" -o "$RUNNER_TEMP/tars-access-test/check"
           "$RUNNER_TEMP/tars-access-test/check"
+      - name: Verify operational alerts
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars-alert-test"
+          cp ios/qa/operational-alerts-main.swift "$RUNNER_TEMP/tars-alert-test/main.swift"
+          swiftc ios/Sources/OperationalAlerts.swift "$RUNNER_TEMP/tars-alert-test/main.swift" -o "$RUNNER_TEMP/tars-alert-test/check"
+          "$RUNNER_TEMP/tars-alert-test/check"
       - name: Prepare Xcode project
         run: |
           set -euo pipefail
@@ -51,12 +62,22 @@ jobs:
           app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
           test -f "$app/TARS"
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.pos.ios
-          lipo -archs "$app/TARS" | grep -w arm64
+          expected_build="$(awk -F '"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)"
+          test -n "$expected_build"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist" | grep -Fx "$expected_build"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.0.0
+          test "$(lipo -archs "$app/TARS")" = arm64
+          if codesign -dv "$app" 2>/dev/null; then
+            echo "La app de distribución para SideStore debe estar sin firma"
+            exit 1
+          fi
           (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-POS-iOS-1.0.0-unsigned.ipa" Payload)
           unzip -t out/TARS-POS-iOS-1.0.0-unsigned.ipa
+          unzip -Z1 out/TARS-POS-iOS-1.0.0-unsigned.ipa | grep -Fx Payload/TARS.app/Info.plist
           shasum -a 256 out/*.ipa > out/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: TARS-POS-iOS-${{ github.sha }}
           path: out/
           if-no-files-found: error
+          retention-days: 90

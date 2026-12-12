@@ -21,7 +21,7 @@ struct Root: View {
         .tint(TarsTheme.accent)
         .preferredColorScheme(.dark)
         .toolbarBackground(TarsTheme.surface,for:.tabBar)
-        .task(id:phase){guard phase == .active else{return};while !Task.isCancelled {await pos.refresh();try? await Task.sleep(nanoseconds:5_000_000_000)}}
+        .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)"){if phase == .active{await pos.poll()}}
         .alert("TARS POS",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
     }
 }
@@ -189,7 +189,7 @@ struct SalesSummary:View{
         let key=dayKey,mode=pos.mode,host=pos.host
         report=[:];reportError=""
         do{
-            let result=try await pos.request("dashboard",nil,[.init(name:"view",value:"report"),.init(name:"day",value:key),.init(name:"limit",value:"1")])
+            let result=try await pos.request("dashboard",nil,[.init(name:"view",value:"day"),.init(name:"day",value:key),.init(name:"limit",value:"1")])
             guard !Task.isCancelled,key==dayKey,mode==pos.mode,host==pos.host else{return}
             let data=result.obj("report")
             guard data.str("day")==key else{throw APIError(message:"Informe no disponible")}
@@ -581,6 +581,10 @@ struct Settings:View{
             NavigationLink("Personal y cargos"){StaffSettings()}
             NavigationLink("Menú y datos de transferencia"){MenuSettings()}
             NavigationLink("Aviso de emergencia"){EmergencySettings()}
+        }
+        Section("Notificaciones"){
+            Toggle("Avisos con TARS POS abierto",isOn:Binding(get:{pos.alertsEnabled},set:{value in Task{await pos.setAlerts(value)}}))
+            Text("Avisos genéricos en modo Real. Con la app suspendida, usa el aviso de emergencia de WhatsApp autorizado.").font(.footnote)
         }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}

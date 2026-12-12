@@ -2,6 +2,7 @@ import Foundation
 import Security
 import CryptoKit
 import SwiftUI
+import Network
 
 typealias JSON = [String: Any]
 extension Dictionary where Key == String, Value == Any {
@@ -62,6 +63,53 @@ enum Vault {
     @Published var orders: [JSON] = []
     @Published var chats: [JSON] = []
     @Published var notice = ""
+    @Published private(set) var networkChange = UUID()
+    @Published private(set) var networkAvailable = true
+    @Published private(set) var alertsEnabled = UserDefaults.standard.bool(forKey:"operationalAlerts")
+    private let monitor = NWPathMonitor()
+    private let notifications = LocalNotifications()
+    private var alertBaseline: OperationalSnapshot?
+    private var inboxLoaded = false
+    private var observedMessages: [String: Set<String>] = [:]
+
+    func setAlerts(_ enabled: Bool) async {
+        let granted = enabled ? await notifications.optIn() : false
+        alertsEnabled = granted
+        UserDefaults.standard.set(granted, forKey:"operationalAlerts")
+        if enabled && !granted { notice = "Activa los avisos de TARS POS en Ajustes de iOS." }
+    }
+
+    private func markDisconnected(_ reason: String) {
+        if connected && mode == "real" && alertsEnabled { notifications.deliver([.disconnected]) }
+        connected = false
+        cachedOrigin = nil
+        connectionStatus = reason
+    }
+
+    private func observeInbox(_ conversations: [JSON], online: Bool) {
+        guard mode == "real" else { return }
+        var orders = Set<String>(), messages = Set<String>(), attention = Set<String>(), transfers = Set<String>()
+        var currentMessages: [String: Set<String>] = [:]
+        for chat in conversations {
+            let id = chat.str("id")
+            let draft = chat.obj("draftOrder"), order = chat.obj("activeOrder")
+            for row in [draft, order] where !row.str("id").isEmpty { orders.insert(row.str("id")) }
+            if chat.str("assigned") == "customer" && !id.isEmpty { attention.insert(id) }
+            if draft.str("stage") == "verify_transfer" { transfers.insert(draft.str("id")) }
+            if order.obj("locationChange").str("state") == "extra_review" { transfers.insert(order.str("id")) }
+            let incoming = Set(chat.rows("messages").filter { $0.str("direction") == "in" }.map { $0.str("id") }.filter { !$0.isEmpty })
+            currentMessages[id] = incoming
+            if let previous = observedMessages[id], !incoming.subtracting(previous).isEmpty { messages.insert(id) }
+        }
+        let snapshot = OperationalSnapshot(orders: orders, messages: [], attention: attention, transfers: transfers, online: online)
+        if let previous = alertBaseline, alertsEnabled {
+            var alerts = snapshot.changes(since: previous)
+            if !messages.isEmpty { alerts.append(.message) }
+            notifications.deliver(alerts)
+        }
+        alertBaseline = snapshot
+        observedMessages = currentMessages
+    }
     @Published private(set) var pendingSale: PendingSale?
     @Published private(set) var recoveryError = ""
     private var saleIdentity:String {
@@ -75,6 +123,15 @@ enum Vault {
         if AccessProfile.origin(host)==host{
             accessProfile=Vault.loadAccess(host);token=accessProfile?.apiKey ?? ""
         }else{token=Vault.load(remote:Self.validRegistry(host))}
+        monitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.networkAvailable = path.status == .satisfied
+                if !self.networkAvailable { self.markDisconnected("Sin conexión de red") }
+                self.networkChange = UUID()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label:"com.tars.pos.network"))
         do{pendingSale=try PendingSale.load()}
         catch{recoveryError="No se pudo leer la recuperación local. No registres otra venta hasta revisar el historial."}
     }
@@ -90,7 +147,13 @@ enum Vault {
         do{try PendingSale.clear();pendingSale=nil;return true}
         catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
     }
-    @Published var filter = "active"
+    @Published var filter = "active" {
+        didSet {
+            guard oldValue != filter else { return }
+            orders = []
+            nextOffset = nil
+        }
+    }
     @Published var nextOffset: Int? = nil
     private var token = ""
     private var accessProfile:AccessProfile?
@@ -146,7 +209,10 @@ enum Vault {
     static func validHost(_ host: String) -> Bool {
         let parts=host.split(separator:".",omittingEmptySubsequences:false)
         guard parts.count==4 else{return false}
-        let v=parts.compactMap{Int($0)}
+        let v=parts.compactMap { part -> Int? in
+            guard let octet = Int(part), String(octet) == part else { return nil }
+            return octet
+        }
         return v.count==4 && v.allSatisfy{(0...255).contains($0)} && v[0]==100 && (64...127).contains(v[1])
     }
     func configure(_ host:String,_ key:String) throws {
@@ -164,7 +230,7 @@ enum Vault {
         try Vault.saveAccess(profile);accessProfile=profile;self.host=origin;token=profile.apiKey
         UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
-    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil}
+    func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil;alertBaseline=nil;observedMessages=[:];inboxLoaded=false}
     func switchMode(_ value:String) {guard !busy,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
     func disconnect(){guard !busy else{return};if secureCommercial{Vault.clearAccess();accessProfile=nil}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}
     func request(_ path:String, _ body:JSON?=nil, _ extra:[URLQueryItem]=[]) async throws -> JSON {
@@ -186,37 +252,90 @@ enum Vault {
         if secureCommercial,let profile=accessProfile,profile.origin==host{req.setValue(profile.clientID,forHTTPHeaderField:"CF-Access-Client-Id");req.setValue(profile.clientSecret,forHTTPHeaderField:"CF-Access-Client-Secret")}
         if let body=body {req.httpMethod="POST";req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.httpBody=try JSONSerialization.data(withJSONObject:body)}
         let data:Data,response:URLResponse
-        do {(data,response)=try await session.data(for:req)}catch{if g==generation{cachedOrigin=nil;connected=false};throw error}
-        guard g==generation else{throw CancellationError()}
+        do { (data,response) = try await session.data(for:req) }
+        catch {
+            if g == generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+            throw error
+        }
+        guard g==generation,!Task.isCancelled else{throw CancellationError()}
         guard let response=response as? HTTPURLResponse else{throw APIError(message:"Respuesta inválida")}
-        if secureCommercial && [302,303,307,308,401,403].contains(response.statusCode){throw APIError(message:"Acceso rechazado · revisa la política Access y la clave individual")}
+        if (300..<400).contains(response.statusCode) {
+            let reason = secureCommercial ? "Redirección bloqueada · revisa Cloudflare Access" : "Redirección bloqueada"
+            markDisconnected(reason)
+            throw APIError(message:reason)
+        }
+        if response.statusCode == 401 || (secureCommercial && response.statusCode == 403) {
+            let reason = secureCommercial ? "Acceso rechazado · revisa Access y la clave individual" : "Clave incorrecta o revocada"
+            markDisconnected(reason)
+            alertBaseline = nil
+            observedMessages = [:]
+            dashboard = [:]; orders = []; chats = []; nextOffset = nil; inboxLoaded = false
+            throw APIError(message:reason)
+        }
         guard data.count<=5*1024*1024,let result=try JSONSerialization.jsonObject(with:data) as? JSON else {throw APIError(message:"Respuesta inválida")}
         guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"))}
         return result
     }
+    func poll() async {
+        guard networkAvailable else { return }
+        var delay: UInt64 = 5
+        while !Task.isCancelled {
+            await refresh()
+            do { try await Task.sleep(nanoseconds:delay * 1_000_000_000) }
+            catch { return }
+            delay = connected ? 5 : min(delay * 2, 30)
+        }
+    }
+
     func refresh() async {
-        guard !busy,!refreshing,!host.isEmpty,!token.isEmpty else{return}
+        guard networkAvailable,!Task.isCancelled,!busy,!refreshing,!host.isEmpty,!token.isEmpty else{return}
         refreshing=true;defer{refreshing=false}
-        let g=generation, f=filter
-        do {
-            let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50")])
-            if secureCommercial && (d.str("deployment") != "commercial" || d.flag("test") != (mode=="test")){throw APIError(message:"Identidad comercial o entorno incorrecto")}
-            let i=try await request("inbox")
-            guard g==generation,f==filter,!busy else{return}
-            lastConnected=Date();dashboard=d;orders=d.rows("orders");nextOffset=d["nextOffset"] as? Int;chats=i.rows("conversations");connected=true;connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":"Servidor privado conectado"
-        } catch is CancellationError {} catch {if g==generation{connected=false;cachedOrigin=nil;connectionStatus=error.localizedDescription}}
+        let g=generation
+        repeat {
+            let f=filter
+            do {
+                let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50")])
+                let deployment = remote ? "isolated-demo" : "commercial"
+                guard d.str("deployment") == deployment, d["test"] is Bool, d.flag("test") == (mode=="test") else {
+                    throw APIError(message:"Identidad del servidor o entorno incorrecto")
+                }
+                guard g==generation,!busy else{return}
+                if f != filter { continue }
+                let firstPage = d.rows("orders")
+                let ids = firstPage.map { $0.str("id") }
+                if orders.count <= firstPage.count || Array(orders.prefix(firstPage.count)).map({ $0.str("id") }) != ids || d["nextOffset"] is NSNull {
+                    orders=firstPage
+                    nextOffset=d["nextOffset"] as? Int
+                } else {
+                    orders=firstPage + orders.dropFirst(firstPage.count)
+                }
+                lastConnected=Date();dashboard=d;connected=true
+                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":"Servidor privado conectado"
+                if !remote && (mode == "real" || !inboxLoaded) {
+                    let i=try await request("inbox")
+                    guard g==generation,!busy else{return}
+                    chats=i.rows("conversations");inboxLoaded=true
+                    observeInbox(chats,online:i.flag("online"))
+                }
+                if f == filter { return }
+            } catch is CancellationError { return }
+            catch {
+                if g==generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+                return
+            }
+        } while !Task.isCancelled && g==generation && !busy
     }
     func searchServer() async {
         guard !busy,!refreshing else{return}
         cachedOrigin=nil;cachedUntil = .distantPast;await refresh()
     }
     func more() async {
-        guard let offset=nextOffset,!busy else{return};busy=true;defer{busy=false}
-        do {let d=try await request("dashboard",nil,[.init(name:"filter",value:filter),.init(name:"view",value:"history"),.init(name:"limit",value:"50"),.init(name:"offset",value:String(offset))]);orders += d.rows("orders").filter{n in !orders.contains{$0.str("id")==n.str("id")}};nextOffset=d["nextOffset"] as? Int}
+        guard let offset=nextOffset,connected,!busy else{return};let f=filter;busy=true;defer{busy=false}
+        do {let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50"),.init(name:"offset",value:String(offset))]);guard f==filter else{return};orders += d.rows("orders").filter{n in !orders.contains{$0.str("id")==n.str("id")}};nextOffset=d["nextOffset"] as? Int}
         catch {notice=error.localizedDescription}
     }
     @discardableResult func send(_ path:String,_ body:JSON) async -> Bool {
-        guard !busy else{return false};busy=true
+        guard connected,!busy else{return false};busy=true
         do {let result=try await request(path,body);notice=result.str("message","Guardado");busy=false;await refresh();return true}
         catch {notice=error.localizedDescription+" · Comprueba el estado antes de repetir.";busy=false;return false}
     }
