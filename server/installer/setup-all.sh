@@ -47,7 +47,7 @@ step '4/6 Impresora y supervisor'
 if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi
 # Source in a child shell without inherited nounset/errexit; runit may already be up.
-bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' || true
+bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 9>&- || true
 for i in $(seq 1 25);do if sv status "$name" >/dev/null 2>&1;then break;fi;sleep 1;done
 run start
 for i in $(seq 1 30);do
@@ -65,7 +65,7 @@ JS
 fi
 node - "$keyfile" <<'JS'
 const key=require('fs').readFileSync(process.argv[2],'utf8');
-(async()=>{const r=await fetch('http://127.0.0.1:8766/api/dashboard?mode=test',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(5000)});const d=await r.json();if(!r.ok||d.deployment!=='commercial'||!Number.isInteger(d.catalogRevision))throw Error('API incompatible o clave revocada');console.log('API autenticada. Productos activos: '+d.products.filter(p=>p.active!==false).length);})().catch(e=>{console.error(e.message);process.exitCode=1});
+(async()=>{const r=await fetch('http://127.0.0.1:8766/api/dashboard?mode=test',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(5000)});const d=await r.json();if(!r.ok||d.deployment!=='commercial'||!Number.isInteger(d.catalogRevision))throw Error('API incompatible o clave revocada');console.log('API autenticada. Productos activos: '+d.products.filter(p=>p.active!==false).length);let connected=false;for(let i=0;i<25;i++){const h=await fetch('http://127.0.0.1:8766/api/session-health?mode=real',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(3000)}).then(x=>x.json());if(['connected_unverified','receiving','degraded'].includes(h.state)){connected=h.state!=='degraded';break;}await new Promise(r=>setTimeout(r,1000));}console.log(connected?'WhatsApp conectado; falta prueba de mensaje real.':'WhatsApp aún no confirmado. Revisa el estado antes de activar el bot.');})().catch(e=>{console.error(e.message);process.exitCode=1});
 JS
 if [[ ! -f "$HOME/.termux/boot/tars-installer" ]];then run boot;fi
 echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'

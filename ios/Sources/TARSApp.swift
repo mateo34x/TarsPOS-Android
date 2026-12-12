@@ -433,7 +433,7 @@ struct Assisted:View {
     var body:some View{
         NavigationStack{Form{Quantities(products:pos.dashboard.rows("products"),quantities:$q);TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);Picker("Entrega",selection:$delivery){Text("Recoger").tag("pickup");Text("Domicilio").tag("delivery")};if delivery=="delivery"{TextField("Dirección",text:$address);Text("TARS solicitará ubicación y cotizará antes de confirmar.")};Picker("Pago",selection:$payment){Text("Efectivo").tag("cash");Text("Transferencia").tag("transfer")}
             Button("Enviar solicitud"){Task{if await pos.send("inbox",["action":"takeOrder","id":chat.str("id"),"orderId":draft.str("id"),"expected":draft.str("stage"),"revision":draft.num("stateRevision"),"items":selectedItems(q),"name":name,"phone":phone,"address":address,"delivery":delivery,"fee":0,"payment":payment,"requestId":requestId,"additional":!chat.obj("activeOrder").isEmpty]){dismiss()}}}.disabled(pos.busy||q.allSatisfy{$0==0}||name.isEmpty||phone.isEmpty||(delivery=="delivery"&&address.isEmpty))
-        }.navigationTitle("Tomar pedido").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{name=draft.str("name",chat.str("name"));phone=draft.str("phone");address=draft.str("address");delivery=draft.str("delivery","pickup");payment=draft.str("payment","cash");for item in draft.rows("items"){if let i=pos.dashboard.rows("products").firstIndex(where:{$0.str("name")==item.str("name")}),i<512,(pos.dashboard.rows("products")[i]["active"] as? Bool ?? true){q[i]=min(30,max(0,item.num("qty")))}}}}
+        }.navigationTitle("Tomar pedido").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{name=draft.str("name",chat.str("name"));phone=draft.str("phone");address=draft.str("address");delivery=draft.str("delivery","pickup");payment=draft.str("payment","cash");for item in draft.rows("items"){if let i=pos.dashboard.rows("products").indices.first(where:{index in item["index"] != nil ? index==item.num("index") : pos.dashboard.rows("products")[index].str("name")==item.str("name")}),i<512,(pos.dashboard.rows("products")[i]["active"] as? Bool ?? true){q[i]=min(30,max(0,item.num("qty")))}}}}
     }
 }
 struct LocationControls:View {
@@ -524,7 +524,7 @@ struct Cashier:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
                 Text("Productos").font(.title2.bold())
                 Button("Vaciar selección"){q=Array(repeating:0,count:512);cash="";bytes=nil;photo=nil;verified=false}.disabled(locked)
-                if products.isEmpty{EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Añade productos desde Ajustes → Productos.")}
+                if !products.contains(where:{$0["active"] as? Bool ?? true}){EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Añade productos desde Ajustes → Productos.")}
                 ForEach(Array(products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}),id:\.self){i in
                     Panel{HStack(spacing:12){
                         Image(systemName:"takeoutbag.and.cup.and.straw.fill").font(.title2).foregroundStyle(TarsTheme.accent).frame(width:44,height:44).background(TarsTheme.accent.opacity(0.10),in:RoundedRectangle(cornerRadius:12))

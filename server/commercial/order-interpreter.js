@@ -67,13 +67,16 @@ function address(text) {
 }
 
 function productParser(catalog) {
-  const names=new Map();
+  const names=new Map(),ambiguous=new Set();
+  const dynamic=catalog.some(p=>typeof p.active==='boolean');
+  const add=(name,i)=>{if(names.has(name)&&names.get(name)!==i)ambiguous.add(name);else names.set(name,i);};
   for(const [i,product] of catalog.entries()){
     if(product.active===false)continue;
     for(const value of [product.word,product.name].filter(Boolean)){
       const name=normalize(value);
-      names.set(name,i);
-      names.set(name.endsWith('l')?name+'es':name+'s',i);
+      add(name,i);
+      add(name.endsWith('l')?name+'es':name+'s',i);
+      if(dynamic)continue;
       if(name==='media')for(const alias of ['mediana','medianas','mediano','medianos'])names.set(alias,i);
       if(name==='personal')for(const alias of ['persnal','pers','personalito','personalitos'])names.set(alias,i);
       if(name==='media')for(const alias of ['med','medita'])names.set(alias,i);
@@ -88,13 +91,14 @@ function productParser(catalog) {
     const text=intentPhrase(input).replace(/[.,]/g,' ').replace(/\b(\d{1,2})x(?=\s|[a-z])/g,'$1 x ').replace(/\b(\d{1,2})(?=pers\b|med\b|gde\b)/g,'$1 ').replace(/\s+/g,' ').trim();
     if(!text||/[?¿]/.test(String(input))||/\b(?:sin|quitar|precio|cuesta|cuanto|o|mitad|no)\b/.test(text))return null;
     const candidate=text.replace(/\b(?:hola|buenas|quiero|quisiera|deseo|necesito|me gustaria|me regalas|me regala|me da|me das|me vende|me vendes|deme|dame|pedir|comprar|mejor|cambia(?:r)?|agrega(?:r)?|agregame|anade|suma|adiciona|por favor|porfa|gracias|de arroz paisa|de arroz chino|para llevar|porcion|tamano)\b/g,' ').replace(/\s+/g,' ').trim();
-    const counts=new Map();
+    const counts=new Map();let conflict=false;
     const rest=candidate.replace(pattern,(_,q,product)=>{
+      if(ambiguous.has(product)){conflict=true;return ' ';}
       const i=names.get(product);
       counts.set(i,(counts.get(i)||0)+(q?(quantities.get(q)??Number(q)):1));
       return ' ';
     });
-    if(!counts.size||rest.replace(/\by\b/g,'').trim()||[...counts.values()].some(q=>q<1||q>30))return null;
+    if(conflict||!counts.size||rest.replace(/\by\b/g,'').trim()||[...counts.values()].some(q=>q<1||q>30))return null;
     return [...counts].sort(([a],[b])=>a-b).map(([i,q])=>({i,q}));
   };
 }
