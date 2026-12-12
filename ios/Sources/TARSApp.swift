@@ -604,6 +604,10 @@ struct Settings:View{
     @State private var connectionKind="legacy"
     @State private var fingerprint=""
     var body:some View{Form{
+        Section("Instalador"){
+            NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
+            Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
+        }
         Section("TARS AutoConnect / servidor privado"){
             Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("Cloudflare Private").tag("private")}.disabled(pos.busy)
             TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()

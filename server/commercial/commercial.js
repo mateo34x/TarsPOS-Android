@@ -12,8 +12,9 @@ const {analyzeOrder,deliveryType,conversationalIntent}=require('./order-interpre
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
-const PRODUCTS = [{name:'Arroz paisa personal',price:22000,word:'personal'}, {name:'Arroz paisa media',price:40000,word:'media'}, {name:'Arroz paisa grande',price:58000,word:'grande'}];
-const ADDRESS='Carrera 5 con calle 137, esquina, barrio Ceiba Norte';
+const BUSINESS=process.env.TARS_BUSINESS_NAME||'PAICHIN — Arroz Chino y Paisa';
+const PRODUCTS = ['personal','media','grande'].map((word,i)=>({name:'Arroz paisa '+word,price:process.env.TARS_INSTALLER==='1'?Number(process.env['TARS_PRICE_'+i]):[22000,40000,58000][i],word}));
+const ADDRESS=process.env.TARS_BUSINESS_ADDRESS||'Carrera 5 con calle 137, esquina, barrio Ceiba Norte';
 const cop = n => '$'+Number(n).toLocaleString('es-CO');
 const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,' ').slice(0,240);
@@ -21,7 +22,7 @@ const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const menu = '🍚 *Nuestro menú*\n'+PRODUCTS.map((product,i)=>
  '• '+product.name+' ('+['1–2','3–4','5–6'][i]+' personas): '+cop(product.price)).join('\n')+
  '\n\nCuéntanos qué tamaño y cantidad deseas. Ej.: dos personales y una media.';
-const welcome = '¡Hola! 👋 Bienvenido a *PAICHIN — Arroz Chino y Paisa*.\n¡Qué gusto atenderte!\n\n'+menu;
+const welcome = '¡Hola! 👋 Bienvenido a *'+BUSINESS+'*.\n¡Qué gusto atenderte!\n\n'+menu;
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
 const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
@@ -91,9 +92,9 @@ function receipt(o,copy=false,correction=false){
   cmd(29,33,0);
   const logo=path.join(__dirname,'pos-logo.bin');
   if(fs.existsSync(logo)){bold(false);parts.push(fs.readFileSync(logo));cmd(27,50);}
-  else{cmd(29,33,17);line('ARROZ PAISA');cmd(29,33,0);}
+  else{cmd(29,33,17);line(process.env.TARS_BUSINESS_NAME?safe(BUSINESS).slice(0,30):'ARROZ PAISA');cmd(29,33,0);}
   align(1);bold(false);cmd(27,50);
-  line('CR5-CLL 137 CEIBA NORTE');
+  for(const part of wrap(process.env.TARS_BUSINESS_ADDRESS||'CR5-CLL 137 CEIBA NORTE',41))line(part);
   const phone=process.env.POS_PUBLIC_PHONE;
   if(/^\d{8,15}$/.test(phone||''))line('WhatsApp: '+phone);
   align(0);
@@ -238,8 +239,8 @@ async function printer(bytes) {
   const e=process.env;
   const key=e.POS_GEOAPIFY_API_KEY?.trim();
   if(!key) return null;
-  const lat=Number(e.POS_ORIGIN_LAT ?? '4.4459026');
-  const lng=Number(e.POS_ORIGIN_LNG ?? '-75.1499448');
+  const lat=Number(e.POS_ORIGIN_LAT ?? (e.TARS_INSTALLER==='1'?'NaN':'4.4459026'));
+  const lng=Number(e.POS_ORIGIN_LNG ?? (e.TARS_INSTALLER==='1'?'NaN':'-75.1499448'));
   const base=Number(e.POS_DELIVERY_BASE ?? '3500');
   const inc=Number(e.POS_DELIVERY_INCLUDED_KM ?? '2');
   const per=Number(e.POS_DELIVERY_PER_KM ?? '1000');
@@ -431,7 +432,7 @@ async function groupHandle(m,s,body){
   else if(t==='10'){await say(allowed().map(x=>x.split('@')[0]+' · '+role(x)).join('\n')||'No hay personal registrado.');}
   else if(t==='4'){const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'});const today=fmt.format(Date.now());const orders=Object.values(db.orders).filter(o=>!o.test&&o.stage==='confirmed'&&o.confirmedAt&&fmt.format(o.confirmedAt)===today&&(o.payment!=='transfer'||o.verified));await say(`Ventas registradas hoy (incluye efectivo por cobrar): ${orders.length}\nTotal: ${cop(orders.reduce((n,o)=>n+total(o),0))}`);}
   else if(t==='5')await control(s,j,`Domicilios: ${deliveryMode()}\n1. Manual\n2. Automático (Geoapify)\nResponde citando este mensaje.`,{kind:'mode'});
-  else if(t==='7')await control(s,j,`PAICHIN · ${ADDRESS}\nWhatsApp: 3174062525\nAtención: ${db.enabled?'activa':'inactiva'}\n1. Activar atención\n2. Desactivar atención\nResponde citando este mensaje.`,{kind:'business'});else await say('Opción no válida. Cita el menú y responde del 1 al 7.');return true;
+  else if(t==='7')await control(s,j,`${BUSINESS} · ${ADDRESS}\nWhatsApp: ${process.env.POS_PUBLIC_PHONE||'No configurado'}\nAtención: ${db.enabled?'activa':'inactiva'}\n1. Activar atención\n2. Desactivar atención\nResponde citando este mensaje.`,{kind:'business'});else await say('Opción no válida. Cita el menú y responde del 1 al 7.');return true;
  }
  if(c.kind==='mode'){if(!['1','2'].includes(t)){await say('Elige 1 o 2.');return true;}if(t==='2'&&!process.env.POS_GEOAPIFY_API_KEY?.trim()){await say('Falta la clave de Geoapify.');return true;}db.deliveryMode=t==='2'?'auto':'manual';save();await say('Domicilios: '+deliveryMode());return true;}
  if(c.kind==='business'){if(!['1','2'].includes(t)){await say('Elige 1 o 2.');return true;}db.enabled=t==='1';save();await say('Atención: '+(db.enabled?'activa':'inactiva'));return true;}
@@ -890,7 +891,7 @@ async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finis
  humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
 async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)return false;h.at=Date.now();inboxLog(h,"in",body||"[Archivo multimedia]",m.key?.id);save();if(db.adminGroup){await control(s,db.adminGroup,`💬 ${draftStore.get(h.order)?.test?'[PRUEBA] ':''}Cliente #${h.order}\n${body||'[Archivo multimedia: consultar chat original]'}\n${h.by==='customer'?'Cita con Sí para atender.':'Cita para responder o escribe Finalizar.'}`,{kind:'human',order:h.order,token:h.token});}return true;}
 function stagePrompt(o){if(!o)return menu;if(draftStore.isDraft(o))return draftFlow.prompt(o);switch(o.stage){case 'items':return menu;case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu;}}
-const CLOSED_DEFAULT='¡Hola! 😊 Gracias por comunicarte con PAICHIN.\n\nHoy no tendremos servicio. Agradecemos tu comprensión y esperamos atenderte pronto. ❤️';
+const CLOSED_DEFAULT='¡Hola! 😊 Gracias por comunicarte con '+BUSINESS+'.\n\nHoy no tendremos servicio. Agradecemos tu comprensión y esperamos atenderte pronto. ❤️';
 function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||CLOSED_DEFAULT};}
 let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remoteJid;if(!chat)return false;if(chat.endsWith('@g.us'))return groupHandle(m,s,body);if(!(/@(?:s\.whatsapp\.net|lid)$/.test(chat)))return false;let own=!!m.key.fromMe;let selfIds=[s.user?.id,s.user?.lid].map(jidNorm).filter(Boolean);let self=[chat,m.key.remoteJidAlt].map(jidNorm).some(j=>selfIds.includes(j));const alias=inboundAlias(m.key,chat);
 const matches=own?[]:draftStore.all().filter(o=>sameCustomer(o,chat,alias));

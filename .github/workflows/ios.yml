@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [ios-v100]
+    branches: [installer-v100]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
@@ -23,6 +23,9 @@ jobs:
           bash -n server/termux/install-private.sh
           node --check server/termux/private-tls.cjs
           bash ios/qa/private-tls-test.sh
+          bash -n server/installer/install.sh
+          node --check server/installer/runtime.cjs
+          node --test server/installer/test.cjs
   build:
     needs: termux
     runs-on: macos-15
@@ -72,7 +75,7 @@ jobs:
           cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
           app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
           test -f "$app/TARS"
-          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.pos.ios
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.pos.ios.installer
           expected_build="$(awk -F '"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)"
           test -n "$expected_build"
           actual_build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")"

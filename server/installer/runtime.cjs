@@ -1,0 +1,98 @@
+'use strict';
+// Independent POS process. No legacy sticker plugins, copied sessions or existing business data.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=__dirname, config=require('./config.cjs');
+const business=config.read(root);config.apply(business);
+const auth=path.join(root,'baileys_auth_info'),pair=process.argv.includes('--pair'),check=process.argv.includes('--check');
+const pino=require('pino');
+const {decision,delayFor}=require('./reconnect-policy');
+const health=require('./session-guard').createSessionGuard();
+const {openAuth}=require('./auth-store');
+const {createPOS,startUsbMonitor}=require('./commercial');
+const {start}=require('./app-api');
+const {inspect}=require('./recovery-store');
+let lib,sock,server,timer,heartbeat,stopping=false,online=false,attempt=0,queue=Promise.resolve(),saved=Promise.resolve(),generation=0;
+const sent=new Set(),seen=new Set();
+const remember=(set,id)=>{if(!id)return;set.add(id);if(set.size>2000)set.delete(set.values().next().value);};
+const logger=pino({level:'silent',hooks:{logMethod(args){health.error(args[0]?.err?.message||args[0]?.error?.message||'');}}});
+function flushExit(code,msg){if(stopping)return;stopping=true;online=false;clearTimeout(timer);clearInterval(heartbeat);try{sock?.end();}catch{}try{server?.close();}catch{}console.log(msg);void Promise.race([Promise.allSettled([saved,queue]),new Promise(r=>setTimeout(r,5000))]).then(()=>process.exit(code));}
+process.on('SIGTERM',()=>flushExit(0,'Servicio detenido. Datos conservados.'));
+process.on('SIGINT',()=>flushExit(pair?1:0,'Proceso detenido. Datos conservados.'));
+process.on('uncaughtException',()=>flushExit(75,'Error fatal; revisar servicio.'));
+process.on('unhandledRejection',()=>flushExit(75,'Operación interrumpida; revisar servicio.'));
+async function proof(message,s,limit){
+ const media=message.message?.ephemeralMessage?.message||message.message||{};
+ const meta=media.imageMessage||media.documentMessage||media.documentWithCaptionMessage?.message?.documentMessage;
+ if(Number(meta?.fileLength)>limit)throw Error('Comprobante demasiado grande');
+ let stream,timeout,expired=false;
+ const run=async()=>{stream=await lib.downloadMediaMessage(message,'stream',{options:{timeout:12000}});if(expired){stream.destroy?.();throw Error('Tiempo agotado');}const chunks=[];let size=0;try{for await(const c of stream){size+=c.length;if(size>limit)throw Error('Comprobante demasiado grande');chunks.push(c);}return Buffer.concat(chunks,size);}finally{stream.destroy?.();}};
+ try{return await Promise.race([run(),new Promise((_,reject)=>{timeout=setTimeout(()=>{expired=true;stream?.destroy?.();reject(Error('Tiempo agotado'));},15000);})]);}finally{clearTimeout(timeout);}
+}
+let commercial;
+function getSocket(){return online&&!stopping?sock:undefined;}
+function reconnect(code){if(stopping)return;const wait=decision(code)==='restart'?1500:delayFor(attempt++);if(pair&&attempt>5)return flushExit(78,'Vinculación no completada; conserva los archivos y revisa Dispositivos vinculados.');timer=setTimeout(()=>void connect(),wait);}
+async function connect(){
+ if(stopping)return;
+ const g=++generation;
+ try{
+  const store=await openAuth(auth,lib);const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
+  if(!pair&&!linked())return flushExit(78,'Sesión no vinculada. Ejecuta el asistente pair.');
+  const current=lib.default({auth:{creds:store.state.creds,keys:lib.makeCacheableSignalKeyStore(store.state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,markOnlineOnConnect:true,syncFullHistory:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,keepAliveIntervalMs:20000,getMessage:async()=>undefined});
+  sock=current;
+  const send=current.sendMessage.bind(current);
+  current.sendMessage=async(...args)=>{const r=await send(...args);remember(sent,r?.key?.id);health.outgoing();return r;};
+  let requested=false;
+  current.ev.on('creds.update',()=>{if(g!==generation||stopping)return;saved=saved.then(()=>store.saveCreds()).catch(()=>flushExit(78,'No fue posible guardar credenciales; detener y revisar.'));});
+  current.ev.on('connection.update',u=>{
+   if(g!==generation||stopping)return;
+   if(u.qr&&!pair)return flushExit(78,'La sesión requiere revisión manual.');
+   if(u.qr&&pair&&!linked()&&!requested){
+    requested=true;
+    void current.requestPairingCode(business.phone).then(code=>console.log('Código de vinculación (solo local): '+code)).catch(()=>flushExit(78,'No se pudo generar código. Revisa el número internacional y conexión.'));
+   }
+   if(u.connection==='open'){
+    online=true;attempt=0;health.open();
+    if(pair){void saved.then(async()=>{await store.saveCreds();await store.flush();if(!linked())throw Error('unlinked');flushExit(0,'VINCULACION COMPLETADA. Comprueba el dispositivo en WhatsApp.');}).catch(()=>flushExit(78,'No se confirmó el guardado de la vinculación.'));return;}
+    console.log('WhatsApp conectado. Recepción pendiente de verificar.');
+   }
+   if(u.connection==='close'){
+    online=false;sock=undefined;generation++;
+    const code=u.lastDisconnect?.error?.output?.statusCode??u.lastDisconnect?.error?.statusCode;
+    const terminal=decision(code)==='stop';health.close({requiresPairing:terminal});
+    if(terminal)return flushExit(78,'WhatsApp requiere intervención manual; credenciales conservadas.');
+    void saved.then(()=>store.flush()).then(()=>reconnect(code)).catch(()=>flushExit(78,'No se confirmó la persistencia de la sesión.'));
+   }
+  });
+  if(!pair)current.ev.on('messages.upsert',({type,messages})=>{
+   if(type!=='notify'||g!==generation||!online)return;
+   queue=queue.then(async()=>{for(const m of messages||[]){
+    if(g!==generation||!getSocket())break;
+    if(!m?.message||!m.key?.remoteJid||m.message.protocolMessage)continue;
+    const stamp=Number(m.messageTimestamp),age=Date.now()/1000-stamp;
+    if(!Number.isFinite(stamp)||age>600||age< -120)continue;
+    if(age<120)health.incoming();
+    const id=m.key.id?m.key.remoteJid+'|'+m.key.id:null;
+    if((m.key.fromMe&&sent.has(m.key.id))||(id&&seen.has(id)))continue;
+    remember(seen,id);
+    const body=m.message.conversation||m.message.extendedTextMessage?.text||'';
+    if(await commercial.handle(m,current,body,()=>m.key.fromMe&&sent.has(m.key.id)))continue;
+    const self=[current.user?.id,current.user?.lid].filter(Boolean).map(x=>x.replace(/:\d+@/,'@'));
+    if(m.key.fromMe&&self.includes(m.key.remoteJid.replace(/:\d+@/,'@'))&&['!ping','!estado'].includes(body.trim().toLowerCase()))await current.sendMessage(m.key.remoteJid,{text:'TARS POS · '+(body.trim().toLowerCase()==='!ping'?'Pong':health.snapshot().state)});
+   }}).catch(()=>console.error('Error procesando mensaje; revisar historial antes de repetir.'));
+  });
+ }catch(e){console.error('No fue posible abrir WhatsApp. Revisa instalación y red.');reconnect(undefined);}
+}
+(async()=>{
+ assert.equal(inspect(path.join(root,'data-pos','orders.json')).primary.valid,true,'Base inválida');
+ lib=await import('@whiskeysockets/baileys');
+ assert.equal(typeof lib.default,'function');
+ if(check){console.log('CONFIGURACION Y MODULOS OK');return;}
+ if(pair){if(fs.existsSync(path.join(auth,'creds.json'))){const old=await openAuth(auth,lib);if(old.state.creds.registered||old.state.creds.account)throw Error('Sesión ya vinculada; no se reemplaza.');}setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();await connect();return;}
+ if(!fs.existsSync(path.join(auth,'creds.json')))throw Error('Sesión no vinculada');
+ commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',sessionHealth:()=>health.snapshot()});
+ server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
+ server.on('listening',()=>console.log('API local 127.0.0.1:8766'));
+ if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor();
+ heartbeat=setInterval(()=>{if(getSocket())void commercial.tick(sock,getSocket).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
+ await connect();
+})().catch(e=>flushExit(78,'Instalación incompleta: '+String(e.message).slice(0,180)));

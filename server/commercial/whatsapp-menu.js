@@ -4,9 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {atomic} = require('./recovery-store');
 
+const business=process.env.TARS_BUSINESS_NAME||'Arroz Paichin';
+const address=process.env.TARS_BUSINESS_ADDRESS||'El Salado';
 const details = fields => [
-  'Hola, somos Arroz Paichin, La Variedad Del Arroz.',
-  'Ubicados en El Salado.',
+  'Hola, somos '+business+'.',
+  'Ubicados en '+address+'.',
   'Agradecemos que en un solo mensaje nos indiques:\n\n'+fields.map(field=>'* '+field+':').join('\n'),
   'En nuestro menú encuentras:\n\n* PRECIOS\n* CANTIDAD DE PERSONAS\n* Y LO QUE CONTIENE CADA ARROZ',
   'Gracias, quedamos atentos para la toma de tu pedido. 🍚'
@@ -14,11 +16,11 @@ const details = fields => [
 
 const defaults = {
   enabled:true,
-  welcome:'¡Hola! 👋 Bienvenido a ARROZ PAICHIN, La Variedad Del Arroz.\n\nGracias por comunicarte con nosotros.',
+  welcome:'¡Hola! 👋 Bienvenido a '+business+'.\n\nGracias por comunicarte con nosotros.',
   deliveryQuestion:'¿Cómo deseas recibir tu pedido?\n\n1️⃣ A domicilio.\n2️⃣ Recoger en nuestro punto.',
   delivery:details(['Tu pedido','Dirección','Teléfono','Forma de pago','Nombre de quien recibe']),
   pickup:details(['Tu pedido','Teléfono','Forma de pago','Nombre de quien recibe']),
-  farewell:'ARROZ PAICHIN: ¡Muchas gracias por preferirnos! Esperamos poder servirte nuevamente. 😊'
+  farewell:business+': ¡Muchas gracias por preferirnos! Esperamos poder servirte nuevamente. 😊'
 };
 const MAX_IMAGE = 1024*1024;
 
