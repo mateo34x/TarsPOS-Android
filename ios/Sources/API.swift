@@ -18,6 +18,22 @@ func money(_ n: Int) -> String {
 }
 struct APIError: LocalizedError { let message: String; var errorDescription: String? { message } }
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    private let pinned:AccessProfile?
+    init(pinned:AccessProfile?=nil){self.pinned=pinned;super.init()}
+    func urlSession(_ session:URLSession,didReceive challenge:URLAuthenticationChallenge,completionHandler:@escaping (URLSession.AuthChallengeDisposition,URLCredential?)->Void){
+        guard let profile=pinned else{completionHandler(.performDefaultHandling,nil);return}
+        let space=challenge.protectionSpace
+        guard profile.valid,profile.isPrivate,space.authenticationMethod==NSURLAuthenticationMethodServerTrust,
+              let endpoint=URLComponents(string:profile.origin),space.host==endpoint.host,space.port==endpoint.port,
+              let trust=space.serverTrust,let leaf=SecTrustGetCertificateAtIndex(trust,0) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
+        let digest=SHA256.hash(data:SecCertificateCopyData(leaf) as Data).map{String(format:"%02x",Int($0))}.joined()
+        guard digest==profile.clientSecret,
+              SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,space.host as CFString))==errSecSuccess,
+              SecTrustSetAnchorCertificates(trust,[leaf] as CFArray)==errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust,true)==errSecSuccess,
+              SecTrustEvaluateWithError(trust,nil) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
+        completionHandler(.useCredential,URLCredential(trust:trust))
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 enum Vault {
@@ -122,8 +138,8 @@ enum Vault {
         return connected && !busy && !token.isEmpty && pending.host==host && pending.mode==mode && pending.identity==saleIdentity
     }
     init(){
-        if AccessProfile.origin(host)==host{
-            accessProfile=Vault.loadAccess(host);token=accessProfile?.apiKey ?? ""
+        if AccessProfile.origin(host)==host || AccessProfile.privateOrigin(host)==host{
+            setAccessProfile(Vault.loadAccess(host));token=accessProfile?.apiKey ?? ""
         }else{token=Vault.load(remote:Self.validRegistry(host))}
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor [weak self] in
@@ -159,6 +175,19 @@ enum Vault {
     @Published var nextOffset: Int? = nil
     private var token = ""
     private var accessProfile:AccessProfile?
+    private var privateSession:URLSession?
+    var privateCommercial:Bool {AccessProfile.privateOrigin(host)==host}
+    private func setAccessProfile(_ profile:AccessProfile?){
+        privateSession?.invalidateAndCancel();privateSession=nil;accessProfile=profile
+        if let profile,profile.isPrivate,profile.valid{
+            let c=URLSessionConfiguration.ephemeral;c.timeoutIntervalForRequest=25;c.urlCache=nil;c.httpCookieStorage=nil
+            privateSession=URLSession(configuration:c,delegate:NoRedirect(pinned:profile),delegateQueue:nil)
+        }
+    }
+    private func apiSession() throws -> URLSession {
+        if privateCommercial{guard let privateSession else{throw APIError(message:"Configura el certificado privado")};return privateSession}
+        return session
+    }
     var secureCommercial:Bool {AccessProfile.origin(host)==host}
     var commercialAvailable:Bool {connected && dashboard.str("deployment")=="commercial"}
     @Published var connectionStatus = "Sin conexión"
@@ -223,20 +252,28 @@ enum Vault {
         let clean=h.hasSuffix("/") ? String(h.dropLast()) : h
         let remote=Self.validRegistry(clean)
         guard (remote || Self.validHost(clean)),k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else {throw APIError(message:"Usa la URL workers.dev o la IP privada y la clave de 64 caracteres")}
-        try Vault.save(k,remote:remote);accessProfile=nil;self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
+        try Vault.save(k,remote:remote);setAccessProfile(nil);self.host=clean;token=k;UserDefaults.standard.set(clean,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     func configureAccess(_ host:String,_ key:String,_ clientID:String,_ secret:String)throws{
         guard !busy,let origin=AccessProfile.origin(host) else{throw APIError(message:"Usa el dominio HTTPS propio protegido con Access")}
         let profile=AccessProfile(origin:origin,apiKey:key.trimmingCharacters(in:.whitespacesAndNewlines),clientID:clientID.trimmingCharacters(in:.whitespacesAndNewlines),clientSecret:secret.trimmingCharacters(in:.whitespacesAndNewlines))
         guard profile.valid else{throw APIError(message:"Revisa la clave individual y las credenciales Access")}
-        try Vault.saveAccess(profile);accessProfile=profile;self.host=origin;token=profile.apiKey
+        try Vault.saveAccess(profile);setAccessProfile(profile);self.host=origin;token=profile.apiKey
+        UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
+    }
+    func configurePrivate(_ host:String,_ key:String,_ fingerprint:String)throws{
+        guard !busy,let origin=AccessProfile.privateOrigin(host) else{throw APIError(message:"Usa https://IP-privada:8766")}
+        let pin=fingerprint.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().replacingOccurrences(of:":",with:"")
+        let profile=AccessProfile(origin:origin,apiKey:key.trimmingCharacters(in:.whitespacesAndNewlines),clientID:"private-tls-v1",clientSecret:pin)
+        guard profile.valid else{throw APIError(message:"Revisa la clave individual y huella SHA-256")}
+        try Vault.saveAccess(profile);setAccessProfile(profile);self.host=origin;token=profile.apiKey
         UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil;alertBaseline=nil;observedMessages=[:];inboxLoaded=false;inboxStreamID=nil}
     func switchMode(_ value:String) {guard !busy,value != mode,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
-    func disconnect(){guard !busy else{return};if secureCommercial{Vault.clearAccess();accessProfile=nil}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}
+    func disconnect(){guard !busy else{return};if secureCommercial || privateCommercial{Vault.clearAccess();setAccessProfile(nil)}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}
     private func makeRequest(_ path:String, _ body:JSON?, _ extra:[URLQueryItem], webSocket:Bool = false) async throws -> URLRequest {
-        guard (Self.validHost(host)||remote||secureCommercial),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
+        guard (Self.validHost(host)||remote||secureCommercial||privateCommercial),!token.isEmpty else{throw APIError(message:"Configura primero el servidor en Ajustes")}
         let g=generation, key=token, currentMode=mode
         var url=URLComponents()
         if remote {
@@ -244,8 +281,8 @@ enum Vault {
             let origin=try await resolveOrigin()
             guard g==generation,let parts=URLComponents(string:origin) else{throw CancellationError()}
             url=parts
-        } else if secureCommercial {
-            guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales Access")}
+        } else if secureCommercial || privateCommercial {
+            guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales del perfil HTTPS")}
             url=parts
         } else {url.scheme="http";url.host=host;url.port=8766}
         if webSocket { url.scheme = url.scheme == "https" ? "wss" : "ws" }
@@ -261,7 +298,7 @@ enum Vault {
         let req=try await makeRequest(path,body,extra)
         guard g==generation,!Task.isCancelled else{throw CancellationError()}
         let data:Data,response:URLResponse
-        do { (data,response) = try await session.data(for:req) }
+        do { (data,response) = try await apiSession().data(for:req) }
         catch {
             if g == generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
             throw error
@@ -269,11 +306,11 @@ enum Vault {
         guard g==generation,!Task.isCancelled else{throw CancellationError()}
         guard let response=response as? HTTPURLResponse else{throw APIError(message:"Respuesta inválida")}
         if (300..<400).contains(response.statusCode) {
-            let reason = secureCommercial ? "Redirección bloqueada · revisa Cloudflare Access" : "Redirección bloqueada"
+            let reason = (secureCommercial || privateCommercial) ? "Redirección bloqueada · revisa el perfil HTTPS" : "Redirección bloqueada"
             markDisconnected(reason)
             throw APIError(message:reason)
         }
-        if response.statusCode == 401 || (secureCommercial && response.statusCode == 403) {
+        if response.statusCode == 401 || ((secureCommercial || privateCommercial) && response.statusCode == 403) {
             let reason = secureCommercial ? "Acceso rechazado · revisa Access y la clave individual" : "Clave incorrecta o revocada"
             markDisconnected(reason)
             alertBaseline = nil
@@ -295,7 +332,7 @@ enum Vault {
                 do {
                     let request=try await makeRequest("inbox/ws",nil,[],webSocket:true)
                     guard g==generation,!Task.isCancelled else{return}
-                    let socket=session.webSocketTask(with:request)
+                    let socket=try apiSession().webSocketTask(with:request)
                     socket.maximumMessageSize=5*1024*1024
                     socket.resume()
                     defer {
@@ -368,7 +405,7 @@ enum Vault {
                     orders=firstPage + Array(orders.dropFirst(firstPage.count))
                 }
                 lastConnected=Date();dashboard=d;connected=true
-                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":"Servidor privado conectado"
+                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
                 if !remote && inboxStreamID == nil && (mode == "real" || !inboxLoaded) {
                     let i=try await request("inbox")
                     guard g==generation,!busy else{return}

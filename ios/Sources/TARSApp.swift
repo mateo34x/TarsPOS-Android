@@ -601,18 +601,23 @@ struct Settings:View{
     @State private var closing=""
     @State private var accessID=""
     @State private var accessSecret=""
-    @State private var useAccess=false
+    @State private var connectionKind="legacy"
+    @State private var fingerprint=""
     var body:some View{Form{
         Section("TARS AutoConnect / servidor privado"){
-            Toggle("Cloudflare Access comercial",isOn:$useAccess).disabled(pos.busy)
-            TextField(useAccess ? "https://dominio-propio":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if useAccess{
+            Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("Cloudflare Private").tag("private")}.disabled(pos.busy)
+            TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if connectionKind=="private"{
+                TextField("Huella SHA-256 del certificado",text:$fingerprint).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("Activa Cloudflare One de tu organización. Copia la huella directamente del Redmi; no la obtengas de una página remota.").font(.caption)
+            }
+            if connectionKind=="access"{
                 TextField("Access Client ID",text:$accessID).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Access Client Secret",text:$accessSecret).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("Solo un dominio propio protegido con Access y validado por el administrador. No uses workers.dev ni trycloudflare.com.").font(.caption)
             }
             SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Guardar y conectar"){do{if useAccess{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
+            Button("Guardar y conectar"){do{if connectionKind=="private"{try pos.configurePrivate(host,key,fingerprint)}else if connectionKind=="access"{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";fingerprint="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
             Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
             if let last=pos.lastConnected{LabeledContent("Última conexión"){Text(last,style:.time)}}
             Button("Buscar servidor"){Task{await pos.searchServer()}}.disabled(pos.busy)
@@ -630,8 +635,8 @@ struct Settings:View{
             Text("Avisos genéricos en modo Real. Con la app suspendida, usa el aviso de emergencia de WhatsApp autorizado.").font(.footnote)
         }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
-        Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;useAccess=pos.secureCommercial}}
+        Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "Cloudflare Private: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
 }
 struct MenuSettings:View{
     @EnvironmentObject var pos:POS

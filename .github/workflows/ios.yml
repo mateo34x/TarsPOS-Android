@@ -18,7 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify Termux service layout
-        run: bash ios/qa/termux-service-test.sh
+        run: |
+          bash ios/qa/termux-service-test.sh
+          bash -n server/termux/install-private.sh
+          node --check server/termux/private-tls.cjs
+          bash ios/qa/private-tls-test.sh
   build:
     needs: termux
     runs-on: macos-15
