@@ -26,3 +26,59 @@ test('catalog CRUD, price history, WhatsApp parser and restart',async()=>{
   const m=pos.menuSettings();assert.ok(m.welcome.includes(c.name));assert.ok(!m.welcome.includes('PAICHIN'));
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('printer off/manual do not invoke USB and preserve sales',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-no-printer-'));
+ try{
+  cfg.create(dir,{name:'Negocio nuevo',address:'Calle prueba 1',phone:'573000000000'});cfg.apply(cfg.read(dir));
+  let calls=0;const pos=require('../commercial/commercial').createPOS({dir:path.join(dir,'data-pos'),print:async()=>{calls++;}});
+  const a=(payload,test=false)=>pos.appAction(undefined,payload,test,'qa');
+  await a({action:'catalog',operation:'add',revision:0,name:'Servicio',price:7000});
+  const sale=id=>({action:'create',requestId:id,items:[{i:0,q:1}],payment:'cash',cash:7000});
+  await a(sale('33333333-3333-4333-8333-333333333333'));
+  assert.equal(pos.appSnapshot(false,false).orders[0].printStatus,'disabled');assert.equal(calls,0);
+  await a({action:'printerMode',value:'manual'});
+  await a(sale('44444444-4444-4444-8444-444444444444'));
+  assert.equal(pos.appSnapshot(false,false).orders.find(o=>o.id==='0002').printStatus,'manual');assert.equal(calls,0);
+  await a({action:'printerMode',value:'automatic'});
+  await a(sale('55555555-5555-4555-8555-555555555555'));assert.equal(calls,1);
+  assert.equal(pos.appSnapshot(false,false).sales,21000);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('menu mode: text, both, image-only and missing image guard',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-menu-mode-'));
+ try{
+  const {openMenu}=require('../commercial/whatsapp-menu');const menu=openMenu(dir);
+  const {createDraftFlow}=require('../commercial/draft-flow');
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  assert.throws(()=>menu.update({revision:0,menuMode:'image'}));
+  const messages=[];const socket={sendMessage:async(j,m)=>{messages.push(m);}};
+  const flow=createDraftFlow({catalog:[],settings:menu,menuText:()=> 'CATALOGO'});
+  menu.update({revision:0,menuMode:'text',menuText:'Texto propio',image:png});
+  await flow.sendMenu(socket,'test',null);assert.deepEqual(messages.splice(0),[{text:'Texto propio'}]);
+  menu.update({revision:1,menuMode:'both'});
+  await flow.sendMenu(socket,'test',null);assert.equal(messages.length,2);assert.ok(Buffer.isBuffer(messages[0].image));assert.equal(messages[1].text,'Texto propio');messages.length=0;
+  menu.update({revision:2,menuMode:'image'});
+  await flow.sendMenu(socket,'test',null);assert.equal(messages.length,1);assert.ok(Buffer.isBuffer(messages[0].image));
+  assert.equal(openMenu(dir).view().menuMode,'image');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('supervisor auth and fixed operation allowlist even with stopped upstream',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-control-'));
+ let server;
+ try{
+  for(const n of ['access.js','recovery-store.js','catalog.js'])fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
+  fs.copyFileSync(path.join(__dirname,'control.cjs'),path.join(root,'control.cjs'));
+  const key=require(path.join(root,'access')).issue(root,'test-admin');let count=0;
+  server=require(path.join(root,'control.cjs')).createControl({root,home:root,prefix:root,port:0,upstream:1,ops:{start:async()=>{count++;}}});
+  await new Promise(r=>server.once('listening',r));
+  const url='http://127.0.0.1:'+server.address().port+'/api/server-control';
+  const post=(payload,k=key)=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  assert.equal((await fetch(url)).status,401);
+  assert.equal((await post({action:'shell'})).status,400);
+  assert.equal((await post({action:'start',command:'id'})).status,400);
+  assert.equal((await post({action:'start'},'bad')).status,401);
+  assert.equal((await post({action:'start'})).status,202);
+  const r=await fetch(url,{headers:{Authorization:'Bearer '+key}});assert.equal(r.status,200);assert.equal((await r.json()).job.state,'done');assert.equal(count,1);
+ }finally{if(server)await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
+});

@@ -8,12 +8,12 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  const run=(n,args,timeout=30000)=>exec(bin(n),args,{env,timeout,maxBuffer:65536});
  const sv=async(...args)=>(await run('sv',args)).stdout.trim();
  const isRunning=async()=>{try{return /^run:/.test(await sv('status',svc));}catch{return false;}};
- const apiHealth=async()=>{try{const key=fs.readFileSync(path.join(root,'.setup-android-key'),'utf8');if(!access.identify(root,'Bearer '+key))return null;const r=await fetch('http://127.0.0.1:'+upstream+'/api/session-health?mode=real',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(2000)});return r.ok?await r.json():null;}catch{return null;}};
+ const apiHealth=async(authorization)=>{try{const r=await fetch('http://127.0.0.1:'+upstream+'/api/session-health?mode=real',{headers:{Authorization:authorization},signal:AbortSignal.timeout(2000)});return r.ok?await r.json():null;}catch{return null;}};
  let job=null,pairing=null,lastEvents=[];
  const log=message=>{lastEvents.push({at:Date.now(),message});lastEvents=lastEvents.slice(-20);};
  function linked(){try{const c=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','creds.json')));return !!(c.registered||c.account);}catch{return false;}}
- async function status(){
-  const running=await isRunning(),h=running?await apiHealth():null;
+ async function status(authorization){
+  const running=await isRunning(),h=running?await apiHealth(authorization):null;
   let database=false;try{database=require('./recovery-store').inspect(path.join(root,'data-pos','orders.json')).primary.valid===true;}catch{}
   let auto=false;try{auto=!fs.existsSync(path.join(svdir,svc,'down'))&&fs.existsSync(path.join(home,'.termux/boot/tars-installer'));}catch{}
   return {running,api:!!h,whatsapp:h?.state||'unavailable',database,linked:linked(),auto,job,events:lastEvents, pairing:pairing?{code:pairing.code||'',state:pairing.state}:null};
@@ -23,8 +23,8 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
   async backup(){const was=await isRunning();await implementations.stop();try{const folder=path.join(home,'tars-respaldos');fs.mkdirSync(folder,{recursive:true,mode:0o700});const out=fs.mkdtempSync(path.join(folder,'r3-'));await run('flock',['-n',path.join(root,'.lock'),bin('tar'),'--exclude=node_modules','--exclude=.lock','--exclude=.access-lock','-C',root,'-cf',path.join(out,'pos.tar'),'.'],180000);const hash=(await run('sha256sum',[path.join(out,'pos.tar')],180000)).stdout.split(/\s+/)[0];fs.writeFileSync(path.join(out,'SHA256SUMS'),hash+'  pos.tar\n',{mode:0o600});log('Respaldo privado: '+path.basename(out));}finally{if(was)await implementations.start();}},
-  async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});await run('sv-enable',[svc]);},
-  async autoOff(){await run('sv-disable',[svc]);},
+  async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});fs.rmSync(path.join(svdir,svc,'down'),{force:true});},
+  async autoOff(){fs.writeFileSync(path.join(svdir,svc,'down'),'',{mode:0o600});},
   async printer(){const r=await run('termux-usb',['-l'],12000);const list=JSON.parse(r.stdout);if(!Array.isArray(list)||list.length!==1)throw Error('Conecta únicamente la impresora USB');if(!/^\/dev\/bus\/usb\/\d+\/\d+$/.test(list[0]))throw Error('USB inválido');log('USB detectado. Falta prueba física y permiso Android.');},
   async pair(){if(linked())throw Error('Ya hay sesión vinculada. No se sustituye; revisa Dispositivos vinculados.');await implementations.stop();pairing={state:'waiting',code:''};const p=spawn(bin('flock'),['-n','-E','73','--no-fork',path.join(root,'.lock'),bin('node'),path.join(root,'runtime.cjs'),'--pair'],{env,stdio:['ignore','pipe','ignore']});let buffer='';p.stdout.on('data',b=>{buffer=(buffer+b.toString()).slice(-2048);const m=buffer.match(/Código de vinculación \(solo local\): ([A-Z0-9-]{8,12})/i);if(m)pairing.code=m[1];});await new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',c=>c===0&&linked()?resolve():reject(Error('Vinculación no completada')));}).finally(()=>{pairing=null;});await implementations.start();}
  };
@@ -36,7 +36,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   if(!authorized(req))return send(res,401,{error:'Clave incorrecta o revocada'});
   let url;try{url=new URL(req.url,'http://127.0.0.1');}catch{return send(res,400,{error:'Ruta inválida'});}
   if(url.pathname!=='/api/server-control')return proxy(req,res);
-  if(req.method==='GET'){try{return send(res,200,await status());}catch{return send(res,503,{error:'Estado no disponible'});}}
+  if(req.method==='GET'){try{return send(res,200,await status(req.headers.authorization));}catch{return send(res,503,{error:'Estado no disponible'});}}
   if(req.method!=='POST')return send(res,405,{error:'Método inválido'});
   try{
    let chunks=[],len=0;for await(const chunk of req){len+=chunk.length;if(len>1024)return send(res,413,{error:'Solicitud demasiado grande'});chunks.push(chunk);}
