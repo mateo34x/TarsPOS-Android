@@ -17,7 +17,7 @@ ready(){ test -f "$root/business.json" && test -f "$root/runtime.cjs" || fail 'E
 case "$cmd" in
  menu)
   echo 'TARS POS Installer · 1.0.0 candidato'
-  echo 'prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer'
+  echo 'prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
   ;;
  prepare)
   guard;need node npm flock
@@ -93,6 +93,15 @@ JS
   printf '#!%s/bin/bash\ntermux-wake-lock\nsource "%s/etc/profile.d/start-services.sh"\n' "$prefix" "$prefix" > "$dir/tars-installer"
   chmod 700 "$dir/tars-installer";sv-enable "$name"
   echo 'Abre Termux:Boot (misma distribución) y valida arranque físico.'
+  ;;
+ printer-install)
+  guard;ready;need clang pkg-config
+  mkdir -p -m 700 "$HOME/TarsPOS"
+  [[ ! -e "$HOME/TarsPOS/printer_dynamic" ]] || fail 'Controlador existente; no se sobrescribe.'
+  target="$(mktemp "$HOME/TarsPOS/.printer.XXXXXX")";trap 'rm -f "$target"' EXIT
+  clang -std=gnu11 -O2 -Wall -Wextra -Werror "$here/printer_dynamic.c" -o "$target" $(pkg-config --cflags --libs libusb-1.0)
+  chmod 700 "$target";mv -T "$target" "$HOME/TarsPOS/printer_dynamic"
+  echo 'Controlador USB Printer Class instalado. Falta comprobar hardware físico.'
   ;;
  printer)
   ready;need termux-usb

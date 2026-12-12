@@ -11,11 +11,11 @@ const {openAuth}=require('./auth-store');
 const {createPOS,startUsbMonitor}=require('./commercial');
 const {start}=require('./app-api');
 const {inspect}=require('./recovery-store');
-let lib,sock,server,timer,heartbeat,stopping=false,online=false,attempt=0,queue=Promise.resolve(),saved=Promise.resolve(),generation=0;
+let lib,sock,server,timer,heartbeat,currentStore,stopping=false,online=false,attempt=0,queue=Promise.resolve(),saved=Promise.resolve(),generation=0;
 const sent=new Set(),seen=new Set();
 const remember=(set,id)=>{if(!id)return;set.add(id);if(set.size>2000)set.delete(set.values().next().value);};
-const logger=pino({level:'silent',hooks:{logMethod(args){health.error(args[0]?.err?.message||args[0]?.error?.message||'');}}});
-function flushExit(code,msg){if(stopping)return;stopping=true;online=false;clearTimeout(timer);clearInterval(heartbeat);try{sock?.end();}catch{}try{server?.close();}catch{}console.log(msg);void Promise.race([Promise.allSettled([saved,queue]),new Promise(r=>setTimeout(r,5000))]).then(()=>process.exit(code));}
+const logger=pino({level:'warn',hooks:{logMethod(args){health.error(args[0]?.err?.message||args[0]?.error?.message||(typeof args[0]==='string'?args[0]:'')||'');}}});
+function flushExit(code,msg){if(stopping)return;stopping=true;online=false;clearTimeout(timer);clearInterval(heartbeat);try{sock?.end();}catch{}try{server?.close();}catch{}console.log(msg);void Promise.race([Promise.allSettled([saved,queue,currentStore?.flush()]),new Promise(r=>setTimeout(r,5000))]).then(()=>process.exit(code));}
 process.on('SIGTERM',()=>flushExit(0,'Servicio detenido. Datos conservados.'));
 process.on('SIGINT',()=>flushExit(pair?1:0,'Proceso detenido. Datos conservados.'));
 process.on('uncaughtException',()=>flushExit(75,'Error fatal; revisar servicio.'));
@@ -35,7 +35,7 @@ async function connect(){
  if(stopping)return;
  const g=++generation;
  try{
-  const store=await openAuth(auth,lib);const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
+  const store=await openAuth(auth,lib);currentStore=store;const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
   if(!pair&&!linked())return flushExit(78,'Sesión no vinculada. Ejecuta el asistente pair.');
   const current=lib.default({auth:{creds:store.state.creds,keys:lib.makeCacheableSignalKeyStore(store.state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,markOnlineOnConnect:true,syncFullHistory:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,keepAliveIntervalMs:20000,getMessage:async()=>undefined});
   sock=current;

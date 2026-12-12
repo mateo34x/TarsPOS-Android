@@ -14,6 +14,12 @@ jobs:
           bash -n server/installer/install.sh
           node --check server/installer/runtime.cjs
           node --test server/installer/test.cjs
+      - name: Compile USB printer helper (Linux ABI smoke test)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror server/installer/printer_dynamic.c -o /tmp/tars-printer $(pkg-config --cflags --libs libusb-1.0)
+          if /tmp/tars-printer; then exit 1; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
