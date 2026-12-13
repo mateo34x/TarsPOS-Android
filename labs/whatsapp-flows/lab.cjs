@@ -6,13 +6,14 @@ const readline=require('node:readline/promises');
 const {validNumber,validFlow,nodes,normalizeJid}=require('./protocol.cjs');
 const {createSequence,V71_STAGES,V81_STAGES,names}=require('./sequence.cjs');
 const {createRetryCache}=require('./retry-cache.cjs');
+const {startForms,publicOrigin}=require('./forms.cjs');
 process.umask(0o077);
 const rl=readline.createInterface({input:process.stdin,output:process.stdout});
 const ask=async text=>(await rl.question(text)).trim();
-let sock,deadline,deliveryTimer,done=false,sequence,blockedFlow=false;
+let sock,deadline,deliveryTimer,forms,done=false,sequence,blockedFlow=false;
 const retryCache=createRetryCache();
 function report(){if(!sequence)return;console.log('\nRESULTADOS TARS');for(const r of sequence.results())console.log(r.status.toUpperCase()+' · '+r.label+' · '+r.detail+' · entrega: '+r.delivery);if(blockedFlow)console.log('BLOQUEADO · Formulario dirección/barrio · falta Flow propio publicado en Meta');console.log('Completadas: '+sequence.results().length+'/'+sequence.total+' enviables');}
-function finish(code,message){if(done)return;done=true;clearTimeout(deadline);clearTimeout(deliveryTimer);retryCache.clear();console.log(message);report();rl.close();try{sock?.end();}catch{}setTimeout(()=>process.exit(code),500);}
+function finish(code,message){if(done)return;done=true;clearTimeout(deadline);clearTimeout(deliveryTimer);retryCache.clear();forms?.close();console.log(message);report();rl.close();try{sock?.end();}catch{}setTimeout(()=>process.exit(code),500);}
 process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.'));
 (async()=>{
  if(!process.stdin.isTTY)throw Error('Ejecuta en una terminal interactiva.');
@@ -25,7 +26,7 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  console.log('Baileys instalado: '+version+' · Node '+process.versions.node);
  const proto=lib.proto?.Message;
  for(const field of ['locationRequestMessage','requestLocationMessage','requestAddressMessage','addressRequestMessage','addressMessage']){let supported=false;try{const m=proto?.fromObject?.({[field]:{}});supported=!!(m&&proto.decode(proto.encode(m).finish())[field]);}catch{}console.log('PROTO · '+field+': '+(supported?'campo conservado (no implica envío compatible)':'no disponible'));}
- console.log('V8.1 · sin Cloud API, sin tokens ni Flow ID en opción 0. Solo WhatsApp mediante Baileys.');
+ console.log('V9 · TARS Forms sin Cloud API, tokens ni Flow ID en opción 0.');
  for(const k of ['default','useMultiFileAuthState','generateWAMessageFromContent','makeCacheableSignalKeyStore'])if(typeof lib[k]!=='function')throw Error('La biblioteca instalada no expone '+k);
  const home=path.join(os.homedir(),'.tars-whatsapp-flow-lab'),configFile=path.join(home,'local-config.json');
  fs.mkdirSync(home,{recursive:true,mode:0o700});
@@ -40,17 +41,21 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const businessFile=path.join(root,'business.json');
  if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender){console.log('AVISO: el emisor coincide con la cuenta del POS. Pausa el bot principal antes de continuar para evitar respuestas o pedidos de prueba en el negocio. La sesión del laboratorio es independiente.');}}
  console.log('Emisor configurado: ***'+sender.slice(-4)+' · Receptor: ***'+recipient.slice(-4));
- console.log('0. V8.1 sin Meta Business: selector experimental + captura + confirmación\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado\n16. Ubicación con cabecera y contexto\n17. Solicitud directa requestLocationMessage\n18. Secuencia de ubicación V7.1\n19. Selector de dirección sin Flow\n20. Captura flexible de ambos campos');
+ console.log('0. TARS Forms V9 · formulario web propio por WhatsApp\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado\n16. Ubicación con cabecera y contexto\n17. Solicitud directa requestLocationMessage\n18. Secuencia de ubicación V7.1\n19. Selector de dirección sin Flow\n20. Captura flexible de ambos campos\n21. Secuencia V8.1 anterior');
  const kind=(await ask('Selecciona una prueba [0]: '))||'0';
  const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation','8':'list_legacy','9':'location_minimal','10':'address_text','11':'list_biz','12':'location_wrapped','13':'address_field','14':'neighborhood_field','15':'location_private','16':'location_header','17':'location_proto','19':'address_native','20':'address_capture'};
- if(!['0','18'].includes(kind)&&!Object.hasOwn(kinds,kind))throw Error('Opción inválida.');
+ if(!['0','18','21'].includes(kind)&&!Object.hasOwn(kinds,kind))throw Error('Opción inválida.');
  const wantsFlow=kind==='2';
  const flowId=wantsFlow?(process.env.TARS_LAB_FLOW_ID||config.flowId||await ask('ID del Flow propio publicado (Enter para ver configuración): ')):'';
  if(wantsFlow&&!flowId)return finish(0,'BLOQUEADO · Falta Flow propio publicado. Sin vincular ni enviar nada. Consulta META-V8.md o ejecuta node ~/TARS-Flow-Lab/labs/whatsapp-flows/flow-setup.cjs guide');
  if(wantsFlow&&!validFlow(flowId))throw Error('Se requiere un Flow propio publicado.');
- const stages=wantsFlow?['flow']:kind==='0'?[...V81_STAGES]:kind==='18'?[...V71_STAGES]:[kinds[kind]];
- sequence=createSequence({stages,flowId});
+ const stages=wantsFlow?['flow']:kind==='0'?['forms_link']:kind==='21'?[...V81_STAGES]:kind==='18'?[...V71_STAGES]:[kinds[kind]];
+ const baseUrl=kind==='0'?(process.env.TARS_FORMS_PUBLIC_URL||await ask('Origen HTTPS propio que redirige a puerto 8789 (Enter para salir y probar vista previa): ')):'';
+ if(kind==='0'&&!baseUrl)return finish(0,'Sin envío. Vista previa: node ~/TARS-Forms-Lab/labs/whatsapp-flows/forms-preview.cjs');
+ if(kind==='0')publicOrigin(baseUrl);
  if(await ask('Escribe PRUEBA para autorizar hasta '+stages.length+' mensajes de laboratorio, uno por respuesta, al receptor indicado: ')!=='PRUEBA')return finish(0,'Cancelado sin envío.');
+ if(kind==='0')forms=await startForms({base:baseUrl,port:8789});
+ sequence=createSequence({stages,flowId,formUrl:forms?.url});
  fs.writeFileSync(configFile,JSON.stringify({sender,recipient,...(flowId?{flowId}:config.flowId?{flowId:config.flowId}:{})},null,2),{mode:0o600});fs.chmodSync(configFile,0o600);
  const dir=path.join(home,sender);fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const {state,saveCreds}=await lib.useMultiFileAuthState(dir);
@@ -86,9 +91,12 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
   }
   if(done||sock!==current)return;
   busy=false;
+  if(probe.kind==='forms_link'){
+   forms.result.then(data=>enqueue(async()=>{if(done||sequence.current()!==stage)return;if(!data){sequence.complete('timeout','Enlace vencido o cerrado');return finish(2,'TARS Forms cerrado.');}clearTimeout(deadline);clearTimeout(deliveryTimer);stage.delivery='response';sequence.complete('ok','Formulario web recibido con los dos campos; sin guardar datos ni crear venta');console.log('OK · TARS Forms recibió dirección y barrio');await sendNext(current);}));
+  }
   console.log('Relay completado (no equivale a entrega). Responde en WhatsApp. OMITIR o DETENER funcionan también en Termux.');
   deliveryTimer=setTimeout(()=>{if(!done&&sequence.current()===stage){if(!['delivered','read','response'].includes(stage.delivery))console.log('SIN ACUSE DE ENTREGA tras 20 s · '+stage.delivery+' · si no aparece en el receptor, escribe OMITIR en Termux.');else console.log('ACUSE DE ENTREGA SIN RESPUESTA · comprueba si el receptor puede ver y usar el mensaje; si no, OMITIR.');}},20000);
-  deadline=setTimeout(()=>{if(done||sequence.current()!==stage)return;sequence.complete('timeout','Sin respuesta válida; no se envían más mensajes sin intervención');finish(2,'Prueba detenida por falta de respuesta.');},180000);
+  deadline=setTimeout(()=>{if(done||sequence.current()!==stage)return;sequence.complete('timeout','Sin respuesta válida; no se envían más mensajes sin intervención');finish(2,'Prueba detenida por falta de respuesta.');},probe.kind==='forms_link'?600000:180000);
  }
  async function connect(){
   const current=lib.default({auth:{creds:state.creds,keys:lib.makeCacheableSignalKeyStore(state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,syncFullHistory:false,markOnlineOnConnect:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,getMessage:async key=>{const message=retryCache.get(key);if(message)console.log('REINTENTO · Baileys solicitó el mensaje de prueba original');return message;}});

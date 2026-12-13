@@ -93,3 +93,10 @@ test('V8.1 confirms only completed conversation, without retaining field values'
  a.equal(seq.next(),null);a.ok(!JSON.stringify(seq.results()).includes('Mz 3'));
  const skip=createSequence({stages:V81_STAGES,clock:()=>now});arm(skip);skip.complete('omitted','No llegó');arm(skip);skip.complete('omitted','No completado');a.equal(skip.next(),null);a.equal(skip.results()[2].status,'skipped');
 });
+
+test('V9 link probe sends HTTPS form only; chat text cannot complete web form',()=>{
+ const seq=createSequence({stages:['forms_link'],formUrl:'https://forms.example/f/'+'a'.repeat(64),clock:()=>now});
+ const p=arm(seq);a.match(p.message.conversation,/https:\/\/forms\.example\/f\//);
+ a.equal(seq.receive(msg({conversation:'Mz 3 casa 1'}),[jid]).result,undefined);
+ a.equal(seq.receive(msg({conversation:'OMITIR'}),[jid]).result.status,'omitted');
+});

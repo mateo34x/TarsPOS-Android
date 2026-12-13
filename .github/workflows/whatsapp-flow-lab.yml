@@ -1,7 +1,7 @@
 name: WhatsApp Flow lab offline checks
 on:
   push:
-    branches: [lab-whatsapp-flows]
+    branches: [lab-whatsapp-flows, lab-tars-forms]
     paths: ['labs/whatsapp-flows/**', '.github/workflows/whatsapp-flow-lab.yml']
   workflow_dispatch:
 jobs:
@@ -15,4 +15,5 @@ jobs:
       - run: |
           bash -n labs/whatsapp-flows/run.sh
           node --check labs/whatsapp-flows/lab.cjs
+          node --check labs/whatsapp-flows/forms-preview.cjs
           node --test labs/whatsapp-flows/*.test.cjs

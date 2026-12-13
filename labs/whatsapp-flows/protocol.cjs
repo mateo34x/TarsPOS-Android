@@ -3,12 +3,13 @@ const {randomUUID}=require('node:crypto');
 const validNumber=s=>typeof s==='string'&&/^[1-9]\d{7,14}$/.test(s);
 const validFlow=s=>typeof s==='string'&&/^\d{5,32}$/.test(s);
 const safeText=(s,min,max)=>typeof s==='string'&&s.trim().length>=min&&s.trim().length<=max&&!/[\x00-\x1f\x7f]/.test(s);
-function makeProbe(kind,flowId=''){
+function makeProbe(kind,flowId='',formUrl=''){
  const token='tars-lab-'+randomUUID();
  if(kind==='flow'&&!validFlow(flowId))throw Error('Se requiere ID de un Flow propio publicado.');
- if(!['flow','buttons','delivery','list','list_legacy','list_biz','list_buttons','location','location_minimal','location_wrapped','location_private','location_header','location_proto','location_text','address_text','address_field','neighborhood_field','address_native','address_capture','address_confirm','payment','confirmation'].includes(kind))throw Error('Modo inválido');
+ if(!['flow','buttons','delivery','list','list_legacy','list_biz','list_buttons','location','location_minimal','location_wrapped','location_private','location_header','location_proto','location_text','address_text','address_field','neighborhood_field','address_native','address_capture','address_confirm','forms_link','payment','confirmation'].includes(kind))throw Error('Modo inválido');
  const scenarios={address_confirm:{text:'PRUEBA TARS · Recibimos los dos campos ficticios. ¿Confirmas que están correctos? No se genera pedido.',choices:[['confirm','Confirmar datos'],['reject','Corregir datos']]},delivery:{text:'PRUEBA TARS · ¿Cómo deseas recibir tu pedido?',choices:[['pickup','Recoger en el punto'],['delivery','A domicilio']]},payment:{text:'PRUEBA TARS · Selecciona tu forma de pago. No se realizará ningún cobro.',choices:[['cash','Efectivo'],['transfer','Transferencia']]},confirmation:{text:'PRUEBA TARS · ¿Confirmas el cambio ficticio de tu pedido? Total de ejemplo: $38.000. No se modifica ningún pedido.',choices:[['confirm','Confirmar cambio'],['reject','Rechazar cambio']]},list:{text:'PRUEBA TARS · Selecciona un producto ficticio del menú.',choices:[['bath','Baño'],['nails','Corte de uñas'],['both','Baño y uñas']]}};
  if(kind==='location_text')return {kind,token,message:{conversation:'PRUEBA TARS · Alternativa de ubicación: adjunta voluntariamente un punto fijo público o ficticio desde WhatsApp. No se guardan coordenadas. Escribe OMITIR si no deseas compartirlo.'}};
+ if(kind==='forms_link'){const u=new URL(formUrl);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||!/^\/f\/[0-9a-f]{64}$/.test(u.pathname))throw Error('Enlace HTTPS de TARS Forms inválido');return {kind,token,message:{conversation:'PRUEBA TARS · Completa la dirección y barrio ficticios en nuestro formulario web de un solo uso. No se genera pedido.\n'+u.href}};}
  if(kind==='address_native')return {kind,token,message:{interactiveMessage:{body:{text:'PRUEBA TARS · Si aparece el selector, introduce solo datos ficticios; no uses una dirección guardada real. Si no aparece, escribe OMITIR.'},footer:{text:'Laboratorio sin ventas'},nativeFlowMessage:{buttons:[{name:'address_message',buttonParamsJson:JSON.stringify({display_text:'Añadir dirección'})}],messageVersion:1,messageParamsJson:'{}'}}}};
  if(kind==='address_capture')return {kind,token,message:{conversation:'PRUEBA TARS · Envía una dirección y un barrio ficticios, juntos (Dirección: Mz 3 casa 1; Barrio: Centro ficticio) o en dos mensajes: primero Mz 3 casa 1 y después Centro ficticio. No necesitas etiquetas si los envías separados. OMITIR para saltar.'}};
  if(kind==='address_text')return {kind,token,message:{conversation:'PRUEBA TARS · Alternativa por texto, NO es un formulario nativo. Envía datos ficticios en dos líneas:\nDirección: Calle ficticia 15\nBarrio: Barrio ficticio'}};
@@ -30,7 +31,7 @@ function makeProbe(kind,flowId=''){
  return {kind,token,message:{interactiveMessage:{body:{text:kind==='flow'?'PRUEBA TARS · Completa los campos con datos ficticios. No se registra ningún pedido.':'PRUEBA TARS · Pulsa el botón para comprobar si WhatsApp admite mensajes interactivos.'},footer:{text:'Laboratorio sin ventas'},nativeFlowMessage:{buttons:[button],messageVersion:1,messageParamsJson:'{}'}}}};
 }
 function nodes(kind){
- if(['location_text','address_text','address_field','neighborhood_field','address_capture','list_legacy'].includes(kind))return [];
+ if(['location_text','address_text','address_field','neighborhood_field','address_capture','forms_link','list_legacy'].includes(kind))return [];
  if(kind==='location_private')return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:'send_location'}}]}]},{tag:'bot',attrs:{biz_bot:'1'}}];
  if(kind==='location_proto')return [];
  if(kind==='location_header')return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:'send_location'}}]}]}];
@@ -50,6 +51,7 @@ function isRecipient(m,allowed){return !!m?.key&&!m.key.fromMe&&allowed.some(j=>
 function parseReply(m,probe,allowed){
  if(!isRecipient(m,allowed))return null;
  const c=extract(m.message);
+ if(probe.kind==='forms_link')return null;
  if(probe.kind==='address_native'){
   const r=c.interactiveResponseMessage,n=r?.nativeFlowResponseMessage,raw=n?.paramsJson;
   if(typeof raw!=='string'||raw.length>4096)return null;

@@ -7,15 +7,15 @@ const V6_STAGES=['list_biz','list_buttons','location_wrapped','location_text','a
 const V7_STAGES=['location_private'];
 const V71_STAGES=['location_header','location_proto','location_text'];
 const V81_STAGES=['address_native','address_capture','address_confirm'];
-const names={address_native:'Selector nativo de dirección (experimental)',address_capture:'Captura conversacional de dirección y barrio',address_confirm:'Confirmación de los datos capturados',buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_legacy:'Lista tradicional listMessage',list_biz:'Lista tradicional con nodo de lista',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_minimal:'Ubicación nativa con parámetros mínimos',location_wrapped:'Ubicación nativa con envoltorio de contexto',location_private:'Ubicación nativa con nodo para chat privado',location_header:'Ubicación sin envoltorio, cabecera explícita y contexto',location_proto:'Solicitud directa requestLocationMessage',location_text:'Ubicación mediante adjunto',address_text:'Dirección y barrio por texto (alternativa)',address_field:'Dirección en mensaje separado',neighborhood_field:'Barrio en mensaje separado',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
-function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
+const names={forms_link:'TARS Forms · enlace web propio',address_native:'Selector nativo de dirección (experimental)',address_capture:'Captura conversacional de dirección y barrio',address_confirm:'Confirmación de los datos capturados',buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_legacy:'Lista tradicional listMessage',list_biz:'Lista tradicional con nodo de lista',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_minimal:'Ubicación nativa con parámetros mínimos',location_wrapped:'Ubicación nativa con envoltorio de contexto',location_private:'Ubicación nativa con nodo para chat privado',location_header:'Ubicación sin envoltorio, cabecera explícita y contexto',location_proto:'Solicitud directa requestLocationMessage',location_text:'Ubicación mediante adjunto',address_text:'Dirección y barrio por texto (alternativa)',address_field:'Dirección en mensaje separado',neighborhood_field:'Barrio en mensaje separado',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
+function createSequence({stages=DEFAULT_STAGES,flowId='',formUrl='',clock=Date.now}={}){
  if(!Array.isArray(stages)||!stages.length||stages.length>9||stages.some(k=>!Object.hasOwn(names,k))||new Set(stages).size!==stages.length)throw Error('Secuencia inválida');
  if(stages.includes('flow')&&!validFlow(flowId))throw Error('Se necesita un Flow propio publicado');
  let index=0,active=null,results=[],seen=new Set();
  function next(){
   if(active)throw Error('Ya existe una prueba activa');
   if(index>=stages.length)return null;
-  const probe=makeProbe(stages[index],flowId);
+  const probe=makeProbe(stages[index],flowId,formUrl);
   if(probe.kind==='address_confirm'&&!results.some(r=>r.stage==='address_capture'&&r.status==='ok')){results.push({stage:probe.kind,label:names[probe.kind],status:'skipped',detail:'No se completaron ambos campos de captura',delivery:'pending'});index++;return next();}
   active={probe,index,started:0,delivery:'pending'};return active;
  }
