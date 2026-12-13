@@ -5,6 +5,8 @@ struct InstallerSetup:View{
     @State private var host=""
     @State private var key=""
     @State private var pin=""
+    @State private var certificate=""
+    @State private var checking=false
     @State private var ready=false
     @State private var error=""
     var body:some View{
@@ -18,15 +20,24 @@ struct InstallerSetup:View{
                 TextField("https://IP-privada:8766",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Huella SHA-256",text:$pin).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("Copia la huella directamente del Android. Activa Cloudflare One del negocio. No se aceptan certificados diferentes.")
                     .font(.footnote)
-                Button("Guardar y probar conexión"){
-                    do{
-                        try pos.configurePrivate(host,key,pin)
-                        key="";pin="";error=""
-                        Task{await pos.refresh();if pos.connected{dismiss()}else{error=pos.connectionStatus}}
-                    }catch let e{error=e.localizedDescription}
-                }.disabled(!ready || host.isEmpty || key.isEmpty || pin.isEmpty || pos.busy || pos.pendingSale != nil)
+                Button("Probar y guardar conexión"){
+                    Task {
+                        checking=true
+                        defer{checking=false}
+                        let origin=host, apiKey=key, fingerprint=pin, pem=certificate
+                        do {
+                            _ = try await pos.probePrivate(origin,apiKey,fingerprint,pem)
+                            guard host==origin,key==apiKey,pin==fingerprint,certificate==pem else{return}
+                            try pos.configurePrivate(origin,apiKey,fingerprint,pem)
+                            key="";pin="";certificate="";error=""
+                            await pos.refresh()
+                            dismiss()
+                        }catch{self.error=error.localizedDescription}
+                    }
+                }.disabled(!ready || checking || host.isEmpty || key.isEmpty || (pin.isEmpty && certificate.isEmpty) || pos.busy || pos.pendingSale != nil)
                 if !error.isEmpty{Text(error).foregroundStyle(.red)}
             }
             Section("3 · Validación"){

@@ -49,11 +49,12 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$stage/new" "$stage/old"
-for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders;do
+for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer;do
  cp "$repo/server/commercial/$n.js" "$stage/new/"
 done
-cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/new/"
-for f in "$stage/new/"*; do node --check "$f"; done
+cp "$here/"{config.cjs,runtime.cjs,control.cjs,recover-control.sh} "$stage/new/"
+for f in "$stage/new/"*.js "$stage/new/"*.cjs; do node --check "$f"; done
+bash -n "$stage/new/recover-control.sh"
 
 maintenance=1
 sv -w 30 stop "$name"

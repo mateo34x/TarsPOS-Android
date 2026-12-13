@@ -1,0 +1,93 @@
+package com.tars.pos;
+
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.TextView;
+import org.json.JSONObject;
+
+final class PrivateConnectionPage extends InstallerPage {
+    private final EditText origin, fingerprint, password, certificate;
+    private final TextView result;
+    private MainActivity.ApiSession verified;
+    private boolean checking;
+
+    PrivateConnectionPage(MainActivity activity){
+        super(activity,"Conexión privada HTTPS",activity::closeInstallerPage);
+        origin=activity.assistedInput(body,"URL privada · https://IP:8766",session.host.startsWith("https://")?session.host:"",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        fingerprint=activity.assistedInput(body,"Huella SHA-256 del Android servidor",session.pin,InputType.TYPE_CLASS_TEXT);
+        password=activity.assistedInput(body,"Clave individual de acceso","",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        certificate=new androidx.appcompat.widget.AppCompatEditText(activity);
+        certificate.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        certificate.setMinLines(2);
+        body.addView(activity.field("Certificado PEM verificado (opcional)",certificate));
+        body.addView(activity.text("Copia el certificado o la huella desde Termux. Ambos deben coincidir si se proporcionan.",14,activity.MUTED,false));
+        activity.button(body,"Probar conectividad",this::probe);
+        activity.button(body,"Guardar y conectar",this::save);
+        result=activity.text("",15,activity.INK,false);body.addView(result);
+        body.addView(status);
+    }
+
+    private MainActivity.ApiSession candidate()throws Exception{
+        String url=origin.getText().toString().trim();
+        String pin=ServerEndpoint.normalizePin(fingerprint.getText().toString());
+        String pem=certificate.getText().toString().trim();
+        if(!pem.isEmpty()){
+            String fromCertificate=ServerEndpoint.certificatePin(pem);
+            if(!pin.isEmpty()&&!pin.equals(fromCertificate))throw new IllegalArgumentException("La huella y el certificado no coinciden.");
+            pin=fromCertificate;
+        }
+        ServerEndpoint endpoint=ServerEndpoint.parse(url,pin);
+        String key=password.getText().toString().trim();
+        if(key.isEmpty()&&url.equals(session.host)&&pin.equals(session.pin))key=session.key;
+        if(endpoint==null||!endpoint.encrypted()||!key.matches("[a-f0-9]{64}"))
+            throw new IllegalArgumentException("Revisa la URL privada, la huella y la clave individual.");
+        return new MainActivity.ApiSession(endpoint.origin,key,pin,session.test,session.epoch);
+    }
+
+    private void probe(){
+        if(checking)return;
+        final MainActivity.ApiSession input;
+        try{input=candidate();}
+        catch(Exception error){status.setText(error.getMessage());return;}
+        checking=true;verified=null;status.setText("Comprobando certificado y API…");
+        new Thread(()->{
+            JSONObject state=null;
+            try{state=activity.request("server-control",null,input);}
+            catch(Exception ignored){}
+            JSONObject snapshot=state;
+            activity.runOnUiThread(()->{
+                checking=false;
+                if(!active())return;
+                if(snapshot==null||!snapshot.has("running")){
+                    result.setText("");
+                    status.setText("Conexión privada no confirmada. Revisa la ruta, el certificado y la clave.");
+                    return;
+                }
+                verified=input;status.setText("Certificado y acceso verificados.");
+                JSONObject tunnel=snapshot.optJSONObject("tunnel");
+                result.setText("Supervisor accesible · API "+(snapshot.optBoolean("api")?"activa":"detenida")+
+                    "\nConector Cloudflare: "+connector(tunnel==null?"":tunnel.optString("connector")));
+            });
+        },"tars-private-probe").start();
+    }
+
+    private static String connector(String value){
+        switch(value){
+            case "running":return "proceso en ejecución";
+            case "stopped":return "detenido";
+            case "not_configured":return "sin configurar";
+            default:return "no disponible";
+        }
+    }
+
+    private void save(){
+        try{
+            MainActivity.ApiSession profile=candidate();
+            if(verified==null||!profile.host.equals(verified.host)||!profile.key.equals(verified.key)||!profile.pin.equals(verified.pin)){
+                status.setText("Prueba esta configuración antes de guardarla.");return;
+            }
+            activity.applyPrivate(profile);
+        }catch(Exception error){status.setText("No se pudo guardar el acceso privado.");}
+    }
+}

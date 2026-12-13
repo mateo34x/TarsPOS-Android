@@ -74,7 +74,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         if (route === '/api/whatsapp-menu') return send(200,commercial.menuSettings());
         if (route === '/api/payment-proof') return send(200,commercial.readProof(url.searchParams.get('id'),test));
         if (route === '/api/emergency-alert') return send(200,{...commercial.emergencyStatus(),online:!test && !!getSocket()});
-        if (route === '/api/session-health') return send(200,test ? {state:'test'} : sessionHealth());
+        if (route === '/api/session-health') return send(200,test ? {state:'test'} : {...sessionHealth(),printerMode:commercial.printerMode?.()});
         if (route !== '/api/dashboard') return send(404,{error:'Ruta no disponible'});
         const get = name => url.searchParams.get(name) ?? undefined;
         const result = commercial.appPage({test,online:!test && !!getSocket(),view:get('view')??'dashboard',
@@ -124,6 +124,10 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
             return send(400,{error:'Solicitud inválida'});
           }
           return send(200,{message:await commercial.inboxAction(socket,data,test,actor.name,authorize)});
+        }
+        if(data.action==='printerTest'){
+          if(!test||!commercial.testPrinter)return send(400,{error:'Prueba USB no disponible en este modo'});
+          return send(200,{message:await commercial.testPrinter(authorize)});
         }
         return send(200,{message:await commercial.appAction(socket,data,test,actor.name,authorize)});
       } finally {

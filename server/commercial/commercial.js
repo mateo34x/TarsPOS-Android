@@ -2,7 +2,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
-const { execFile } = require('node:child_process');
 const {createEmergencyAlerts} = require('./emergency-alert');
 const readModel=require('./read-model');
 const {openDrafts}=require('./draft-store');
@@ -10,8 +9,6 @@ const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit}=require('./order-interpreter');
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
-const { promisify } = require('node:util');
-const exec = promisify(execFile);
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
 const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
 const {openBusiness,routeQuote,coordinates}=require('./business-settings');
@@ -153,73 +150,7 @@ function receipt(o,copy=false,correction=false,brand=null){
   return Buffer.concat(parts);
 }
 
-// USB_AUTO_V1
-let preparingUsb = null;
-async function usbDevice() {
-  const {stdout} = await exec('termux-usb', ['-l'], {timeout: 10000});
-  let devices;
-  try { devices = JSON.parse(stdout); } catch { throw Error('Respuesta USB no valida'); }
-  if (!Array.isArray(devices) || !devices.length) throw Error('Impresora USB no detectada');
-  if (devices.length !== 1) throw Error('Hay varios USB: conecta solo la impresora');
-  const device = devices[0];
-  if (typeof device !== 'string' || !/^\/dev\/bus\/usb\/\d+\/\d+$/.test(device)) throw Error('Ruta USB no valida');
-  return device;
-}
-async function preparePrinter() {
-  if (preparingUsb) return preparingUsb;
-  preparingUsb = (async () => {
-    for (let attempt=0; attempt<2; attempt++) {
-      const device = await usbDevice();
-      console.log('[POS USB] Detectado: ' + device);
-      let r;
-      try { r = await exec('termux-usb', ['-r', device], {timeout: 90000}); }
-      catch (e) { throw Error('No se pudo solicitar permiso USB: ' + (e.stdout || e.stderr || e.message).trim()); }
-      const answer = (r.stdout + '\n' + r.stderr).trim();
-      if (await usbDevice() !== device) continue;
-      if (!/permission granted\b/i.test(answer)) throw Error('Permiso USB no concedido: ' + (answer || 'sin respuesta'));
-      console.log('[POS USB] Permiso concedido: ' + device);
-      return device;
-    }
-    throw Error('La direccion USB cambio durante la autorizacion');
-  })();
-  try { return await preparingUsb; } finally { preparingUsb = null; }
-}
-// USB_MONITOR_V2: comprobacion periodica sin root.
-let usbMonitorStarted=false;
-function startUsbMonitor(shouldPrompt=()=>true){
-  if(usbMonitorStarted)return;
-  usbMonitorStarted=true;
-  let last=null, busy=false;
-  async function tick(){
-    if(busy||!shouldPrompt()){last=null;return;}
-    busy=true;
-    try{
-      let device;
-      try{device=await usbDevice();}catch(e){
-        if(last!==null){console.warn('[POS USB] Desconectado o no disponible');last=null;}
-        return;
-      }
-      if(device===last)return;
-      last=device;
-      console.log('[POS USB] Conexion detectada: '+device);
-      try{await preparePrinter();console.log('[POS USB] Listo para imprimir');}
-      catch(e){console.warn('[POS USB] '+e.message+'; se volvera a solicitar al imprimir o reconectar');}
-    }finally{busy=false;}
-  }
-  void tick();setInterval(()=>void tick(),3000).unref();
-}
-async function printer(bytes) {
-  const device = await preparePrinter();
-  const home = path.join(process.env.HOME, 'TarsPOS');
-  const target = path.join(home, 'receipt.bin');
-  fs.writeFileSync(target, bytes, {mode:0o600});
-  try {
-    const r = await exec('termux-usb', ['-e', path.join(home,'printer_dynamic'), device], {timeout:25000});
-    if (!r.stdout.includes('ENVIO USB EXITOSO')) throw Error(r.stdout || r.stderr || 'Envio no confirmado');
-  } catch(e) {
-    throw Error('Impresion no confirmada: ' + (e.stdout || e.stderr || e.message).trim());
-  } finally { try {fs.unlinkSync(target);} catch {} }
-}
+const {preparePrinter,startUsbMonitor,printer}=require('./usb-printer');
 // PAICHIN_GEOAPIFY_V1
 // PAICHIN_WEEKEND_V1
     function weekendSurcharge(meters, requestedAt, e=process.env) {
@@ -273,7 +204,7 @@ async function printer(bytes) {
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 if(DYNAMIC){if(!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');catalog.validate(db.catalog);PRODUCTS.splice(0,PRODUCTS.length,...db.catalog.slots);}
 const business=DYNAMIC?openBusiness(dir,()=>db.deliveryMode==='auto'?'auto':'manual'):null;
 const profile=()=>business?.profile()??{name:BUSINESS,address:ADDRESS,whatsapp:process.env.POS_PUBLIC_PHONE||'',pickup:true,delivery:true};
@@ -287,9 +218,27 @@ const printerMode=()=>DYNAMIC?(db.printerMode||'automatic'):'automatic';
 const autoPrint=()=>printerMode()==='automatic';
 const skipped=()=>printerMode()==='off'?'disabled':'manual';
 const printLabel=o=>({sent:'Recibo enviado.',disabled:'Impresión desactivada.',manual:'Impresión manual pendiente.',uncertain:'Impresión no confirmada; revisa antes de repetir.'}[o.printStatus]||'Impresión pendiente.');
+const currentPrint=new WeakMap();
+let automaticPrints=Promise.resolve();
 async function printOrder(o,corrected=false){
- if(!autoPrint()){if(o.printStatus==='uncertain')(o.printHistory??=[]).push({at:Date.now(),state:'uncertain',reason:'previous-revision'});o.printStatus=skipped();save();return;}
- o.printStatus='sending';save();try{await print(receipt(o,false,corrected,profile()));o.printStatus='sent';}catch{o.printStatus='uncertain';}save();
+ if(!autoPrint()){
+  if(o.printStatus==='uncertain')(o.printHistory??=[]).push({at:Date.now(),state:'uncertain',reason:'previous-revision'});
+  o.printStatus=skipped();save();return;
+ }
+ const ticket=receipt(o,false,corrected,profile());
+ o.printStatus='sending';save();
+ async function transfer(){try{await print(ticket);return 'sent';}catch{return 'uncertain';}}
+ if(!backgroundPrinting){o.printStatus=await transfer();save();return;}
+ const job=Symbol('print');
+ currentPrint.set(o,job);
+ automaticPrints=automaticPrints.then(async()=>{
+  if(currentPrint.get(o)!==job||o.printStatus!=='sending')return;
+  const result=autoPrint()?await transfer():skipped();
+  await serial(()=>{
+   if(currentPrint.get(o)!==job||o.printStatus!=='sending')return;
+   currentPrint.delete(o);o.printStatus=result;save();
+  });
+ }).catch(()=>{});
 }
 const transferInfo=()=>whatsappMenu.view().transferInfo||process.env.POS_TRANSFER_INFO||'Solicita al negocio los datos de transferencia.';
 const MAX_PROOF=2*1024*1024;
@@ -585,7 +534,7 @@ function assistedDrafts(chat,h){
 const editableDraft=o=>!!o&&cancellableDraft(o)&&!o.assistedOffer?.state?.match(/^(pending|uncertain)$/);
 const editableConfirmed=o=>!!o&&!o.test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&
  (DYNAMIC?(o.payment==='cash'||o.payment==='transfer'&&o.verified):(o.payment==='cash'&&!o.verified&&!o.proof&&!o.cashCollectedAt))&&
- !o.posPhoto&&o.source!=='pos'&&o.printStatus!=='sending'&&(DYNAMIC||o.printStatus!=='uncertain'||!autoPrint());
+ !o.posPhoto&&o.source!=='pos'&&(DYNAMIC||o.printStatus!=='sending')&&(DYNAMIC||o.printStatus!=='uncertain'||!autoPrint());
 function changeView(o){
  const p=o?.assistedChange;if(!p)return null;
  const state=!orderChange.reconciliationPending(p)&&['pending','accepted','sending','uncertain'].includes(p.state)&&Date.now()>=p.expiresAt?'expired':p.state;
@@ -696,7 +645,8 @@ async function assistedAction(s,a,test,actor,chat,h){
  o.stateRevision=(o.stateRevision||0)+1;
  (o.changeHistory??=[]).push({at:Date.now(),actor:'app:'+actor,code:p.code,oldItems,oldTotal,newItems:o.items,newTotal:total(o),revision:o.stateRevision,...(p.next?{previous,next:p.next,bankReference:p.bankReference||null,settlement:p.settlement||null,proof:p.proof||null}: {})});
  p.state='applied';p.appliedAt=Date.now();save();
- if(o.printStatus==='uncertain'){
+ if(['sending','uncertain'].includes(o.printStatus)){
+  currentPrint.delete(o);
   (o.printHistory??=[]).push({at:Date.now(),state:'uncertain',reason:'previous-revision'});
   o.printStatus=printerMode()==='off'?'disabled':'manual';save();
  }else await printOrder(o,true);
@@ -1244,7 +1194,7 @@ async function appAction(s,a,test,actor){
   if(!test&&(!Number.isSafeInteger(a.revision)||a.revision<0))fail('Actualiza la aplicación y vuelve a abrir el pedido');
   return smart.transition(o,{expected:a.expected,revision:a.revision,value:a.value,actor:'app:'+actor,test});
  }
- if(action==='reprint'){if(test)return 'Impresión simulada';if(printerMode()==='off')fail('Activa impresión manual o automática primero');if(o.stage!=='confirmed')fail('Solo pedidos confirmados');o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()));o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
+ if(action==='reprint'){if(test)return 'Impresión simulada';if(printerMode()==='off')fail('Activa impresión manual o automática primero');if(o.stage!=='confirmed')fail('Solo pedidos confirmados');if(DYNAMIC&&(o.printStatus==='sending'||Date.now()-(o.lastReprintAt||0)<5000))fail('Ya hay una impresión reciente o pendiente. Revisa el papel.');o.lastReprintAt=Date.now();o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()));o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
  if(action==='quote'){online();if(o.stage!=='quote'||!Number.isSafeInteger(a.value)||a.value<0||a.value>99999999)fail('Cotización inválida');o.deliveryFee=a.value;o.routeProvider=null;o.deliverySurcharge=0;o.deliveryPricingMode='manual';await offer(s,o);return 'Cotización enviada';}
  if(action==='proof'){online();if(o.stage!=='verify_transfer'||!o.proof)fail('No hay comprobante pendiente');if(a.value==='approve'){await verifyNew(s,o);return 'Pago verificado';}if(a.value==='reject'){delete o.proof;o.stage='proof';save();return 'Nuevo comprobante solicitado'+await notify('No hemos podido verificar el pago. Envía nuevamente el comprobante.');}fail('Acción inválida');}
  if(action==='assign'){if(o.stage!=='confirmed'||o.delivery!=='delivery'||o.fulfillment==='delivered'||!courierList().includes(a.value))fail('Domicilio o domiciliario no disponible');o.courier=a.value;o.assignedAt=Date.now();o.assignedBy='owner';save();return 'Domiciliario asignado';}
@@ -1263,6 +1213,9 @@ const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}}
+if(DYNAMIC)for(const order of Object.values(db.orders)){
+ if(order.printStatus==='sending'){order.printStatus='uncertain';recoveredAlerts=true;}
+}
 if(recoveredAlerts)save();
 return {
  businessSettings:business?()=>({...business.viewProfile(),open:service().open}):undefined,
@@ -1279,7 +1232,12 @@ return {
   authorize();
   return result?{available:true,...result}:{available:false,message:'Ruta no disponible o fuera de cobertura. Usa cotización manual.'};
  }:undefined,
- printerMode,readProof,menuSettings:()=>whatsappMenu.view(), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
+ testPrinter:DYNAMIC?async authorize=>{
+  authorize();
+  await print(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS POS\nPRUEBA USB - SIN VENTA\n'+new Date().toISOString()+'\n\n'),Buffer.from([29,86,0])]));
+  return 'Datos de prueba enviados por USB. Comprueba el papel.';
+ }:undefined,
+ printerMode,readProof,menuSettings:()=>({...whatsappMenu.view(),catalogText:menu()}), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),

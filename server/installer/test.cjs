@@ -177,3 +177,55 @@ test('R5 money reconciliation accounts for prior amounts and prohibits an implic
  assert.throws(()=>settlement(paid,{payment:'transfer'},30000,20000,0),/importe/);
  assert.deepEqual(settlement({payment:'cash'},{payment:'cash'},30000,40000,20000),{received:20000,delta:20000,kind:'cash'});
 });
+
+test('R5 text fallback survives an image error and the image can be removed',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-menu-'));
+ try{
+  const {openMenu}=require('../commercial/whatsapp-menu');
+  const store=openMenu(dir);
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  store.update({revision:0,image:png,menuMode:'image'});
+  const received=[];
+  const socket={sendMessage:async(_,value)=>{if(value.image)throw Error('Simulated USB-sized attachment failure');received.push(value.text);}};
+  const draft=require('../commercial/draft-flow').createDraftFlow({settings:store,menuText:()=> 'Catálogo disponible'});
+  await draft.sendMenu(socket,'qa');
+  assert.deepEqual(received,['Catálogo disponible']);
+  store.update({revision:1,image:null,menuMode:'text',menuText:'Texto nuevo'});
+  await draft.sendMenu(socket,'qa');
+  assert.deepEqual(received,['Catálogo disponible','Texto nuevo']);
+  assert.equal(openMenu(dir).view().image,null);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('R5 USB queue does not block new sales, never repeats an identical sale and exposes a separate test ticket',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-usb-'));
+ try{
+  const c={name:'Tienda QA',address:'',phone:'570000000000'};
+  cfg.create(root,c);cfg.apply(c);
+  const rootData=path.join(root,'data-pos');
+  const {createPOS}=require('../commercial/commercial');
+  let completeUsb;
+  const blocked=new Promise(resolve=>completeUsb=resolve);
+  const tickets=[];
+  const pos=createPOS({dir:rootData,backgroundPrinting:true,print:async bytes=>{tickets.push(bytes);await blocked;}});
+  const invoke=payload=>pos.appAction(null,payload,false,'qa');
+  await invoke({action:'catalog',operation:'add',revision:0,name:'Servicio',price:6000});
+  await invoke({action:'printerMode',value:'automatic'});
+  const sale={action:'create',requestId:require('node:crypto').randomUUID(),items:[{i:0,q:1}],payment:'cash',cash:6000};
+  await invoke(sale);
+  await invoke(sale);
+  await invoke({...sale,requestId:require('node:crypto').randomUUID()});
+  assert.equal(pos.appSnapshot(false,false).salesCount,2);
+  assert.equal(tickets.length,1);
+  await invoke({action:'printerMode',value:'off'});
+  completeUsb();
+  for(let i=0;i<20&&pos.appSnapshot(false,false).orders.some(o=>o.printStatus==='sending');i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(new Set(pos.appSnapshot(false,false).orders.map(o=>o.printStatus)),new Set(['sent','disabled']));
+  let auth=0;
+  await pos.testPrinter(()=>{auth++;});
+  assert.equal(auth,1);
+  assert.equal(tickets.length,2);
+  assert.match(tickets[1].toString(),/PRUEBA USB - SIN VENTA/);
+  assert.equal(pos.appSnapshot(false,false).salesCount,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

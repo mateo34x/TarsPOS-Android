@@ -756,6 +756,9 @@ struct Settings:View{
     @State private var accessSecret=""
     @State private var connectionKind="legacy"
     @State private var fingerprint=""
+    @State private var certificate=""
+    @State private var tunnelStatus=""
+    @State private var probing=false
     var body:some View{Form{
         if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
@@ -769,7 +772,10 @@ struct Settings:View{
             TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             if connectionKind=="private"{
                 TextField("Huella SHA-256 del certificado",text:$fingerprint).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Activa Cloudflare One de tu organización. Copia la huella directamente del Redmi; no la obtengas de una página remota.").font(.caption)
+                TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("Copia el certificado o la huella directamente del Android servidor.").font(.caption)
+                Button("Probar conectividad y túnel"){Task{await connectPrivate(save:false)}}.disabled(probing || pos.busy)
+                if !tunnelStatus.isEmpty{Text(tunnelStatus).font(.footnote)}
             }
             if connectionKind=="access"{
                 TextField("Access Client ID",text:$accessID).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -777,7 +783,10 @@ struct Settings:View{
                 Text("Solo un dominio propio protegido con Access y validado por el administrador. No uses workers.dev ni trycloudflare.com.").font(.caption)
             }
             SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Guardar y conectar"){do{if connectionKind=="private"{try pos.configurePrivate(host,key,fingerprint)}else if connectionKind=="access"{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";fingerprint="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}.disabled(pos.busy)
+            Button("Guardar y conectar"){
+                if connectionKind=="private"{Task{await connectPrivate(save:true)}}
+                else{do{if connectionKind=="access"{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}
+            }.disabled(pos.busy || probing)
             Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
             if let last=pos.lastConnected{LabeledContent("Última conexión"){Text(last,style:.time)}}
             Button("Buscar servidor"){Task{await pos.searchServer()}}.disabled(pos.busy)
@@ -796,7 +805,24 @@ struct Settings:View{
         }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "Cloudflare Private: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
+    private func connectPrivate(save: Bool) async {
+        probing=true
+        defer {probing=false}
+        let origin=host, apiKey=key, pin=fingerprint, pem=certificate
+        do{
+            let snapshot=try await pos.probePrivate(origin,apiKey,pin,pem)
+            guard host==origin,key==apiKey,fingerprint==pin,certificate==pem else{return}
+            let connector=snapshot.obj("tunnel").str("connector")
+            let detail=connector=="running" ? "proceso en ejecución" : connector=="stopped" ? "detenido" : "no confirmado"
+            tunnelStatus="Supervisor verificado · API "+(snapshot.flag("api") ? "activa":"detenida")+" · Cloudflare "+detail
+            if save{
+                try pos.configurePrivate(origin,apiKey,pin,pem)
+                key="";certificate="";fingerprint=pos.privateFingerprint
+                await pos.refresh()
+            }
+        }catch{tunnelStatus=error.localizedDescription}
+    }
 }
 struct MenuSettings:View{
     @EnvironmentObject var pos:POS
@@ -813,8 +839,14 @@ struct MenuSettings:View{
     var body:some View{Form{if config.isEmpty{ProgressView()}else{
         Toggle("Enviar menú automático",isOn:$enabled)
         if config["menuMode"] != nil{Picker("Formato",selection:$menuMode){Text("Solo texto").tag("text");Text("Texto e imagen").tag("both");Text("Solo imagen").tag("image")};Section("Texto del menú (vacío = catálogo automático)"){TextEditor(text:$menuText).frame(minHeight:85)}}
-        if let image=image,let ui=UIImage(data:image){Image(uiImage:ui).resizable().scaledToFit().frame(maxHeight:240)}
-        PhotosPicker("Seleccionar o cambiar imagen",selection:$photo,matching:.images);Button("Eliminar imagen",role:.destructive){image=nil;imageChanged=true}
+        Section("Vista previa de WhatsApp"){
+            if menuMode != "text",let image,let ui=UIImage(data:image){Image(uiImage:ui).resizable().scaledToFit().frame(maxHeight:240)}
+            if menuMode != "image" || image==nil{
+                Text(menuText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? config.str("catalogText","Catálogo automático"):menuText)
+            }else{Text("Si la imagen falla se enviará texto.").font(.caption)}
+        }
+        PhotosPicker("Seleccionar o cambiar imagen",selection:$photo,matching:.images)
+        Button("Eliminar imagen",role:.destructive){image=nil;imageChanged=true;menuMode="text"}.disabled(image==nil)
         ForEach(keys.indices,id:\.self){i in Section(labels[i]){TextEditor(text:Binding(get:{fields[keys[i]] ?? ""},set:{fields[keys[i]]=$0})).frame(minHeight:85)}}
         Button("Guardar"){var payload:JSON=["revision":config.num("revision"),"enabled":enabled];for(k,v)in fields{payload[k]=v};if config["menuMode"] != nil{payload["menuMode"]=menuMode;payload["menuText"]=menuText};if imageChanged{payload["image"]=image?.base64EncodedString() as Any? ?? NSNull()};Task{if await pos.send("whatsapp-menu",payload){await load()}}}.disabled(pos.busy || (config["menuMode"] != nil && menuMode != "text" && image == nil))
     }}.navigationTitle("Menú automático").task{await load()}.task(id:photo){if let raw=try? await photo?.loadTransferable(type:Data.self),!Task.isCancelled{

@@ -47,8 +47,8 @@ abstract class InstallerPage {
     final void show() { activity.showInstallerPage(this); androidx.core.view.ViewCompat.requestApplyInsets(screen); }
     final boolean active() { return activity.installerPage == this && activity.current(session); }
 
-    final void call(String route, JSONObject payload, Result result) {
-        if (pending || !active()) return;
+    final boolean call(String route, JSONObject payload, Result result) {
+        if (pending || !active()) return false;
         pending = true;
         new Thread(() -> {
             JSONObject value = null;
@@ -64,5 +64,6 @@ abstract class InstallerPage {
                 result.accept(response);
             });
         }, "tars-installer-api").start();
+        return true;
     }
 }

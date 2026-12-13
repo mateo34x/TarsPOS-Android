@@ -261,14 +261,48 @@ enum Vault {
         try Vault.saveAccess(profile);setAccessProfile(profile);self.host=origin;token=profile.apiKey
         UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
-    func configurePrivate(_ host:String,_ key:String,_ fingerprint:String)throws{
-        guard !busy,let origin=AccessProfile.privateOrigin(host) else{throw APIError(message:"Usa https://IP-privada:8766")}
-        let pin=fingerprint.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().replacingOccurrences(of:":",with:"")
-        let profile=AccessProfile(origin:origin,apiKey:key.trimmingCharacters(in:.whitespacesAndNewlines),clientID:"private-tls-v1",clientSecret:pin)
+    private func privateProfile(_ host: String,_ key: String,_ fingerprint: String,_ certificate: String) throws -> AccessProfile {
+        guard let origin=AccessProfile.privateOrigin(host) else{throw APIError(message:"Usa https://IP-privada:8766")}
+        var pin=fingerprint.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().replacingOccurrences(of:":",with:"")
+        let pem=certificate.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !pem.isEmpty {
+            let start="-----BEGIN CERTIFICATE-----", end="-----END CERTIFICATE-----"
+            guard pem.utf8.count<=16384,pem.hasPrefix(start),pem.hasSuffix(end),
+                  let bytes=Data(base64Encoded:String(pem.dropFirst(start.count).dropLast(end.count).filter{ !$0.isWhitespace })),
+                  SecCertificateCreateWithData(nil,bytes as CFData) != nil else{throw APIError(message:"Certificado PEM inválido")}
+            let actual=SHA256.hash(data:bytes).map{String(format:"%02x",Int($0))}.joined()
+            guard pin.isEmpty || pin==actual else{throw APIError(message:"La huella y el certificado no coinciden")}
+            pin=actual
+        }
+        let savedKey=origin==accessProfile?.origin && pin==accessProfile?.clientSecret ? accessProfile?.apiKey ?? "" : ""
+        let input=key.trimmingCharacters(in:.whitespacesAndNewlines)
+        let profile=AccessProfile(origin:origin,apiKey:input.isEmpty ? savedKey:input,clientID:"private-tls-v1",clientSecret:pin)
         guard profile.valid else{throw APIError(message:"Revisa la clave individual y huella SHA-256")}
-        try Vault.saveAccess(profile);setAccessProfile(profile);self.host=origin;token=profile.apiKey
-        UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
+        return profile
     }
+    func configurePrivate(_ host:String,_ key:String,_ fingerprint:String,_ certificate:String = "")throws{
+        guard !busy else{throw APIError(message:"Hay una operación en curso")}
+        let profile=try privateProfile(host,key,fingerprint,certificate)
+        try Vault.saveAccess(profile);setAccessProfile(profile);self.host=profile.origin;token=profile.apiKey
+        UserDefaults.standard.set(profile.origin,forKey:"host");mode="test";configurationID=UUID();reset()
+    }
+    func probePrivate(_ host: String,_ key: String,_ pin: String,_ certificate: String = "") async throws -> JSON {
+        let profile=try privateProfile(host,key,pin,certificate)
+        let config=URLSessionConfiguration.ephemeral
+        config.urlCache=nil
+        let probe=URLSession(configuration:config,delegate:NoRedirect(pinned:profile),delegateQueue:nil)
+        defer{probe.finishTasksAndInvalidate()}
+        guard let address=URL(string:profile.origin+"/api/server-control?mode=test") else{throw APIError(message:"URL privada inválida")}
+        var request=URLRequest(url:address)
+        request.timeoutInterval=10
+        request.setValue("Bearer "+profile.apiKey,forHTTPHeaderField:"Authorization")
+        let (data,response)=try await probe.data(for:request)
+        guard let http=response as? HTTPURLResponse,http.statusCode==200,
+              data.count<64*1024,let state=try JSONSerialization.jsonObject(with:data) as? JSON,
+              state["running"] is Bool else{throw APIError(message:"Supervisor o clave individual no verificados")}
+        return state
+    }
+    var privateFingerprint: String { privateCommercial ? accessProfile?.clientSecret ?? "" : "" }
     func reset() {generation=UUID();dashboard=[:];orders=[];chats=[];nextOffset=nil;connected=false;cachedOrigin=nil;cachedUntil = .distantPast;connectionStatus="Sin conexión";lastConnected=nil;alertBaseline=nil;observedMessages=[:];inboxLoaded=false;inboxStreamID=nil}
     func switchMode(_ value:String) {guard !busy,value != mode,["test","real"].contains(value) else{return};if value=="real" && (remote || !commercialAvailable){notice="Verifica primero la conexión comercial en Pruebas";return};mode=value;reset()}
     func disconnect(){guard !busy else{return};if secureCommercial || privateCommercial{Vault.clearAccess();setAccessProfile(nil)}else{Vault.clear(remote:remote)};token="";configurationID=UUID();reset()}

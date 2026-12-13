@@ -4,113 +4,145 @@ struct ServerControlView: View {
     @EnvironmentObject var pos: POS
     @State private var state: JSON = [:]
     @State private var error = ""
-    @State private var busy = false
+    @State private var reading = false
+    @State private var submitting = false
     @State private var selected: String?
+    @State private var showingLogs = false
 
+    private let background = Color(red:21/255,green:22/255,blue:27/255)
+    private let cardColor = Color(red:36/255,green:38/255,blue:46/255)
+    private let neutral = Color(red:48/255,green:49/255,blue:59/255)
+    private let green = Color(red:81/255,green:214/255,blue:138/255)
+    private let red = Color(red:251/255,green:171/255,blue:177/255)
+    private let light = Color(red:222/255,green:217/255,blue:246/255)
     private var running: Bool { state.flag("running") }
-    private var working: Bool { state.obj("job").str("state") == "running" }
-    private let columns = [GridItem(.adaptive(minimum: 120),spacing: 10)]
+    private var working: Bool { submitting || state.obj("job").str("state")=="running" }
+    private var disabled: Bool { state.isEmpty || working }
+    private var job: JSON { state.obj("job") }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
-                Panel {
-                    VStack(alignment: .leading,spacing: 12) {
-                        Label(state.isEmpty ? (error.isEmpty ? "Consultando supervisor" : "No disponible") : running ? "En ejecución" : "Detenido",
-                              systemImage:running ? "checkmark.circle.fill" : "stop.circle")
-                            .font(.title2.bold()).foregroundStyle(running ? TarsTheme.mint : Color.primary)
-                            .accessibilityAddTraits(.isHeader)
-                        LazyVGrid(columns:columns,alignment:.leading) {
-                            metric("WhatsApp",connectedWhatsApp,"bubble.left.and.bubble.right")
-                            metric("API",state.flag("api"),"network")
-                            metric("Base de datos",state.flag("database"),"externaldrive")
-                            metric("Arranque",state.flag("auto"),"power")
-                        }
-                    }
+            VStack(spacing: 10) {
+                statusCard
+                if working { ProgressView("Operación en curso").frame(maxWidth:.infinity,alignment:.leading).padding(8) }
+                if job.str("state")=="error" { Text(job.str("message","Operación no confirmada")).foregroundStyle(red) }
+                if !error.isEmpty { Text(error).foregroundStyle(red) }
+                let code=state.obj("pairing")
+                if !code.isEmpty {
+                    LabeledContent("Código de vinculación",value:code.str("code").isEmpty ? "Esperando…" : code.str("code"))
+                        .textSelection(.enabled).padding(12).background(cardColor,in:RoundedRectangle(cornerRadius:16))
                 }
-                if !error.isEmpty { Text(error).foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading) }
-                if working { ProgressView("Operación en curso") }
-                Panel {
-                    VStack(alignment: .leading,spacing: 10) {
-                        Text("Servicio POS").font(.headline).accessibilityAddTraits(.isHeader)
-                        LazyVGrid(columns:columns) {
-                            action("Iniciar","start","play.fill",unavailable:running)
-                            action("Detener","stop","stop.fill",unavailable:!running)
-                            action("Reiniciar","restart","arrow.clockwise",unavailable:!running)
-                        }
-                    }
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible())],spacing:10) {
+                    tile("Iniciar","play.circle",Color(red:23/255,green:57/255,blue:40/255),green,disabled:disabled||running){selected="start"}
+                    tile("Detener","stop",Color(red:64/255,green:39/255,blue:44/255),red,disabled:disabled || !running){selected="stop"}
+                    tile("Reiniciar","arrow.clockwise",Color(red:37/255,green:54/255,blue:74/255),Color(red:165/255,green:206/255,blue:248/255),disabled:disabled || !running){selected="restart"}
+                    tile("Consultar estado","waveform.path",neutral,light,disabled:reading){Task{await load()}}
+                    tile("Crear respaldo","externaldrive.badge.plus",neutral,light,disabled:disabled){selected="backup"}
+                    tile("Ver registros","terminal",neutral,light,disabled:false){showingLogs=true}
+                    tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){selected="pair"}
+                    tile("Comprobar impresora","printer",neutral,light,disabled:disabled){selected="printer"}
                 }
-                Panel {
-                    VStack(alignment:.leading,spacing:10) {
-                        Text("Mantenimiento").font(.headline).accessibilityAddTraits(.isHeader)
-                        LazyVGrid(columns:columns) {
-                            action("Respaldar","backup","externaldrive")
-                            action("Detectar USB","printer","printer")
-                            action(state.flag("auto") ? "Desactivar arranque" : "Activar arranque",state.flag("auto") ? "autoOff" : "autoOn","power")
-                            action("Vincular WhatsApp","pair","link",unavailable:state.flag("linked"))
-                        }
-                        let pairing = state.obj("pairing")
-                        if !pairing.isEmpty {
-                            LabeledContent("Código de vinculación",value:pairing.str("code").isEmpty ? "Esperando…" : pairing.str("code"))
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
-                Panel {
-                    VStack(alignment:.leading,spacing:9) {
-                        Text("Actividad reciente").font(.headline).accessibilityAddTraits(.isHeader)
-                        let entries=Array(state.rows("events").suffix(8).reversed())
-                        if entries.isEmpty { Text("Sin actividad registrada").foregroundStyle(TarsTheme.muted) }
-                        ForEach(Array(entries.enumerated()),id:\.offset) { entry in
-                            Text(entry.element.str("message")).font(.subheadline)
-                        }
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }
-                Button("Actualizar estado") { Task { await load() } }.disabled(busy)
+                Button { selected="printerTest" } label: {
+                    Label("Imprimir prueba USB",systemImage:"printer").frame(maxWidth:.infinity,alignment:.leading).padding(14)
+                        .background(cardColor,in:RoundedRectangle(cornerRadius:16))
+                }.buttonStyle(.plain).disabled(disabled || !running)
+                VStack(alignment:.leading,spacing:4) {
+                    Toggle(isOn:Binding(get:{state.flag("auto")},set:{ value in Task{await execute(value ? "autoOn":"autoOff")} })) {
+                        Label("Arranque automático",systemImage:"iphone").font(.headline)
+                    }.tint(green).disabled(disabled)
+                    Text("Inicia los servicios al encender Android con Termux:Boot.").font(.footnote).foregroundStyle(.secondary)
+                }.padding(14).background(cardColor,in:RoundedRectangle(cornerRadius:16))
             }.padding(16)
         }
-        .background(TarsTheme.bg.ignoresSafeArea())
+        .background(background.ignoresSafeArea())
         .navigationTitle("Control del servidor")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Confirmar operación del servidor",isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){
+        .navigationDestination(isPresented:$showingLogs){
+            List {
+                let entries=Array(state.rows("events").reversed())
+                if entries.isEmpty { Text("Sin registros disponibles") }
+                ForEach(Array(entries.enumerated()),id:\.offset) { entry in
+                    VStack(alignment:.leading){
+                        Text(entry.element.str("message"))
+                        if let at=entry.element["at"] as? Double { Text(Date(timeIntervalSince1970:at/1000),format:.dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }.navigationTitle("Registros del supervisor").task{await load()}.refreshable{await load()}
+        }
+        .confirmationDialog(selected=="printerTest" ? "Imprimir comprobante de prueba" : "Confirmar operación del servidor",
+                            isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){
             Button("Continuar"){if let op=selected{selected=nil;Task{await execute(op)}}}
             Button("Cancelar",role:.cancel){selected=nil}
         }
         .task {
             while !Task.isCancelled {
                 await load()
-                do { try await Task.sleep(nanoseconds:3_000_000_000) } catch { return }
+                do{try await Task.sleep(nanoseconds:3_000_000_000)}catch{return}
             }
         }
     }
 
-    private var connectedWhatsApp: Bool {
-        ["receiving","connected_unverified"].contains(state.str("whatsapp"))
+    private var statusCard: some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text("Estado del servidor").font(.subheadline).foregroundStyle(.secondary)
+            let service=state.str("serverState",state.isEmpty ? "" : running ? "running":"stopped")
+            Label(running ? "En ejecución" : service=="stopped" ? "Detenido" : reading && error.isEmpty ? "Consultando…" : "No disponible",
+                  systemImage:running ? "checkmark.circle" : "stop.circle")
+                .font(.title2.bold()).foregroundStyle(running ? green:red).accessibilityAddTraits(.isHeader)
+            Divider().padding(.vertical,7)
+            if !state.isEmpty {
+                let usb=state.obj("printer")
+                indicator("WhatsApp",["receiving","connected_unverified"].contains(state.str("whatsapp")),"conectado","desconectado")
+                indicator("Base de datos",state.flag("database"),"disponible","no disponible")
+                indicator("Servidor API",state.flag("api"),"activo","no disponible")
+                indicator("Impresora",usb.flag("detected"),"USB detectada","por comprobar")
+                if !usb.isEmpty {
+                    let permission=usb.str("permission")
+                    let print=usb.str("lastPrint")
+                    Text((permission=="granted" ? "Permiso concedido" : permission=="denied" ? "Permiso sin confirmar":"Permiso por verificar") +
+                         (print=="sent" ? " · Prueba enviada" : print=="uncertain" ? " · Prueba no confirmada":""))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(16)
+            .background(cardColor,in:RoundedRectangle(cornerRadius:16))
     }
-    private func metric(_ title: String,_ available: Bool,_ icon: String) -> some View {
-        VStack(alignment:.leading,spacing:4) {
-            Label(title,systemImage:icon).font(.caption).foregroundStyle(TarsTheme.muted)
-            Text(state.isEmpty ? "Sin confirmar" : available ? "Disponible" : "Inactivo")
-                .font(.subheadline.weight(.semibold))
-        }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
+
+    private func indicator(_ name: String,_ available: Bool,_ yes: String,_ no: String) -> some View {
+        HStack(spacing:9) {
+            Image(systemName:available ? "checkmark.circle" : "minus.circle")
+                .foregroundStyle(available ? green:Color.secondary).accessibilityHidden(true)
+            Text(name+" "+(available ? yes:no)).font(.body.weight(.medium))
+        }
     }
-    private func action(_ title: String,_ command: String,_ icon: String,unavailable: Bool = false) -> some View {
-        Button { selected=command } label: {
-            Label(title,systemImage:icon).frame(maxWidth:.infinity,minHeight:38)
-        }.buttonStyle(.bordered).disabled(busy||working||state.isEmpty||unavailable)
+
+    private func tile(_ title: String,_ icon: String,_ background: Color,_ tint: Color,disabled: Bool,action: @escaping ()->Void) -> some View {
+        Button(action:action) {
+            VStack(spacing:9) {
+                Image(systemName:icon).font(.title2.weight(.semibold)).accessibilityHidden(true)
+                Text(title).font(.headline).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            }.padding(8).frame(maxWidth:.infinity,minHeight:110)
+                .foregroundStyle(tint).background(background,in:RoundedRectangle(cornerRadius:16))
+        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.64:1)
     }
+
     private func load() async {
-        guard !busy else { return }
-        busy=true
-        defer { busy=false }
-        do { state=try await pos.request("server-control");error="" }
-        catch { if !Task.isCancelled { self.error=error.localizedDescription;state=[:] } }
+        guard !reading,!submitting else{return}
+        reading=true
+        defer{reading=false}
+        do{
+            let snapshot=try await pos.request("server-control")
+            if !submitting {state=snapshot;error=""}
+        }catch{if !Task.isCancelled && !submitting {self.error=error.localizedDescription;state=[:]}}
     }
+
     private func execute(_ op: String) async {
-        guard !busy else { return }
-        busy=true
-        do { _ = try await pos.request("server-control",["action":op]);error="";busy=false;await load() }
-        catch { busy=false;self.error=error.localizedDescription }
+        guard !working else{return}
+        submitting=true
+        do{let response=try await pos.request("server-control",["action":op]);state["job"]=response.obj("job");error=""}
+        catch{self.error=error.localizedDescription}
+        submitting=false
+        if error.isEmpty { await load() }
     }
 }
 
