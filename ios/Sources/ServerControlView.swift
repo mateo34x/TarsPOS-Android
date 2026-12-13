@@ -8,6 +8,7 @@ struct ServerControlView: View {
     @State private var submitting = false
     @State private var selected: String?
     @State private var showingLogs = false
+    @State private var operationRevision = 0
 
     private let background = Color(red:21/255,green:22/255,blue:27/255)
     private let cardColor = Color(red:36/255,green:38/255,blue:46/255)
@@ -129,16 +130,18 @@ struct ServerControlView: View {
     private func load() async {
         guard !reading,!submitting else{return}
         reading=true
+        let revision=operationRevision
         defer{reading=false}
         do{
             let snapshot=try await pos.request("server-control")
-            if !submitting {state=snapshot;error=""}
-        }catch{if !Task.isCancelled && !submitting {self.error=error.localizedDescription;state=[:]}}
+            if revision==operationRevision && !submitting {state=snapshot;error=""}
+        }catch{if revision==operationRevision && !Task.isCancelled && !submitting {self.error=error.localizedDescription;state=[:]}}
     }
 
     private func execute(_ op: String) async {
         guard !working else{return}
         submitting=true
+        operationRevision+=1
         do{let response=try await pos.request("server-control",["action":op]);state["job"]=response.obj("job");error=""}
         catch{self.error=error.localizedDescription}
         submitting=false

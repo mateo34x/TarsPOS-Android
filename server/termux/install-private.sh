@@ -32,7 +32,7 @@ case "$mode" in
   token="$HOME/.tars-tunnel/token"
   test -s "$token"; test "$(stat -c %a "$token")" = 600
   # Do not create another replica while the manual connector is active.
-  if pgrep -f '[c]loudflared tunnel run --token-file' >/dev/null; then
+  if pgrep -f '[c]loudflared tunnel .*--token-file' >/dev/null; then
     echo 'Detén solo el conector nombrado manual antes de instalar este servicio.' >&2; exit 2
   fi
   ;;
@@ -49,7 +49,7 @@ printf '#!%s/bin/bash\nset -euo pipefail\numask 077\nexec 2>&1\n' "$prefix" > "$
 if [[ "$mode" == tls ]]; then
   printf 'exec node %q %q %q %q\n' "$here/private-tls.cjs" "$ip" "$state/cert.pem" "$state/key.pem" >> "$stage/run"
 else
-  printf 'exec cloudflared tunnel run --token-file %q\n' "$token" >> "$stage/run"
+  printf 'exec cloudflared tunnel --metrics 127.0.0.1:20246 run --token-file %q\n' "$token" >> "$stage/run"
 fi
 printf '#!%s/bin/bash\nsleep 5\n' "$prefix" > "$stage/finish"
 printf '#!%s/bin/bash\nexec svlogd -tt %q\n' "$prefix" "$log" > "$stage/log/run"

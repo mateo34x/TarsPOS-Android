@@ -813,8 +813,10 @@ struct Settings:View{
         do{
             let snapshot=try await pos.probePrivate(origin,apiKey,pin,pem)
             guard host==origin,key==apiKey,fingerprint==pin,certificate==pem else{return}
-            let connector=snapshot.obj("tunnel").str("connector")
-            let detail=connector=="running" ? "proceso en ejecución" : connector=="stopped" ? "detenido" : "no confirmado"
+            let tunnel=snapshot.obj("tunnel")
+            let connector=tunnel.str("connector"), edge=tunnel.str("edge")
+            let detail=edge=="connected" ? "conectado al borde" : edge=="disconnected" ? "sin conexión al borde" :
+                connector=="running" ? "proceso en ejecución" : connector=="stopped" ? "detenido" : "no confirmado"
             tunnelStatus="Supervisor verificado · API "+(snapshot.flag("api") ? "activa":"detenida")+" · Cloudflare "+detail
             if save{
                 try pos.configurePrivate(origin,apiKey,pin,pem)

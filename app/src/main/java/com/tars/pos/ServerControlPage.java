@@ -23,6 +23,8 @@ final class ServerControlPage extends InstallerPage {
     private final Map<String,View> actions = new LinkedHashMap<>();
     private JSONObject latest;
     private boolean changingStartup, submitting;
+    private String deferredCommand;
+    private final Runnable poll=this::tick;
     private final View recovery;
 
     ServerControlPage(MainActivity activity) {
@@ -89,12 +91,12 @@ final class ServerControlPage extends InstallerPage {
         enableActions();
     }
 
-    void start() { activity.timer.post(this::tick); }
+    void start() { activity.timer.removeCallbacks(poll);activity.timer.post(poll); }
 
     private void tick() {
         if (!active()) return;
         if (activity.active) load();
-        activity.timer.postDelayed(this::tick,3000);
+        activity.timer.postDelayed(poll,3000);
     }
 
     private void load() { call("server-control",null,this::display); }
@@ -134,12 +136,15 @@ final class ServerControlPage extends InstallerPage {
             pairing.setText(pair==null?"":code.isEmpty()?"Esperando código…":"Código de vinculación: "+code);
             changingStartup=true;startup.setChecked(value.optBoolean("auto"));changingStartup=false;
         }
-        enableActions();
+        String queued=deferredCommand;
+        deferredCommand=null;
+        if(queued!=null&&value!=null)send(queued);
+        else enableActions();
     }
 
     private void enableActions() {
         JSONObject job=latest==null?null:latest.optJSONObject("job");
-        boolean working=submitting||(job!=null&&"running".equals(job.optString("state")));
+        boolean working=submitting||deferredCommand!=null||(job!=null&&"running".equals(job.optString("state")));
         boolean running=latest!=null&&latest.optBoolean("running");
         boolean linked=latest!=null&&latest.optBoolean("linked");
         progress.setVisibility(working?View.VISIBLE:View.GONE);
@@ -160,7 +165,7 @@ final class ServerControlPage extends InstallerPage {
     }
 
     private void send(String command) {
-        if (!active()||submitting) return;
+        if (!active()||submitting||deferredCommand!=null) return;
         submitting=true;enableActions();
         if (!call("server-control",activity.obj("action",command),value -> {
             submitting=false;
@@ -170,7 +175,7 @@ final class ServerControlPage extends InstallerPage {
                 changingStartup=true;startup.setChecked(latest.optBoolean("auto"));changingStartup=false;
             }
             enableActions();
-        })) { submitting=false;enableActions(); }
+        })) { submitting=false;deferredCommand=command;enableActions(); }
     }
 
     private void openLogs(){
@@ -226,7 +231,7 @@ final class ServerControlPage extends InstallerPage {
 
     private void tile(LinearLayout row,String title,String name,int icon,int background,int tint,Runnable action) {
         LinearLayout view=activity.vertical();
-        view.setMinHeight(activity.dp(116));view.setGravity(Gravity.CENTER);
+        view.setMinimumHeight(activity.dp(116));view.setGravity(Gravity.CENTER);
         view.setPadding(activity.dp(9),activity.dp(13),activity.dp(9),activity.dp(13));
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),activity.bg(background,16),null));
         view.setOnClickListener(v->action.run());view.setFocusable(true);view.setContentDescription(title);

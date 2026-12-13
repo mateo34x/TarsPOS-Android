@@ -111,7 +111,14 @@ test('R4 integration: same order changes pickup to delivery and cash to verified
   const receive=(body,message={conversation:body})=>pos.handle({key:{remoteJid:jid,fromMe:false,id:crypto.randomUUID()},message,messageTimestamp:Math.floor(Date.now()/1000)},socket,body);
   const read=()=>JSON.parse(fs.readFileSync(fsPath));
   const proposal={action:'proposeChange',requestId:crypto.randomUUID(),items:[{i:0,q:1},{i:1,q:1}],kitchenConfirmed:true,cashUncollected:true,deliveryConfirmed:true,details:{name:'Maria QA',phone:'3011234567',delivery:'delivery',address:'Calle 12 casa 3',fee:5000,payment:'transfer'}};
-  await change(proposal);const p=read().orders[id].assistedChange;
+  await change(proposal);
+  const rejected=read().orders[id].assistedChange;
+  await receive('RECHAZO CAMBIO '+rejected.code);
+  assert.equal(read().orders[id].assistedChange.state,'declined');
+  assert.equal(read().orders[id].delivery,'pickup');
+  await assert.rejects(change({action:'applyChange',code:rejected.code,kitchenConfirmed:true,cashUncollected:true}));
+  await change({...proposal,requestId:crypto.randomUUID()});
+  const p=read().orders[id].assistedChange;
   assert.equal(read().orders[id].delivery,'pickup');assert.equal(p.next.deliveryFee,5000);
   const dispatch={action:'state',id,expected:'preparing',revision:0,value:'dispatched'};
   await assert.rejects(pos.appAction(socket,dispatch,false,'qa'),/Resuelve o descarta/);
@@ -186,7 +193,7 @@ test('R5 text fallback survives an image error and the image can be removed',asy
   const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
   store.update({revision:0,image:png,menuMode:'image'});
   const received=[];
-  const socket={sendMessage:async(_,value)=>{if(value.image)throw Error('Simulated USB-sized attachment failure');received.push(value.text);}};
+  const socket={sendMessage:async(_,value)=>{if(value.image)throw Error('Simulated image delivery failure');received.push(value.text);}};
   const draft=require('../commercial/draft-flow').createDraftFlow({settings:store,menuText:()=> 'Catálogo disponible'});
   await draft.sendMenu(socket,'qa');
   assert.deepEqual(received,['Catálogo disponible']);
@@ -228,4 +235,80 @@ test('R5 USB queue does not block new sales, never repeats an identical sale and
   assert.match(tickets[1].toString(),/PRUEBA USB - SIN VENTA/);
   assert.equal(pos.appSnapshot(false,false).salesCount,2);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('R5 stopped POS keeps authenticated status, fixed boot commands and sanitized logs accessible',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-boot-'));
+ let supervisor;
+ try{
+  for(const n of ['access.js','recovery-store.js','catalog.js','usb-printer.js'])
+   fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
+  fs.copyFileSync(path.join(__dirname,'control.cjs'),path.join(root,'control.cjs'));
+  cfg.create(root,{name:'Negocio QA',address:'',phone:'570000000000'});
+  const dir=path.join(root,'var','service','tars-installer-pos');
+  fs.mkdirSync(dir,{recursive:true});
+  fs.mkdirSync(path.join(root,'bin'));
+  fs.writeFileSync(path.join(root,'bin','sv'),'#!/bin/sh\nprintf "down: tars-installer-pos: 1s\\n"\n',{mode:0o700});
+  fs.writeFileSync(path.join(dir,'down'),'');
+  const access=require(path.join(root,'access'));
+  const token=access.issue(root,'qa');
+  supervisor=require(path.join(root,'control.cjs')).createControl({root,home:root,prefix:root,port:0,upstream:1});
+  await new Promise(resolve=>supervisor.once('listening',resolve));
+  const base='http://127.0.0.1:'+supervisor.address().port;
+  const req=(route,action)=>fetch(base+'/api/'+route,{headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   ...(action?{method:'POST',body:JSON.stringify({action})}:{})});
+  assert.equal((await req('dashboard?mode=test')).status,503);
+  const stopped=await (await req('server-control')).json();
+  assert.deepEqual([stopped.serverState,stopped.api,stopped.database,stopped.auto],['stopped',false,true,false]);
+  async function complete(action){
+   assert.equal((await req('server-control',action)).status,202);
+   for(let n=0;n<10;n++){
+    const latest=await (await req('server-control')).json();
+    if(latest.job?.state!=='running')return latest;
+   }
+   throw Error('Operación pendiente');
+  }
+  assert.equal((await complete('autoOn')).auto,true);
+  assert.ok(fs.existsSync(path.join(root,'.termux','boot','tars-installer')));
+  assert.equal((await complete('autoOff')).auto,false);
+  const denied=await complete('start');
+  assert.equal(denied.job.state,'error');
+  assert.match(denied.job.message,/no vinculado/i);
+  assert.equal(JSON.stringify(denied.events).includes(token),false);
+  access.revoke(root,'qa');
+  assert.equal((await req('server-control')).status,401);
+ }finally{if(supervisor)await new Promise(resolve=>supervisor.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('R5 app API synchronizes profile and rates between two individual app keys',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-apps-'));
+ let server;
+ try{
+  const config={name:'Local QA',address:'',phone:'570000000000'};
+  cfg.create(root,config);cfg.apply(config);
+  const access=require('../commercial/access');
+  const android=access.issue(root,'android-qa'),ios=access.issue(root,'ios-qa');
+  const commercial=require('../commercial/commercial').createPOS({dir:path.join(root,'data-pos')});
+  server=require('../commercial/app-api').start({commercial,getSocket:()=>null,root,port:0});
+  await new Promise(resolve=>server.once('listening',resolve));
+  const base='http://127.0.0.1:'+server.address().port+'/api/';
+  const req=(key,route,body)=>fetch(base+route+'?mode=test',{headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+   ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+  const profile=await (await req(android,'business-settings')).json();
+  const update=await req(android,'business-settings',{revision:profile.revision,name:'Local editable',pickup:false,delivery:true});
+  assert.equal(update.status,200);
+  const same=await (await req(ios,'business-settings')).json();
+  assert.equal(same.name,'Local editable');
+  assert.equal(same.pickup,false);
+  const fixtureKey='simulated-routing-key';
+  const rates=await req(ios,'delivery-settings',{revision:same.revision,mode:'auto',lat:4,lng:-74,key:fixtureKey,base:4000,max:9,per:1000,included:2});
+  assert.equal(rates.status,200);
+  const visible=await (await req(android,'delivery-settings')).json();
+  assert.equal(visible.base,4000);
+  assert.equal(visible.keyConfigured,true);
+  assert.equal(JSON.stringify(visible).includes(fixtureKey),false);
+  assert.equal((await req(android,'business-settings',{revision:profile.revision,name:'Desactualizado'})).status,409);
+  access.revoke(root,'ios-qa');
+  assert.equal((await req(ios,'delivery-settings')).status,401);
+ }finally{if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
 });

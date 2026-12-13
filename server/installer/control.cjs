@@ -53,17 +53,26 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   pair:'Vinculación no completada. Revisa Dispositivos vinculados.'
  };
  function linked(){try{const c=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','creds.json')));return !!(c.registered||c.account);}catch{return false;}}
+ async function cloudflareEdge(connector){
+  if(connector!=='running')return 'unavailable';
+  try{
+   const launcher=fs.readFileSync(path.join(svdir,'tars-private-tunnel','run'),'utf8');
+   if(!launcher.includes('--metrics 127.0.0.1:20246 '))return 'unknown';
+   const r=await fetch('http://127.0.0.1:20246/ready',{redirect:'error',signal:AbortSignal.timeout(1200)});
+   return r.ok?'connected':r.status===503?'disconnected':'unknown';
+  }catch{return 'unknown';}
+ }
  async function status(authorization){
   const [serverState,tunnel,tls,usb]=await Promise.all([
    serviceState(svc),serviceState('tars-private-tunnel'),serviceState('tars-private-tls'),checkUsb()
   ]);
   const running=serverState==='running';
-  const h=running?await apiHealth(authorization):null;
+  const [h,edge]=await Promise.all([running?apiHealth(authorization):null,cloudflareEdge(tunnel)]);
   const auto=fs.existsSync(path.join(svdir,svc))&&!fs.existsSync(path.join(svdir,svc,'down'))&&
     fs.existsSync(path.join(home,'.termux/boot/tars-installer'));
   const {at,...printer}=usb;
   return {running,serverState,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
-   tunnel:{connector:tunnel,tls},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
+   tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
    job,events:lastEvents,pairing:pairing?{code:pairing.code||'',state:pairing.state}:null};
  }
  const implementations={

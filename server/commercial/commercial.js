@@ -1213,9 +1213,6 @@ const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}}
-if(DYNAMIC)for(const order of Object.values(db.orders)){
- if(order.printStatus==='sending'){order.printStatus='uncertain';recoveredAlerts=true;}
-}
 if(recoveredAlerts)save();
 return {
  businessSettings:business?()=>({...business.viewProfile(),open:service().open}):undefined,

@@ -281,7 +281,7 @@ enum Vault {
         return profile
     }
     func configurePrivate(_ host:String,_ key:String,_ fingerprint:String,_ certificate:String = "")throws{
-        guard !busy else{throw APIError(message:"Hay una operación en curso")}
+        guard !busy,pendingSale==nil else{throw APIError(message:"Resuelve la operación o venta pendiente antes de cambiar la conexión")}
         let profile=try privateProfile(host,key,fingerprint,certificate)
         try Vault.saveAccess(profile);setAccessProfile(profile);self.host=profile.origin;token=profile.apiKey
         UserDefaults.standard.set(profile.origin,forKey:"host");mode="test";configurationID=UUID();reset()

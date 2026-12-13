@@ -67,13 +67,17 @@ final class PrivateConnectionPage extends InstallerPage {
                 verified=input;status.setText("Certificado y acceso verificados.");
                 JSONObject tunnel=snapshot.optJSONObject("tunnel");
                 result.setText("Supervisor accesible · API "+(snapshot.optBoolean("api")?"activa":"detenida")+
-                    "\nConector Cloudflare: "+connector(tunnel==null?"":tunnel.optString("connector")));
+                    "\nConector Cloudflare: "+connector(tunnel));
             });
         },"tars-private-probe").start();
     }
 
-    private static String connector(String value){
-        switch(value){
+    private static String connector(JSONObject state){
+        if(state==null)return "no disponible";
+        String edge=state.optString("edge");
+        if("connected".equals(edge))return "conectado a Cloudflare";
+        if("disconnected".equals(edge))return "sin conexión al borde";
+        switch(state.optString("connector")){
             case "running":return "proceso en ejecución";
             case "stopped":return "detenido";
             case "not_configured":return "sin configurar";
