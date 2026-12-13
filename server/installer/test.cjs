@@ -113,7 +113,7 @@ test('R4 integration: same order changes pickup to delivery and cash to verified
   const proposal={action:'proposeChange',requestId:crypto.randomUUID(),items:[{i:0,q:1},{i:1,q:1}],kitchenConfirmed:true,cashUncollected:true,deliveryConfirmed:true,details:{name:'Maria QA',phone:'3011234567',delivery:'delivery',address:'Calle 12 casa 3',fee:5000,payment:'transfer'}};
   await change(proposal);
   const rejected=read().orders[id].assistedChange;
-  await receive('RECHAZO CAMBIO '+rejected.code);
+  await receive('Rechazo cambio');
   assert.equal(read().orders[id].assistedChange.state,'declined');
   assert.equal(read().orders[id].delivery,'pickup');
   await assert.rejects(change({action:'applyChange',code:rejected.code,kitchenConfirmed:true,cashUncollected:true}));
@@ -123,7 +123,11 @@ test('R4 integration: same order changes pickup to delivery and cash to verified
   const dispatch={action:'state',id,expected:'preparing',revision:0,value:'dispatched'};
   await assert.rejects(pos.appAction(socket,dispatch,false,'qa'),/Resuelve o descarta/);
   const apply={action:'applyChange',code:p.code,kitchenConfirmed:true,cashUncollected:true,bankVerified:true,reference:'QA-123'};
-  await assert.rejects(change(apply));await receive('CONFIRMO CAMBIO '+p.code);
+  await assert.rejects(change(apply));
+  assert.ok(p.messageId);assert.notEqual(p.messageId,rejected.messageId);
+  await receive('Confirmo cambio?',{conversation:'Confirmo cambio?'});assert.equal(read().orders[id].assistedChange.state,'pending');
+  await receive('Confirmo cambio',{extendedTextMessage:{text:'Confirmo cambio',contextInfo:{stanzaId:rejected.messageId}}});assert.equal(read().orders[id].assistedChange.state,'pending');
+  await receive('Confirmo cambio',{extendedTextMessage:{text:'Confirmo cambio',contextInfo:{stanzaId:p.messageId}}});assert.equal(read().orders[id].assistedChange.state,'accepted');
   await assert.rejects(change(apply));await assert.rejects(change({action:'discardChange',code:p.code}));
   await receive('',{imageMessage:{mimetype:'image/jpeg'}});
   assert.ok(read().orders[id].assistedChange.proof);await assert.rejects(change({...apply,bankVerified:false}));
@@ -370,7 +374,10 @@ test('delivery capture: customer location then address, auto quote, fallback, sa
   const proposal={action:'proposeChange',requestId:crypto.randomUUID(),items:[{i:0,q:1}],kitchenConfirmed:true,cashUncollected:true,deliveryConfirmed:true,received:0,details};
   await assert.rejects(act(proposal),/Espera los datos/);
   await act({...proposal,captureId:capture().id});assert.equal(read().delivery,'pickup');assert.equal(capture().state,'used');
-  const p=read().assistedChange;await recv('CONFIRMO CAMBIO '+p.code);
+  const p=read().assistedChange;
+  await recv('Confirmo cambio',{conversation:'Confirmo cambio'},'10000000099@lid');assert.equal(read().assistedChange.state,'pending');
+  await recv('Confirmo cambio');assert.equal(read().assistedChange.state,'accepted');
+  await recv('Confirmo cambio');assert.equal(read().assistedChange.state,'accepted');
   await act({action:'applyChange',code:p.code,kitchenConfirmed:true,cashUncollected:true});
   assert.equal(read().delivery,'delivery');assert.equal(read().address,'Calle 20 casa 5');assert.equal(read().neighborhood,'Centro');assert.deepEqual(read().coords,{lat:4.43,lng:-75.23});assert.equal(read().deliveryFee,6000);
   const result=JSON.parse(fs.readFileSync(file));assert.equal(result.next,6);assert.equal(Object.keys(result.orders).length,1);assert.equal(pos.appSnapshot(false,true).sales,36000);

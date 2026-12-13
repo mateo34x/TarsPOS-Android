@@ -301,9 +301,9 @@ async function expireDrafts(s,getSocket){
   }
  }
 }
-async function sendDraftNotice(s,jid,text){
+async function sendDraftNotice(s,jid,text,onSent){
  let timeout;
- try{await Promise.race([s.sendMessage(jid,{text}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Aviso no confirmado')),10000);})]);return true;}
+ try{const result=await Promise.race([s.sendMessage(jid,{text}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Aviso no confirmado')),10000);})]);onSent?.(result);return true;}
  catch{console.warn('[POS solicitud] Aviso no confirmado');return false;}finally{clearTimeout(timeout);}
 }
 // PAICHIN_DELIVERY_MODE_V1
@@ -675,8 +675,8 @@ async function assistedAction(s,a,test,actor,chat,h){
   const code=require('node:crypto').randomBytes(4).toString('hex').toUpperCase();
   const proposal={requestId:a.requestId,code,items,previous,next,settlement,revision:o.stateRevision||0,token:h.token,state:'sending',expiresAt:Date.now()+ASSISTED_CHANGE_MS};
   o.assistedChange=proposal;if(orderChange.captureActive(o)){capture.state='used';capture.updated=Date.now();}save();
-  const message='*Propuesta de cambio del pedido #'+o.id+'*\n'+summary({...o,...next})+'\nDestinatario: '+next.recipientName+'\nTeléfono: '+next.recipientPhone+'\nEntrega: '+(next.delivery==='delivery'?next.address:'Recoger en '+profile().address)+(next.neighborhood?'\nBarrio: '+next.neighborhood:'')+(next.notes?'\nObservaciones: '+next.notes:'')+'\nPago: '+(next.payment==='transfer'?'Transferencia (pendiente de verificación)':'Efectivo')+'\nTotal anterior: '+cop(total(o))+'\nDiferencia del pedido: '+cop(total({...o,...next})-total(o))+'\nResponde exactamente CONFIRMO CAMBIO '+code+' o RECHAZO CAMBIO '+code+' en los próximos 15 minutos. El encargado confirmará la modificación final.';
-  const sent=await sendDraftNotice(s,chat,message);proposal.state=sent?'pending':'uncertain';
+  const message='*Propuesta de cambio del pedido #'+o.id+'*\n'+summary({...o,...next})+'\nDestinatario: '+next.recipientName+'\nTeléfono: '+next.recipientPhone+'\nEntrega: '+(next.delivery==='delivery'?next.address:'Recoger en '+profile().address)+(next.neighborhood?'\nBarrio: '+next.neighborhood:'')+(next.notes?'\nObservaciones: '+next.notes:'')+'\nPago: '+(next.payment==='transfer'?'Transferencia (pendiente de verificación)':'Efectivo')+'\nTotal anterior: '+cop(total(o))+'\nDiferencia del pedido: '+cop(total({...o,...next})-total(o))+(DYNAMIC?'\nResponde *Confirmo cambio* o *Rechazo cambio* en los próximos 15 minutos. Puedes responder directamente a este mensaje o escribir la frase en el chat.':'\nResponde exactamente CONFIRMO CAMBIO '+code+' o RECHAZO CAMBIO '+code+' en los próximos 15 minutos.')+' El encargado confirmará la modificación final.';
+  const sent=await sendDraftNotice(s,chat,message,result=>{if(typeof result?.key?.id==='string'&&result.key.id.length<=128)proposal.messageId=result.key.id;});proposal.state=sent?'pending':'uncertain';
   if(sent){humanReplied(h);inboxLog(h,'out',message,'change:'+a.requestId);}
   save();if(!sent)throw Error('Envío incierto; revisa el chat. No se ha modificado el pedido');
   return 'Propuesta enviada. Espera la confirmación del cliente';
@@ -730,11 +730,18 @@ async function acceptAssistedChange(s,chat,m,body,matches,h){
   const p=awaiting.assistedChange;p.proof={id:m.key.id,receivedAt:Date.now()};h.at=Date.now();inboxLog(h,'in','[Comprobante del cambio de pago]',m.key.id);save();
   await locationMessage(s,chat,h,'Comprobante recibido. El encargado verificará el abono en el banco antes de aplicar el cambio.');await adminNotice(s,'Pedido #'+awaiting.id+': revisa el comprobante del cambio a transferencia en WhatsApp y verifica el abono.');return true;
  }
- const match=phrase(body).match(/^(confirmo|rechazo) cambio ([a-f0-9]{8})$/);
- if(!match)return false;
- const o=matches.find(x=>x.assistedChange?.code===match[2].toUpperCase()),p=o?.assistedChange;
- if(!o||!p||!h||h.token!==p.token||!editableConfirmed(o)||p.revision!==(o.stateRevision||0)||Date.now()>=p.expiresAt||!['pending','uncertain'].includes(p.state)){
-  await sendDraftNotice(s,chat,'Este cambio ya no está disponible. El pedido no se ha modificado por este mensaje. Consulta al encargado.');return true;
+ const match=phrase(body).match(/^(confirmo|rechazo) cambio(?: ([a-f0-9]{8}))?$/);
+ if(!match||(!DYNAMIC&&!match[2])||/[?¿]/.test(body))return false;
+ const eligible=x=>{const p=x.assistedChange;return !!(p&&h&&h.token===p.token&&editableConfirmed(x)&&p.revision===(x.stateRevision||0)&&Date.now()<p.expiresAt&&['pending','uncertain'].includes(p.state));};
+ const candidates=matches.filter(eligible);
+ const replyId=quoted(m);
+ // An explicit code remains supported. A reply without a code must quote this exact proposal;
+ // a bare command is accepted only if there is one eligible proposal for this customer.
+ const o=match[2]?candidates.find(x=>x.assistedChange.code===match[2].toUpperCase()):
+  replyId?candidates.find(x=>x.assistedChange.messageId===replyId):candidates.length===1?candidates[0]:undefined;
+ const p=o?.assistedChange;
+ if(!o||!p||(!match[2]&&candidates.length!==1)||(!match[2]&&h.order!==o.id)){
+  await sendDraftNotice(s,chat,'Este cambio no está disponible o no es la propuesta vigente. El pedido no se ha modificado por este mensaje. Consulta al encargado.');return true;
  }
  p.state=match[1]==='confirmo'?'accepted':'declined';p.respondedAt=Date.now();h.at=Date.now();inboxLog(h,'in',body,m.key.id);save();
  const response=p.state==='accepted'?(orderChange.paymentPending(p)?'Gracias. Abona '+cop(p.settlement?.delta??total({...o,...p.next}))+' a los datos del negocio:\n'+transferInfo()+'\nEnvía foto o PDF del comprobante. El pedido original permanece vigente hasta que verifiquemos el pago.':'Gracias. El encargado recibió tu aprobación y revisará la modificación antes de aplicarla.'):'Entendido. Conservamos tu pedido original.';

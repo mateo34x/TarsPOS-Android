@@ -57,3 +57,6 @@ Desde Inbox, toma atención y abre Modificar pedido → Domicilio → Solicitar 
 
 ### R6 corrección API de captura de domicilio
 Se permiten las acciones autenticadas `requestDeliveryCapture` y `discardDeliveryCapture` en `/api/inbox`. La regresión de captura pasa por HTTP real, verifica autenticación, rechazo de acciones desconocidas y el flujo de propuesta. Basta actualizar el servidor; no requiere APK/IPA nueva.
+
+### R6 confirmación simplificada
+El cliente puede escribir `Confirmo cambio` o `Rechazo cambio` con una única propuesta vigente, o citar el mensaje de la propuesta (se verifica su ID de WhatsApp). Los códigos antiguos siguen admitidos. La aprobación no aplica el cambio ni verifica pagos por sí sola; se mantienen la revisión del encargado y la vigencia de 15 minutos. Si la cita corresponde a una propuesta anterior, no se modifica nada. Actualizar solo el servidor.
