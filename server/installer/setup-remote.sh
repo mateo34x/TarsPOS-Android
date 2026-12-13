@@ -22,6 +22,22 @@ wait_code(){
  done
  return 1
 }
+# runsvdir discovers newly installed links asynchronously; wait before sv start.
+start_supervised(){
+ local name="$1"
+ if ! sv status "$name" >/dev/null 2>&1; then
+  # Do not let the service manager inherit installer locks.
+  bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 8>&- 9>&- || true
+ fi
+ for i in $(seq 1 40); do
+  if [[ -p "$SVDIR/$name/supervise/ok" ]] && sv status "$name" >/dev/null 2>&1; then
+   sv -w 20 start "$name" || fail "No se confirmó el inicio de $name; reanuda sin borrar datos."
+   return 0
+  fi
+  sleep 1
+ done
+ fail "Supervisor no detectó $name; abre una sesión nueva de Termux y repite la configuración remota."
+}
 echo 'Acceso iPhone: TLS, autenticación y conector privado. No se publican puertos WAN.'
 ip="$(node -e 'const a=(require("os").networkInterfaces().wlan0||[]).filter(x=>x.family==="IPv4"&&!x.internal);if(a.length===1)console.log(a[0].address)' 2>/dev/null || true)"
 if [[ -z "$ip" ]]; then
@@ -36,7 +52,7 @@ fi
 openssl x509 -in "$state/cert.pem" -noout -checkip "$ip" || fail 'La IP cambió: actualiza la ruta y rota el certificado de forma controlada; no se modifica la instalación.'
 openssl x509 -in "$state/cert.pem" -noout -checkend 86400 || fail 'Certificado vencido o próximo a vencer; requiere rotación.'
 cmp <(openssl x509 -in "$state/cert.pem" -pubkey -noout) <(openssl pkey -in "$state/key.pem" -pubout) || fail 'El certificado no coincide con su clave.'
-sv start tars-private-tls
+start_supervised tars-private-tls
 url="https://$ip:8766"
 endpoint="$url/api/dashboard?mode=test"
 wait_code 401 --cacert "$state/cert.pem" "$endpoint" || fail 'TLS local no validado: se conservan los datos y la sesión.'
@@ -71,7 +87,7 @@ if [[ "$remote" != n && "$remote" != N ]]; then
  fi
  [[ "$(stat -c %a "$tokenfile")" == 600 ]] || fail 'Permisos inseguros del token.'
  if [[ ! -e "$SVDIR/tars-private-tunnel" && ! -L "$SVDIR/tars-private-tunnel" ]]; then run tunnel; fi
- sv start tars-private-tunnel
+ start_supervised tars-private-tunnel
  wait_code 200 http://127.0.0.1:20246/ready || { sv status tars-private-tunnel || true; fail 'Cloudflared no confirmó conexión al borde. Revisa el túnel y repite la instalación; no se regenera la clave ni se borra la sesión.'; }
  sv-enable tars-private-tunnel
  echo 'Conector conectado al borde y habilitado al arrancar Termux.'
