@@ -76,26 +76,15 @@ echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'
 cat "$keyfile";printf '\n'
 read -r -p '¿Deseas copiar la clave al portapapeles local? [s/N] ' copy
 if [[ "$copy" == s || "$copy" == S ]];then termux-clipboard-set < "$keyfile" || echo 'No se pudo copiar; usa la clave mostrada.';fi
-step '6/6 Acceso iPhone opcional'
-echo 'Cloudflare requiere crear un túnel privado propio, autorizar el iPhone y reservar la IP del Android. No se crean servicios públicos.'
-read -r -p '¿Tienes la ruta /32, políticas de acceso y token del túnel listos? [s/N] ' remote
-if [[ "$remote" == s || "$remote" == S ]];then
- read -r -p 'IP privada del Android (ej. 192.168.1.2): ' ip
- if [[ ! -e "$SVDIR/tars-private-tls" ]];then run tls "$ip";fi
- sv start tars-private-tls
- mkdir -p -m 700 "$HOME/.tars-tunnel"
- if [[ ! -f "$HOME/.tars-tunnel/token" ]];then
-  read -r -s -p 'Token de cloudflared (solo local, sin mostrar): ' token;printf '\n'
-  [[ -n "$token" ]] || exit 1
-  printf '%s' "$token" > "$HOME/.tars-tunnel/token";unset token
- fi
- if [[ ! -e "$SVDIR/tars-private-tunnel" ]];then run tunnel;fi
- sv start tars-private-tunnel
- [[ "$(curl --noproxy '*' -s --max-time 5 --cacert "$HOME/.tars-private/cert.pem" -o /dev/null -w '%{http_code}' "https://$ip:8766/api/dashboard?mode=test" || true)" == 401 ]] || { echo 'TLS no validado. Revisa la IP y no uses modo Real.';exit 1; }
- echo "iPhone: https://$ip:8766"
- openssl x509 -in "$HOME/.tars-private/cert.pem" -outform DER | sha256sum
- run key "iphone-$(date +%s)"
- echo 'Activa WARP y verifica acceso desde otra red antes de habilitar los servicios remotos al arrancar.'
+step '6/6 Configuración de iPhone'
+iphone=s
+if [[ ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
+ read -r -p '¿Configurar iPhone ahora? [S/n] ' iphone
+fi
+if [[ "$iphone" != n && "$iphone" != N ]];then
+ bash "$here/setup-remote.sh"
+else
+ echo 'Instalación Android solamente. Para añadir iPhone ejecuta setup-remote.sh.'
 fi
 echo 'TARS POS preparado y servidor iniciado. Completa Ajustes > Configuración del negocio y crea el catálogo en Productos. El bot está desactivado hasta que lo habilites.'
 echo 'Prueba impresora, recepción de WhatsApp y reinicio antes de usar pedidos reales. Para reanudar ejecuta el mismo comando all.'
