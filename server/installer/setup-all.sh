@@ -11,12 +11,12 @@ step(){ printf '\n=== %s ===\n' "$*"; }
 run(){ bash "$here/install.sh" "$@"; }
 [[ -t 0 ]] || { echo 'Abre una terminal interactiva de Termux.';exit 1; }
 [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$SVDIR/tars-commercial" && ! -L "$SVDIR/tars-commercial" ]] || { echo 'Instalación anterior detectada; no se sobrescribe.';exit 1; }
-step '1/6 Dependencias'
+step '1/7 Dependencias'
 pkg update
 pkg install git nodejs-lts termux-services termux-api cloudflared openssl-tool coreutils util-linux tar curl clang libusb pkg-config -y
 exec 9>"$HOME/.tars-setup.lock"
 flock -n 9 || { echo 'Ya hay un instalador ejecutándose.';exit 1; }
-step '2/6 Negocio y base de datos vacía'
+step '2/7 Negocio y base de datos vacía'
 if [[ -f "$root/runtime.cjs" && ! -f "$root/business-settings.js" && -L "$SVDIR/$name" ]]; then
  echo 'Instalación existente. Se utilizará la actualización privada con respaldo.'
  flock -u 9
@@ -40,7 +40,7 @@ JS
  fi
 fi
 if [[ ! -d "$root" ]];then run prepare;else node "$root/runtime.cjs" --check;fi
-step '3/6 Vincular WhatsApp'
+step '3/7 Vincular WhatsApp'
 linked(){ node - "$root" <<'JS'
 const fs=require('fs');try{const c=JSON.parse(fs.readFileSync(process.argv[2]+'/baileys_auth_info/creds.json'));process.exit(c.registered||c.account?0:1)}catch{process.exit(1)}
 JS
@@ -50,14 +50,14 @@ if ! linked;then
  run pair
 fi
 linked || { echo 'Vinculación no confirmada; vuelve a ejecutar este mismo comando tras revisar WhatsApp.';exit 1; }
-step '4/6 Impresora y supervisor'
+step '4/7 Impresora y supervisor'
 if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi
 if [[ ! -f "$root/control.cjs" ]];then echo 'Instalación R2 existente: ejecuta install.sh upgrade para conservar todo.';exit 1;fi
 run control 9>&-
 termux-wake-lock
 tars_start_service "$name" || { echo 'Inicio POS no confirmado; instalación incompleta.' >&2;exit 1; }
-step '5/6 Clave Android y comprobación'
+step '5/7 Clave Android y comprobación'
 # Keep local bootstrap key private for resumable setup; never send to external services.
 keyfile="$root/.setup-android-key"
 if [[ ! -f "$keyfile" ]];then
@@ -78,7 +78,7 @@ echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'
 cat "$keyfile";printf '\n'
 read -r -p '¿Deseas copiar la clave al portapapeles local? [s/N] ' copy
 if [[ "$copy" == s || "$copy" == S ]];then termux-clipboard-set < "$keyfile" || echo 'No se pudo copiar; usa la clave mostrada.';fi
-step '6/6 Acceso privado y verificación final'
+step '6/7 Acceso privado y verificación final'
 iphone=s
 if [[ ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
  read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
@@ -98,18 +98,15 @@ if [[ "$iphone" != n && "$iphone" != N ]];then
 else
  echo 'RESULTADO: Android local; acceso remoto omitido expresamente.'
 fi
-echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
-echo 'El bot está desactivado hasta que lo habilites. Valida impresora y WhatsApp antes de pedidos reales.'
-
-step 'Activación TARS Central (opcional)'
-if [[ -f "$HOME/.tars-central-agent/config.json" ]];then
- bash "$here/../../central/install-agent.sh" 9>&- || { echo 'Agente pendiente; POS local conservado.';exit 1; }
-else
- read -r -p '¿Vincular este negocio a TARS Central? [s/N] ' central
- if [[ "$central" == s || "$central" == S ]];then
-  while ! bash "$here/../../central/install-agent.sh" 9>&-;do
-   read -r -p 'Activación incompleta. ¿Reintentar ahora? [S/n] ' retry
-   [[ "$retry" != n && "$retry" != N ]] || exit 1
-  done
+step '7/7 Activación y supervisión TARS Central'
+while ! bash "$here/../../central/install-agent.sh" 9>&-;do
+ echo 'Central INCOMPLETO. El POS, WhatsApp y credenciales locales se conservan.'
+ read -r -p '¿Reintentar la activación o comprobación ahora? [S/n] ' retry
+ if [[ "$retry" == n || "$retry" == N ]];then
+  echo 'Instalación comercial incompleta: Central pendiente.' >&2
+  exit 1
  fi
-fi
+done
+echo 'INSTALACIÓN COMERCIAL: Central recibió una señal autenticada; servicios locales habilitados.'
+echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
+echo 'El bot está desactivado hasta que lo habilites. Valida impresora, WhatsApp y reinicio físico antes de pedidos reales.'

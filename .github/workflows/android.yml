@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [installer-v100, installer-remote-onboarding]
+    branches: [installer-v100, installer-remote-onboarding, central-cloud-free]
   workflow_dispatch:
 jobs:
   apk:
@@ -17,6 +17,7 @@ jobs:
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
           bash -n server/installer/setup-remote.sh
+          if [ -d central ]; then bash -n central/install-agent.sh; node --check central/agent.mjs; node --test central/agent-ready-test.mjs central/cloudflare/core-test.mjs; fi
           bash -n server/installer/supervisor-ready.sh
           bash -n server/termux/install-private.sh
           bash server/installer/supervisor-ready-test.sh

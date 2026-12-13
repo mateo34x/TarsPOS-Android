@@ -13,7 +13,8 @@ fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);
 if(process.argv[2]==='enroll'){
  if(fs.existsSync(file))throw Error('Agente ya vinculado; no se sobrescribe.');
  const origin=secureOrigin(process.argv[3]);
- let code='';for await(const c of process.stdin)code+=c;
+ let code='';for await(const c of process.stdin){code+=c;if(code.length>256)throw Error('Código de activación inválido');}
+ if(!/^[a-f0-9]{64}$/.test(code.trim()))throw Error('Código de activación inválido');
  const r=await post(origin,'/v1/enroll',{code:code.trim()});if(!/^[a-f0-9]{64}$/.test(r.key))throw Error('Respuesta inválida');
  write(file,{origin,id:r.id,key:r.key});console.log('Agente vinculado. Permiso de reinicio desactivado por defecto.');process.exit(0);
 }
@@ -42,4 +43,12 @@ async function runJob(j){
  }
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
-for(;;){try{const r=await post(origin,'/v1/agent/poll',await health(),cfg.key);if(r.job)await runJob(r.job);}catch{console.error('Central no disponible; se conserva el POS local.');}await pause(60000+Math.floor(Math.random()*5000));}
+for(;;){
+ try{
+  const h=await health();
+  const r=await post(origin,'/v1/agent/poll',h,cfg.key);
+  write(path.join(dir,'last-ack.json'),{id:cfg.id,at:Date.now(),api:h.api===true,remoteRestart:h.remoteRestart===true});
+  if(r.job)await runJob(r.job);
+ }catch{console.error('Central no disponible; se conserva el POS local.');}
+ await pause(60000+Math.floor(Math.random()*5000));
+}

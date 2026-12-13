@@ -7,7 +7,8 @@ test -f "$HOME/.tars-pos-installer/.setup-android-key" || { echo 'Instala primer
 dir="$HOME/.tars-central-agent"
 mkdir -p -m 700 "$dir"
 if [[ ! -f "$dir/config.json" ]]; then
- read -r -p 'URL HTTPS de Central: ' origin
+ origin='https://tarspos-android.mateo15rg.workers.dev'
+ echo 'Conectando con TARS Central del proveedor.'
  read -r -s -p 'Código de activación: ' code;echo
  printf '%s' "$code" | node "$here/agent.mjs" enroll "$origin"
  unset code
@@ -28,9 +29,16 @@ if [[ ! -e "$svc" && ! -L "$svc" ]];then
  [[ -x "$dest/run" ]] || { echo 'Servicio de agente incompleto.' >&2;exit 1; }
  ln -sT "$dest" "$svc"
 fi
+# Apply owner consent before the first heartbeat. A retry preserves the previous explicit choice.
+if [[ ! -f "$dir/consent-set" ]];then
+ read -r -p '¿El dueño autoriza reinicio remoto del POS? [s/N] ' answer
+ if [[ "$answer" == s || "$answer" == S ]];then touch "$dir/allow-restart";else rm -f "$dir/allow-restart";fi
+ touch "$dir/consent-set"
+fi
+allow=no
+[[ ! -f "$dir/allow-restart" ]] || allow=yes
+since="$(node -e 'console.log(Date.now())')"
 termux-wake-lock
-tars_enable_service tars-central-agent || { echo 'No se confirmó el agente; reintenta sin borrar la activación.' >&2;exit 1; }
-echo 'Agente iniciado. El cliente debe autorizar localmente el reinicio remoto.'
-read -r -p '¿Autorizar reinicio remoto del POS? [s/N] ' answer
-if [[ "$answer" == s || "$answer" == S ]];then touch "$dir/allow-restart";else rm -f "$dir/allow-restart";fi
-echo 'Para revocar permiso local: rm ~/.tars-central-agent/allow-restart'
+tars_enable_service tars-central-agent || { echo 'Agente no confirmado; se conserva activación.' >&2;exit 1; }
+node "$here/agent-ready.mjs" "$dir" "$since" "$allow"
+echo 'Agente vinculado, inicio automático habilitado y señal recibida en Central.'
