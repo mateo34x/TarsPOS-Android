@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [installer-v100]
+    branches: [installer-v100, installer-remote-onboarding]
   workflow_dispatch:
 jobs:
   apk:
@@ -16,6 +16,8 @@ jobs:
         run: |
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
+          bash -n server/installer/setup-remote.sh
+          node --test server/installer/remote-ready-test.cjs
           bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs
           node --check server/installer/control.cjs
@@ -45,7 +47,10 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unzip -tq "$apk"
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='18' versionName='1.0.0-installer.6'"
+          expected_code="$(sed -n 's/.*versionCode \([0-9]*\);.*/\1/p' app/build.gradle)"
+          expected_name="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
+          test -n "$expected_code" && test -n "$expected_name"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='$expected_code' versionName='$expected_name'"
           "$tools/apksigner" verify --print-certs "$apk"
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
