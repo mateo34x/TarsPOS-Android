@@ -2,7 +2,7 @@
 // Independent POS process. No legacy sticker plugins, copied sessions or existing business data.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=__dirname, config=require('./config.cjs');
-const business=config.read(root);config.apply(business);
+const business=config.read(root);config.apply({...business,delivery:undefined});
 const auth=path.join(root,'baileys_auth_info'),pair=process.argv.includes('--pair'),check=process.argv.includes('--check');
 const pino=require('pino');
 const {decision,delayFor}=require('./reconnect-policy');
@@ -86,7 +86,7 @@ async function connect(){
  assert.equal(inspect(path.join(root,'data-pos','orders.json')).primary.valid,true,'Base inválida');
  lib=await import('@whiskeysockets/baileys');
  assert.equal(typeof lib.default,'function');
- if(check){console.log('CONFIGURACION Y MODULOS OK');return;}
+ if(check){require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){if(fs.existsSync(path.join(auth,'creds.json'))){const old=await openAuth(auth,lib);if(old.state.creds.registered||old.state.creds.account)throw Error('Sesión ya vinculada; no se reemplaza.');}setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();await connect();return;}
  if(!fs.existsSync(path.join(auth,'creds.json')))throw Error('Sesión no vinculada');
  commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});

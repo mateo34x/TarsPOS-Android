@@ -1,0 +1,10 @@
+{
+  "name": "tars-pos-installer-runtime",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.1",
+    "pino": "10.4.0",
+    "ws": "8.23.2"
+  }
+}

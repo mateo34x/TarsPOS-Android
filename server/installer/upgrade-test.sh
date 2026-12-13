@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd -P)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export TARS_TEST_NODE="$(command -v node)"
+export PATH="$tmp/bin:$PATH"
+export TARS_TEST_LOG="$tmp/sv-log"
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/node" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$#" == 2 && "$1" == "$HOME/.tars-pos-installer/runtime.cjs" && "$2" == --check ]]; then
+ if [[ "${TARS_TEST_FAIL:-0}" == 1 ]]; then exit 78; fi
+ exit 0
+fi
+exec "$TARS_TEST_NODE" "$@"
+MOCK
+cat > "$tmp/bin/sv" <<'MOCK'
+#!/usr/bin/env bash
+echo "$*" >> "$TARS_TEST_LOG"
+if [[ "$1" == status && "$2" == tars-installer-pos ]]; then echo 'run: tars-installer-pos'; fi
+exit 0
+MOCK
+for stub in sv-enable sv-disable termux-wake-lock; do
+ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/$stub"
+done
+printf '#!/bin/sh\nif [ "${TARS_TEST_FAIL:-0}" = 2 ] && printf "%%s\\n" "$@" | grep -q 8768; then printf 000; else printf 401; fi\n' > "$tmp/bin/curl"
+printf '#!/bin/sh\n:\n' > "$tmp/bin/sleep"
+chmod 700 "$tmp/bin/"*
+for scenario in success check-failure start-failure; do
+ export HOME="$tmp/$scenario"
+ export PREFIX="$HOME/prefix"
+ root="$HOME/.tars-pos-installer"
+ mkdir -p "$root/data-pos" "$root/baileys_auth_info" "$PREFIX/var/service/tars-installer-pos" "$PREFIX/etc/profile.d"
+ touch "$PREFIX/etc/profile.d/start-services.sh"
+ printf 'console.log("previous runtime");\n' > "$root/runtime.cjs"
+ printf 'module.exports = "previous";\n' > "$root/commercial.js"
+ printf '{"name":"QA","address":"QA","phone":"573000000000"}' > "$root/business.json"
+ printf '{"catalog":{"slots":[]},"orders":{"0001":{"id":"0001"}}}' > "$root/data-pos/orders.json"
+ printf '{"registered":true,"fakeFixture":true}' > "$root/baileys_auth_info/creds.json"
+ printf '{"access":"preserved"}' > "$root/.tars-app-admins.json"
+ sha256sum "$root/business.json" "$root/data-pos/orders.json" "$root/baileys_auth_info/creds.json" "$root/.tars-app-admins.json" > "$HOME/before.sha"
+ case "$scenario" in
+  success) bash "$repo/server/installer/upgrade.sh"; cmp "$repo/server/installer/runtime.cjs" "$root/runtime.cjs" ;;
+  check-failure|start-failure)
+   export TARS_TEST_FAIL=1
+   if [[ "$scenario" == start-failure ]]; then export TARS_TEST_FAIL=2; fi
+   if bash "$repo/server/installer/upgrade.sh"; then echo "Fallo esperado en $scenario" >&2; exit 1; fi
+   grep -q 'previous runtime' "$root/runtime.cjs"
+   grep -q 'previous' "$root/commercial.js"
+   unset TARS_TEST_FAIL
+   ;;
+ esac
+ sha256sum -c "$HOME/before.sha"
+ backup=( "$HOME"/tars-respaldos/pre-r5.* )
+ (cd "${backup[0]}"; sha256sum -c SHA256SUMS)
+done
+echo "Upgrade R5: respaldo, éxito y rollback tras errores verificados con supervisor simulado."

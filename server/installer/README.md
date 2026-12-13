@@ -1,15 +1,15 @@
-# TARS POS Installer 1.0.0 — instalación guiada (candidato 2)
+# TARS POS Installer R5 — instalación y actualización
 Solo Android limpio. iOS es cliente, no servidor. No copia ventas, sesiones, productos ni credenciales. Catálogo inicial vacío. Android e iOS permiten crear, editar y retirar productos en Ajustes → Productos; se conserva la versión histórica de nombre/precio por pedido. Máximo 100 activos y 512 versiones de producto. El bot reconoce nombres de catálogo en texto; verificar nombres y variantes antes de producción. El catálogo es compartido incluso en modo Pruebas, las ventas TEST y REAL permanecen separadas.
 
 Instala Termux y Termux:API de la misma distribución, y opcional Termux:Boot. Abre las apps y quita restricciones de batería. **Un solo comando** en Termux:
 ```bash
 pkg install git -y && git clone --branch installer-v100 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Installer && bash ~/TARS-Installer/server/installer/install.sh all
 ```
-Si ya tienes el checkout y solo una preparación vacía sin vincular:
+Si ya tienes el checkout, actualiza la rama y vuelve a ejecutar `all` para reanudar. Una instalación vinculada de R2, R3 o R4 puede usar directamente el procedimiento `upgrade` de abajo.
 ```bash
 git -C ~/TARS-Installer pull --ff-only origin installer-v100 && bash ~/TARS-Installer/server/installer/install.sh all
 ```
-El asistente instala dependencias, solicita nombre/dirección/número internacional, crea base vacía, solicita código de WhatsApp, compila controlador USB, instala e inicia supervisor, comprueba API y genera clave local. Si encuentra preparación antigua sin sesión ni pedidos pregunta si puede apartarla; no borra datos. Si se interrumpe, repite el comando all sin volver a vincular una sesión registrada. La APK tiene botón de preparación. El código WhatsApp debe autorizarse en Dispositivos vinculados. No enviar claves ni tokens al chat. El bot nace desactivado: añade productos, configura menú/pagos y valida antes de activar.
+El asistente instala dependencias, acepta nombre y dirección opcionales y pide el número internacional para la vinculación, crea base vacía, solicita código de WhatsApp, compila controlador USB, instala e inicia supervisor, comprueba API y genera clave local. Si encuentra preparación antigua sin sesión ni pedidos pregunta si puede apartarla; no borra datos. Si se interrumpe, repite el comando all sin volver a vincular una sesión registrada. La APK tiene botón de preparación. El código WhatsApp debe autorizarse en Dispositivos vinculados. No enviar claves ni tokens al chat. El bot nace desactivado: añade productos, configura menú/pagos y valida antes de activar.
 
 ## iOS y Cloudflare
 El asistente permite configurar TLS/túnel si ya tienes token, ruta privada y políticas autorizadas en Cloudflare. Sigue ios/PRIVATE-CLOUDFLARE.md: ruta /32, identidad autorizada TCP/8766, Split Include, WARP iPhone, no abrir puertos WAN. El token se introduce localmente oculto. Instala IPA mediante SideStore, Ajustes → Instalador, URL HTTPS, huella del certificado y clave individual. Verifica otra red y acceso no autorizado; el puente escucha en LAN y no es firewall. Si no tienes Cloudflare listo, puedes omitir esta parte y ejecutar all después.
@@ -17,14 +17,24 @@ El asistente permite configurar TLS/túnel si ya tienes token, ruta privada y po
 ## Operación y límites
 `install.sh start|stop|status|backup`; backup detiene servidor y guarda datos sensibles, no incluye TLS/token externos. Arranque con Termux:Boot opcional, validar físicamente. Controlador USB Printer Class 7 bulk OUT; algunos modelos requieren controlador diferente. Concede permisos y comprueba impresión; transferencia USB no confirma papel. No instala aplicaciones Android/iOS silenciosamente ni crea una cuenta Cloudflare por ti. No incluye funciones sticker. La APK/IPA y WhatsApp, impresora y túnel requieren validación física. No modificar production-v100 ni ios-v100.
 
-## R3: actualizar R2 sin borrar datos
+## Actualizar R2, R3 o R4
 ```bash
 git -C ~/TARS-Installer pull --ff-only origin installer-v100 && bash ~/TARS-Installer/server/installer/install.sh upgrade
-``
+```
 El supervisor escucha solo en loopback 8766 y reenvía al bot interno 8768. La ruta Cloudflare privada /32 TCP 8766 y certificado no cambian. Los botones están autenticados con la misma clave individual de administrador. No ejecutan texto arbitrario. El supervisor permanece activo cuando el POS se detiene; si Termux, Android o WARP/túnel dejan de funcionar, iOS no puede arrancarlo. Arranque automático requiere Termux:Boot y permisos de batería. Vincular solo si no hay sesión registrada; no se borra una sesión existente. Registros muestran eventos sanitizados del supervisor, no el log crudo de WhatsApp. Respaldo privado permanece en Android. El modo de impresión existente se conserva (automático por defecto en R2); en Ajustes elige Sin impresora para permitir cambios de pedidos en efectivo sin impresión confirmada. Nuevas instalaciones nacen sin impresora. Menú permite solo texto personalizado o catálogo automático, imagen sola y ambos; bienvenida y preguntas permanecen independientes. No envía una imagen arbitraria en Inbox en esta revisión.
 
-## R4: cambio integral del mismo pedido
-Desde Inbox: tomar atención, Modificar pedido, editar productos, nombre, teléfono de destinatario, recogida/domicilio, dirección y tarifa manual, efectivo/transferencia. Se conserva identidad del chat y número del pedido. Para entrega confirma cobertura manual; si cambia dirección se limpian coordenadas antiguas y asignación anterior. Para transferencia, cliente aprueba, envía comprobante, encargado verifica banco y referencia antes de aplicar; el pedido queda bloqueado para despacho durante la propuesta vigente. No modifica pedidos ya cobrados, entregados o de transferencia previamente verificada; usa conciliación manual y el flujo de cambio de ubicación existente. Actualiza mediante upgrade con respaldo. No reinstales ni borres datos.
+## Ajustes del negocio en Android e iOS
 
-## Domicilios automáticos
-`bash install.sh delivery` solicita clave Geoapify oculta, coordenadas y tarifas propias. Guarda solo en business.json privado y reinicia POS si estaba activo. Luego activa modo automático en la APK REAL > Domicilios. Requiere ubicación fija del cliente, ruta disponible y distancia dentro del máximo; en caso contrario pasa a cotización manual. Recargo opcional sábados y domingos; 0 significa ninguno. Nunca compartir business.json ni claves.
+Abre **Ajustes → Configuración del negocio**. Desde ahí se administra la identidad comercial, la imagen, los horarios informativos y las modalidades de entrega. Menú y mensajes incluye bienvenida, despedida, medios de pago y el editor de menú. La disponibilidad manual se aplica en tiempo real desde el control de apertura/cierre. Impresora ofrece los modos sin impresora, manual y automático. El número público puede cambiar mientras la sesión vinculada sigue siendo la misma.
+
+**Configuración de domicilios** guarda el modo, origen, tarifas y un recargo con días, ventana horaria y distancia mínima. Usa coordenadas manuales, ubicación autorizada en Android o el centro del mapa en iOS. La simulación y la prueba de conexión usan los ajustes ya guardados. Geoapify calcula por carretera en modo motocicleta. Sin ruta, por fallo o fuera de cobertura, el pedido se conserva para cotización manual. No se reinicia el bot. El ajuste afecta cotizaciones nuevas; la clave se guarda en el directorio privado y la API solo informa si está configurada.
+
+## Cambiar un pedido desde Inbox
+
+Toma la atención y abre **Modificar pedido**. El formulario incluye el importe anterior, campos actualizados y diferencia. Si cambia la dirección, el servidor descarta las coordenadas anteriores y puede recalcular con coordenadas nuevas. El cliente aprueba o rechaza con un código del mismo pedido. No se modifican pedidos despachados o entregados. En una modificación de pedido pagado, los abonos y las devoluciones requieren verificación explícita y referencia. Las transferencias adicionales requieren comprobante. Si existe dinero recibido y el cliente quiere cambiar de medio de pago, concilia primero el medio anterior fuera de este flujo. El historial registra los valores anteriores y nuevos, usuario y fecha.
+
+## Respaldo, rollback y aceptación física
+
+`upgrade` comprueba la estructura del catálogo y conserva las copias privadas en `~/tars-respaldos`. Verifica el SHA-256 del respaldo antes de reemplazar el código. Si falla la validación o el arranque, restaura el código anterior y el servicio previamente activo. Los archivos de datos se conservan incluso si el nuevo proceso alcanzó a escribir. El respaldo completo contiene datos, sesiones y claves. Mantenlo en almacenamiento privado y cifra cualquier copia que salga del dispositivo. Para una recuperación manual, valida SHA-256 y extrae el respaldo en una carpeta distinta antes de comparar los registros con los datos vigentes. Evita arrancar dos copias de la misma sesión.
+
+Para aceptar el candidato, instala la APK y la IPA sobre una R2–R4 con firmas compatibles en dispositivos de ensayo. Verifica instalación limpia, interrupción y reanudación de la vinculación, primer arranque, USB, actualización y rollback. Comprueba el mismo perfil en Android e iOS, renueva tarifas sin reinicio y prueba Geoapify con una ubicación ficticia dentro y fuera de cobertura. Recorre cancelación del cambio, aprobación, abonos y devoluciones con pedidos de prueba y verifica el mismo ID. La IPA necesita firma local mediante SideStore. La APK de CI está firmada para depuración; Android solo admite actualización directa si la clave de firma coincide. Si no coincide, conserva la app instalada y usa un equipo de ensayo o una compilación firmada con la clave anterior.

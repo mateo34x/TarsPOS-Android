@@ -28,6 +28,7 @@ jobs:
           bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs
           node --test server/installer/test.cjs
+          bash server/installer/upgrade-test.sh
   build:
     needs: termux
     runs-on: macos-15

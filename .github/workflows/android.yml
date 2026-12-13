@@ -22,6 +22,8 @@ jobs:
           bash -n server/installer/control-service.sh
           bash -n server/installer/upgrade.sh
           node --test server/installer/test.cjs
+          bash server/installer/upgrade-test.sh
+          bash server/installer/runtime-check.sh
       - name: Compile USB printer helper (Linux ABI smoke test)
         run: |
           sudo apt-get update

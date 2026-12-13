@@ -17,9 +17,10 @@ JS
 stage="$(mktemp -d "$HOME/.tars-update.XXXXXX")"
 name=tars-installer-pos
 control=tars-installer-control
-was=0; control_was=0; maintenance=0; installed=0; completed=0
+was=0; control_was=0; control_enabled=0; maintenance=0; installed=0; completed=0
 if sv status "$name" | grep -q '^run:'; then was=1; fi
 if sv status "$control" 2>/dev/null | grep -q '^run:'; then control_was=1; fi
+if [[ -e "$SVDIR/$control" && ! -e "$SVDIR/$control/down" ]]; then control_enabled=1; fi
 finish(){
  status=$?
  trap - EXIT
@@ -28,7 +29,10 @@ finish(){
   echo 'Actualización interrumpida. Restaurando únicamente el código anterior.' >&2
   if [[ "$installed" == 1 ]]; then
    sv -w 30 stop "$name"
-   if [[ -e "$SVDIR/$control" ]]; then sv -w 30 stop "$control"; fi
+   if [[ -e "$SVDIR/$control" ]]; then
+    sv -w 30 stop "$control"
+    if [[ "$control_enabled" == 0 ]]; then sv-disable "$control"; fi
+   fi
    for previous in "$stage/old/"*; do
     [[ -f "$previous" ]] || continue
     file="${previous##*/}"

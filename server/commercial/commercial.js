@@ -575,8 +575,8 @@ async function captureLocationChange(s,chat,m,body,matches,h){
  return false;
 }
 const validRequestId=x=>typeof x==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
-const assistedItems=items=>{
- if(!Array.isArray(items)||!items.length||items.length>PRODUCTS.length||items.some(x=>!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(items.map(x=>x.i)).size!==items.length)throw Error('Productos inválidos');
+const assistedItems=(items,previous=[])=>{
+ if(!Array.isArray(items)||!items.length||items.length>PRODUCTS.length||items.some(x=>!Number.isInteger(x.i)||(!activeProduct(x.i)&&!previous.some(item=>item.i===x.i&&item.q===x.q))||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(items.map(x=>x.i)).size!==items.length)throw Error('Productos inválidos');
  return items.map(x=>({i:x.i,q:x.q})).sort((a,b)=>a.i-b.i);
 };
 function assistedDrafts(chat,h){
@@ -643,7 +643,7 @@ async function assistedAction(s,a,test,actor,chat,h){
  if(a.action==='proposeChange'){
   if(!validRequestId(a.requestId)||a.kitchenConfirmed!==true||a.cashUncollected!==true)throw Error('Confirma disponibilidad de cocina y revisa el dinero recibido');
   if(liveChange(o))throw Error('Ya existe un cambio pendiente; resuélvelo primero');
-  const items=assistedItems(a.items);
+  const items=assistedItems(a.items,o.items);
   const {previous,next}=orderChange.details(o,a,items);
   if(next.delivery!==previous.delivery&&profile()[next.delivery]===false)throw Error('La modalidad de entrega no está disponible');
   if(a.details?.autoQuote===true){

@@ -274,7 +274,7 @@ public class MainActivity extends AppCompatActivity {
   section("Canales");tile("Punto físico",money(pos),PANEL,null);tile("WhatsApp",money(wa),PANEL,null);
  }
  void startInboxService(){getSharedPreferences("inbox_lifecycle",0).edit().putBoolean("enabled",true).commit();Intent i=new Intent(this,InboxService.class);try{if(android.os.Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);Toast.makeText(this,"Inicio del servicio solicitado",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Error de servicio: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}}
- @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==82&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startInboxService();}
+ @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==DeliverySettingsPage.ORIGIN_PERMISSION&&installerPage instanceof DeliverySettingsPage)((DeliverySettingsPage)installerPage).useLocation();if(r==82&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startInboxService();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleInboxIntent(i);}
  void handleInboxIntent(Intent i){if(i==null||!i.getBooleanExtra("openInbox",false))return;String id=i.getStringExtra("chatId");i.removeExtra("openInbox");if(id!=null){String identity=android.util.Base64.encodeToString(hashInboxKey(token),android.util.Base64.NO_WRAP);if(!serverHost.equals(i.getStringExtra("chatHost"))||test!=i.getBooleanExtra("chatMode",true)||!identity.equals(i.getStringExtra("chatIdentity")))return;}go("Inbox");if(id!=null&&!token.isEmpty())openInbox(id);}
  byte[] hashInboxKey(String value){try{return java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8"));}catch(Exception e){throw new IllegalStateException(e);}}
@@ -509,7 +509,7 @@ public class MainActivity extends AppCompatActivity {
  LinearLayout content=vertical();content.setPadding(dp(16),dp(8),dp(16),dp(8));
  ScrollView sc=new ScrollView(this);sc.addView(content);
  final int[] quantities=new int[512];JSONArray previous=draft==null?null:draft.optJSONArray("items");
- if(previous!=null)for(int i=0;i<previous.length();i++){JSONObject item=previous.optJSONObject(i);if(item==null)continue;for(int j=0;j<products.length();j++)if(products.optJSONObject(j).optBoolean("active",true)&&(item.has("index")?item.optInt("index")==j:item.optString("name").equals(products.optJSONObject(j).optString("name"))))quantities[j]=item.optInt("qty");}
+ if(previous!=null)for(int i=0;i<previous.length();i++){JSONObject item=previous.optJSONObject(i);if(item==null)continue;for(int j=0;j<products.length();j++)if((modifying||products.optJSONObject(j).optBoolean("active",true))&&(item.has("index")?item.optInt("index")==j:item.optString("name").equals(products.optJSONObject(j).optString("name"))))quantities[j]=item.optInt("qty");}
  final TextView totalView=text("",22,GREEN,true);
  final android.widget.Spinner delivery=new android.widget.Spinner(this);delivery.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Recoger en el punto","Domicilio"}));
  delivery.setSelection(draft!=null&&"delivery".equals(draft.optString("delivery"))?1:0);
@@ -522,7 +522,10 @@ public class MainActivity extends AppCompatActivity {
   totalView.setText(modifying?"Total anterior: "+money(confirmed.optLong("total"))+"\nSubtotal nuevo: "+money(subtotal)+
       "\nDomicilio: "+money(charge)+"\nTotal nuevo: "+money(value)+"\nDiferencia: "+money(value-confirmed.optLong("total")):"Total: "+money(value));
  };
- for(int j=0;j<products.length();j++){final int index=j;JSONObject product=products.optJSONObject(j);if(!product.optBoolean("active",true))continue;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(product.optString("name")+" · "+money(product.optLong("price")),14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+ for(int j=0;j<products.length();j++){final int index=j;JSONObject product=products.optJSONObject(j);if(!product.optBoolean("active",true)){
+  if(modifying&&quantities[j]>0)content.addView(text(quantities[j]+" × "+product.optString("name")+" · precio original",14,MUTED,false));
+  continue;
+ }LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(product.optString("name")+" · "+money(product.optLong("price")),14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
  TextView q=text(""+quantities[j],18,INK,true);q.setGravity(Gravity.CENTER);
  MaterialButton minus=control("−",()->{quantities[index]=Math.max(0,quantities[index]-1);q.setText(""+quantities[index]);totalUpdate.run();});
  MaterialButton plus=control("+",()->{quantities[index]=Math.min(30,quantities[index]+1);q.setText(""+quantities[index]);totalUpdate.run();});
@@ -546,7 +549,28 @@ public class MainActivity extends AppCompatActivity {
  final EditText notes=modifying?assistedInput(content,"Observaciones",confirmed.optString("notes"),1):null;
  final EditText received=modifying?assistedInput(content,"Dinero ya recibido (COP)",confirmed.optString("amountReceived","0"),2):null;
  final android.widget.CheckBox route=new android.widget.CheckBox(this);route.setText("Recalcular ruta al enviar");
- if(modifying)content.addView(route);
+ if(modifying){
+  content.addView(route);
+  button(content,"Cotizar con estas coordenadas",()->{
+   double latitude,longitude;
+   try{
+    latitude=Double.parseDouble(lat.getText().toString().replace(',','.'));
+    longitude=Double.parseDouble(lng.getText().toString().replace(',','.'));
+    if(Double.isNaN(latitude)||Double.isNaN(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)throw new NumberFormatException();
+   }catch(NumberFormatException invalid){lat.setError("Coordenadas inválidas");return;}
+   JSONObject target=obj("lat",latitude,"lng",longitude);
+   new Thread(()->{
+    try{
+     JSONObject quote=request("delivery-simulate",target,session);
+     runOnUiThread(()->{
+      if(!current(session)||chat!=inboxChatDialog||!fee.isAttachedToWindow())return;
+      if(quote.optBoolean("available")){fee.setText(quote.optString("fee"));route.setChecked(false);}
+      else Toast.makeText(this,quote.optString("message"),Toast.LENGTH_LONG).show();
+     });
+    }catch(Exception failure){runOnUiThread(()->Toast.makeText(this,failure.getMessage(),Toast.LENGTH_LONG).show());}
+   },"tars-order-quote").start();
+  });
+ }
  final EditText n=name,p=phone,ad=address;
  delivery.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> v,View x,int at,long id){if(ad!=null){ad.setEnabled(at==1);fee.setEnabled(at==1);}totalUpdate.run();}public void onNothingSelected(android.widget.AdapterView<?> v){}});
  fee.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){totalUpdate.run();}public void afterTextChanged(android.text.Editable e){}});

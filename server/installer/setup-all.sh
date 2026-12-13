@@ -17,6 +17,7 @@ exec 9>"$HOME/.tars-setup.lock"
 flock -n 9 || { echo 'Ya hay un instalador ejecutándose.';exit 1; }
 step '2/6 Negocio y base de datos vacía'
 if [[ -f "$root/runtime.cjs" && ! -f "$root/business-settings.js" && -L "$SVDIR/$name" ]]; then
+ echo 'Instalación existente. Se utilizará la actualización privada con respaldo.'
  flock -u 9
  run upgrade
  flock -n 9

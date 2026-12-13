@@ -52,8 +52,8 @@ case "$cmd" in
 const [root,name,address,phone]=process.argv.slice(2);
 require(root+'/config.cjs').create(root,{name,address,phone});
 JS
-  printf '{"name":"tars-pos-installer-runtime","private":true,"version":"1.0.0","dependencies":{"@whiskeysockets/baileys":"7.2.1","pino":"10.4.0","ws":"8.23.2"}}\n' > "$stage/package.json"
-  (cd "$stage"; npm install --ignore-scripts --no-audit --no-fund; node runtime.cjs --check)
+  cp "$here/runtime-deps/"{package.json,package-lock.json} "$stage/"
+  (cd "$stage"; npm ci --omit=dev --ignore-scripts --no-audit --no-fund; node runtime.cjs --check)
   mv -T "$stage" "$root"
   echo 'Instalación limpia preparada. Bot desactivado. Ejecuta pair.'
   ;;

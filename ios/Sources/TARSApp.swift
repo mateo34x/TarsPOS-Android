@@ -475,6 +475,8 @@ struct ProductChange: View {
     @State private var reference = ""
     @State private var requestID = UUID().uuidString.lowercased()
     @State private var autoQuote = false
+    @State private var quoting = false
+    @State private var quoteMessage = ""
 
     private var change: JSON { order.obj("change") }
     private var products: [JSON] { pos.dashboard.rows("products") }
@@ -539,6 +541,9 @@ struct ProductChange: View {
     private var editor: some View {
         Group {
             Quantities(products:products,quantities:$q)
+            ForEach(products.indices.prefix(512).filter { q[$0]>0 && products[$0]["active"] as? Bool == false },id:\.self) { i in
+                Text("\(q[i]) × \(products[i].str("name")) · precio original")
+            }
             TextField("Nombre del destinatario",text:$name)
             TextField("Teléfono",text:$phone).keyboardType(.phonePad)
             Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }
@@ -549,6 +554,9 @@ struct ProductChange: View {
                 TextField("Longitud",text:$longitude).keyboardType(.numbersAndPunctuation)
                 TextField("Tarifa de domicilio",text:$fee).keyboardType(.numberPad)
                 Toggle("Recalcular ruta al enviar",isOn:$autoQuote)
+                Button("Cotizar con estas coordenadas") { Task { await previewQuote() } }
+                    .disabled(coordinates==nil || quoting || pos.busy)
+                if !quoteMessage.isEmpty { Text(quoteMessage).font(.footnote) }
             }
             Picker("Pago",selection:$payment) { Text("Efectivo").tag("cash"); Text("Transferencia").tag("transfer") }
             TextField("Dinero ya recibido (COP)",text:$received).keyboardType(.numberPad)
@@ -585,6 +593,20 @@ struct ProductChange: View {
         }
     }
 
+    private func previewQuote() async {
+        guard let point=coordinates else { return }
+        quoting=true
+        defer { quoting=false }
+        do {
+            let result=try await pos.request("delivery-simulate",point)
+            if result.flag("available") {
+                fee=String(result.num("fee"))
+                autoQuote=false
+                quoteMessage="Tarifa calculada"
+            } else { quoteMessage=result.str("message") }
+        } catch { quoteMessage=error.localizedDescription }
+    }
+
     private func populate() {
         name=order.str("name");phone=order.str("phone");address=order.str("address")
         neighborhood=order.str("neighborhood");notes=order.str("notes")
@@ -593,7 +615,7 @@ struct ProductChange: View {
         latitude=(order.obj("coords")["lat"] as? NSNumber)?.stringValue ?? ""
         longitude=(order.obj("coords")["lng"] as? NSNumber)?.stringValue ?? ""
         for item in order.rows("items") {
-            if let i=productIndex(item),products[i]["active"] as? Bool ?? true { q[i]=min(30,max(0,item.num("qty"))) }
+            if let i=productIndex(item) { q[i]=min(30,max(0,item.num("qty"))) }
         }
     }
 }

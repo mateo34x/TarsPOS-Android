@@ -1,6 +1,13 @@
 package com.tars.pos;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
+import android.os.Build;
 import android.text.InputType;
+import androidx.core.app.ActivityCompat;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import java.util.LinkedHashMap;
@@ -9,6 +16,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class DeliverySettingsPage extends InstallerPage {
+    static final int ORIGIN_PERMISSION = 1905;
     private static final String[] DAYS = {"Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"};
     private static final int DECIMAL = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
     private final Map<String,EditText> fields = new LinkedHashMap<>();
@@ -33,6 +41,7 @@ final class DeliverySettingsPage extends InstallerPage {
         automatic = checkbox("Cotización automática", "auto".equals(value.optString("mode")));
         add("origin","Dirección de origen",InputType.TYPE_CLASS_TEXT);
         add("lat","Latitud",DECIMAL); add("lng","Longitud",DECIMAL);
+        activity.button(body,"Usar ubicación del teléfono",this::requestOrigin);
         key = activity.assistedInput(body, value.optBoolean("keyConfigured") ? "Nueva clave Geoapify (opcional)" : "Clave Geoapify", "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         body.addView(activity.text("Tarifas",20,activity.INK,true));
@@ -55,6 +64,43 @@ final class DeliverySettingsPage extends InstallerPage {
         activity.button(body,"Probar conexión",() -> simulate(true));
         activity.button(body,"Simular cotización",() -> simulate(false));
         body.addView(status);
+    }
+
+    private void requestOrigin() {
+        if (ActivityCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                ActivityCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(activity,
+                    new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},ORIGIN_PERMISSION);
+        } else useLocation();
+    }
+
+    void useLocation() {
+        if (!active()) return;
+        boolean fine = ActivityCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = ActivityCompat.checkSelfPermission(activity,Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (!fine && !coarse) { status.setText("Permiso denegado. Puedes ingresar coordenadas manualmente."); return; }
+        LocationManager manager = (LocationManager) activity.getSystemService(Context.LOCATION_SERVICE);
+        if (manager == null) { originResult(null); return; }
+        try {
+            String provider = fine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ?
+                    LocationManager.GPS_PROVIDER : LocationManager.NETWORK_PROVIDER;
+            if (!manager.isProviderEnabled(provider)) { originResult(null); return; }
+            if (Build.VERSION.SDK_INT >= 30) {
+                status.setText("Buscando ubicación…");
+                manager.getCurrentLocation(provider,null,activity.getMainExecutor(),this::originResult);
+            } else originResult(manager.getLastKnownLocation(provider));
+        } catch (SecurityException | IllegalArgumentException unavailable) { originResult(null); }
+    }
+
+    private void originResult(Location location) {
+        if (!active()) return;
+        if (location == null || System.currentTimeMillis() - location.getTime() > 120000) {
+            status.setText("Sin ubicación reciente. Ingresa las coordenadas manualmente.");
+            return;
+        }
+        fields.get("lat").setText(Double.toString(location.getLatitude()));
+        fields.get("lng").setText(Double.toString(location.getLongitude()));
+        status.setText("Ubicación capturada. Verifica el punto antes de guardar.");
     }
 
     private CheckBox checkbox(String label, boolean checked) {
