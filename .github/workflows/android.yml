@@ -13,6 +13,7 @@ jobs:
         run: |
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
+          bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs
           node --check server/installer/control.cjs
           bash -n server/installer/control-service.sh

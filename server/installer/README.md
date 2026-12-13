@@ -25,3 +25,6 @@ El supervisor escucha solo en loopback 8766 y reenvía al bot interno 8768. La r
 
 ## R4: cambio integral del mismo pedido
 Desde Inbox: tomar atención, Modificar pedido, editar productos, nombre, teléfono de destinatario, recogida/domicilio, dirección y tarifa manual, efectivo/transferencia. Se conserva identidad del chat y número del pedido. Para entrega confirma cobertura manual; si cambia dirección se limpian coordenadas antiguas y asignación anterior. Para transferencia, cliente aprueba, envía comprobante, encargado verifica banco y referencia antes de aplicar; el pedido queda bloqueado para despacho durante la propuesta vigente. No modifica pedidos ya cobrados, entregados o de transferencia previamente verificada; usa conciliación manual y el flujo de cambio de ubicación existente. Actualiza mediante upgrade con respaldo. No reinstales ni borres datos.
+
+## Domicilios automáticos
+`bash install.sh delivery` solicita clave Geoapify oculta, coordenadas y tarifas propias. Guarda solo en business.json privado y reinicia POS si estaba activo. Luego activa modo automático en la APK REAL > Domicilios. Requiere ubicación fija del cliente, ruta disponible y distancia dentro del máximo; en caso contrario pasa a cotización manual. Recargo opcional sábados y domingos; 0 significa ninguno. Nunca compartir business.json ni claves.

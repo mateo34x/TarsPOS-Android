@@ -25,6 +25,7 @@ jobs:
           bash ios/qa/private-tls-test.sh
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
+          bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs
           node --test server/installer/test.cjs
   build:

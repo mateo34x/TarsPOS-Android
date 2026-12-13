@@ -126,3 +126,10 @@ test('R4 integration: same order changes pickup to delivery and cash to verified
   assert.equal(pos.appSnapshot(false,true).sales,42000);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('delivery config applies only explicit business routing and tariffs',()=>{
+ const c={name:'Nuevo negocio',address:'Calle prueba 1',phone:'573000000000',delivery:{key:'test-key-1234567890',lat:4.4,lng:-75.2,base:4000,included:2,per:1000,max:8,surcharge:0,surchargeKm:7,surchargeStart:'16:00'}};
+ cfg.apply(c);assert.equal(process.env.POS_GEOAPIFY_API_KEY,c.delivery.key);assert.equal(process.env.POS_ORIGIN_LAT,'4.4');assert.equal(process.env.POS_DELIVERY_BASE,'4000');assert.equal(process.env.POS_WEEKEND_SURCHARGE,'0');
+ assert.throws(()=>cfg.validate({...c,delivery:{...c.delivery,lat:91}}));assert.throws(()=>cfg.validate({...c,delivery:{...c.delivery,max:1}}));
+ const {delivery,...bare}=c;cfg.apply(bare);assert.equal(process.env.POS_GEOAPIFY_API_KEY,undefined);
+});

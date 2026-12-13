@@ -15,6 +15,9 @@ need(){ for t in "$@"; do command -v "$t" >/dev/null || fail "Falta $t; instala 
 guard(){ [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$svc/tars-commercial" && ! -L "$svc/tars-commercial" ]] || fail 'Detecté la instalación anterior. Usa un Android nuevo; no se sobrescribe.'; }
 ready(){ test -f "$root/business.json" && test -f "$root/runtime.cjs" || fail 'Ejecuta prepare primero.'; }
 case "$cmd" in
+ delivery)
+  guard;ready;bash "$here/delivery-setup.sh"
+  ;;
  upgrade)
   guard;ready;bash "$here/upgrade.sh"
   ;;
@@ -27,7 +30,7 @@ case "$cmd" in
   ;;
  menu)
   echo 'TARS POS Installer · 1.0.0 candidato'
-  echo 'all | upgrade | control | prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
+  echo 'all | upgrade | delivery | control | prepare | pair | service | start | stop | status | key NOMBRE | backup | tls IP | tunnel | boot | printer-install | printer'
   ;;
  prepare)
   guard;need node npm flock
