@@ -31,3 +31,31 @@ test('respuestas alternativas y cita vinculada a la prueba',()=>{
  msg.message={conversation:'Probar botón'};a.equal(p.parseReply(msg,probe,[jid]),null);
  msg.message={extendedTextMessage:{text:'Probar botón',contextInfo:{stanzaId:'test-message'}}};delete msg.key.remoteJidAlt;a.equal(p.parseReply(msg,probe,[jid]),null);
 });
+
+test('multiopción: el token identifica cada selección y rechaza otras propuestas',()=>{
+ for(const kind of ['delivery','payment','confirmation','list']){
+  const probe=p.makeProbe(kind);probe.messageId='current';
+  a.equal(probe.choices.length,kind==='list'?3:2);
+  const ch=probe.choices[1];const result={kind:'choice',value:ch.value,label:ch.label};
+  a.deepEqual(p.parseReply(response({id:ch.id}),probe,[jid]),result);
+  const m={key:{remoteJid:jid,fromMe:false},message:{buttonsResponseMessage:{selectedButtonId:ch.id,contextInfo:{stanzaId:'current'}}}};
+  a.deepEqual(p.parseReply(m,probe,[jid]),result);
+  m.message.buttonsResponseMessage.contextInfo.stanzaId='old';a.equal(p.parseReply(m,probe,[jid]),null);
+  a.equal(p.parseReply(response({id:p.makeProbe(kind).choices[0].id}),probe,[jid]),null);
+  a.equal(p.parseReply(response({id:ch.id},'other@lid'),probe,[jid]),null);
+  const q={key:{remoteJid:jid,fromMe:false},message:{extendedTextMessage:{text:ch.label,contextInfo:{stanzaId:'current'}}}};
+  a.deepEqual(p.parseReply(q,probe,[jid]),{...result,kind:'quoted-choice'});
+  if(kind==='list'){const params=JSON.parse(probe.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson);a.equal(params.sections[0].rows.length,3);
+   a.deepEqual(p.parseReply({key:{remoteJid:jid,fromMe:false},message:{listResponseMessage:{singleSelectReply:{selectedRowId:ch.id}}}},probe,[jid]),result);}
+ }
+});
+test('ubicación fija: valida destinatario, coordenadas y cita; no devuelve datos personales',()=>{
+ const probe=p.makeProbe('location');probe.messageId='current';
+ const m={key:{remoteJid:jid,fromMe:false},message:{locationMessage:{degreesLatitude:4.4,degreesLongitude:-75.2,contextInfo:{stanzaId:'current'}}}};
+ a.equal(probe.message.interactiveMessage.nativeFlowMessage.buttons[0].name,'send_location');
+ a.deepEqual(p.parseReply(m,probe,[jid]),{kind:'location',correlated:true});
+ delete m.message.locationMessage.contextInfo;a.deepEqual(p.parseReply(m,probe,[jid]),{kind:'location',correlated:false});
+ m.message.locationMessage.contextInfo={stanzaId:'old'};a.equal(p.parseReply(m,probe,[jid]),null);
+ delete m.message.locationMessage.contextInfo;m.message.locationMessage.degreesLatitude=91;a.equal(p.parseReply(m,probe,[jid]),null);
+ m.message={liveLocationMessage:{degreesLatitude:4.4,degreesLongitude:-75.2}};a.equal(p.parseReply(m,probe,[jid]),null);
+});

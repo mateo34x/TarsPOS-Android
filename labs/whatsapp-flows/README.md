@@ -9,3 +9,6 @@ Rama separada, sin cambios en R6. Utiliza las dependencias ya instaladas de Bail
 Ejecutar desde Termux: `bash labs/whatsapp-flows/run.sh`.
 
 Referencias: https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/changelog/ y https://github.com/KING-DAVIDX/btn-baileys (referencia comunitaria de formato; no se instala el paquete).
+
+## Laboratorio ampliado
+Opciones 3 (recogida/domicilio), 4 (lista de productos), 5 (solicitar punto fijo de ubicación), 6 (efectivo/transferencia) y 7 (confirmar/rechazar). Cada ejecución autoriza un único mensaje ficticio, sin afectar pedidos. Se comprueba el ID único de cada selección y el destinatario. Una respuesta de texto citada se distingue de una respuesta nativa. Para ubicación no se imprimen ni guardan coordenadas; si no hay cita, solo se confirma recepción de un punto fijo, no el origen del botón. No se admiten ubicaciones en vivo. Los formatos de lista y ubicación se inspiran en referencias comunitarias y requieren prueba física. La opción 2 sigue requiriendo Flow propio publicado; no se sustituye por botones.
