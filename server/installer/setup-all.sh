@@ -70,7 +70,8 @@ if ! node "$here/wait-ready.cjs" "$root";then
  echo "Diagnóstico de servicios (sin mostrar claves):"
  sv status tars-installer-control "$name" || true
  exit 1
-fiif [[ ! -f "$HOME/.termux/boot/tars-installer" ]];then run boot;fi
+fi
+if [[ ! -f "$HOME/.termux/boot/tars-installer" ]];then run boot;fi
 echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'
 cat "$keyfile";printf '\n'
 read -r -p '¿Deseas copiar la clave al portapapeles local? [s/N] ' copy
