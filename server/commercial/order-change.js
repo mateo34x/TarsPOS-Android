@@ -62,4 +62,25 @@ function settlement(order,proposal,oldTotal,newTotal,reported){
 }
 const paymentPending=p=>p?.state==='accepted'&&(p.settlement?.kind??(p.next?.payment==='transfer'?'transfer':'none'))==='transfer';
 const reconciliationPending=p=>p?.state==='accepted'&&(paymentPending(p)||['refund','cash'].includes(p.settlement?.kind));
-module.exports={details,apply,settlement,paymentPending,reconciliationPending};
+// Temporary customer-provided delivery data; never alters a confirmed order.
+const captureActive=(o,now=Date.now())=>!!o?.deliveryCapture&&['waiting_location','waiting_address','ready'].includes(o.deliveryCapture.state)&&o.deliveryCapture.expiresAt>now;
+function captureView(o,mode){
+ const p=o?.deliveryCapture;if(!p)return null;
+ return {id:p.id,state:captureActive(o)?p.state:['waiting_location','waiting_address','ready'].includes(p.state)?'expired':p.state,
+  address:p.address||'',neighborhood:p.neighborhood||'',coords:p.coords||null,quoteState:mode==='manual'?'manual':p.quoteState||'waiting',suggestedFee:mode==='auto'?p.suggestedFee??null:null,km:mode==='auto'?p.km??null:null,updated:p.updated||0};
+}
+function captureText(p,body){
+ if(typeof body!=='string'||body.length>400||/[?¿\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body))return false;
+ const cleaned=body.trim();if(!cleaned)return false;
+ const both=cleaned.match(/^(?:direcci[oó]n\s*:\s*)?([\s\S]+?)(?:[\n,;]\s*|\s+)barrio\s*(?::\s*|\s+)(.+)$/i);
+ const addr=cleaned.match(/^direcci[oó]n\s*:\s*(.+)$/i);
+ const barrio=cleaned.match(/^barrio\s*:\s*(.+)$/i);
+ const validAddress=v=>v.length>=5&&v.length<=240&&!/[\r\n]/.test(v)&&/[\p{L}\p{N}]/u.test(v);
+ const validBarrio=v=>v.length>=2&&v.length<=100&&!/[\r\n]/.test(v)&&/\p{L}/u.test(v);
+ if(both){const a=both[1].trim(),n=both[2].trim();if(!validAddress(a)||!validBarrio(n))return false;p.address=a;p.neighborhood=n;return true;}
+ if(addr){const a=addr[1].trim();if(!validAddress(a))return false;p.address=a;return true;}
+ if(barrio){const n=barrio[1].trim();if(!validBarrio(n))return false;p.neighborhood=n;return true;}
+ // Do not guess an unrelated chat message into an address or neighborhood.
+ return false;
+}
+module.exports={details,apply,settlement,paymentPending,reconciliationPending,captureActive,captureView,captureText};

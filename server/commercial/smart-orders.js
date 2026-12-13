@@ -74,6 +74,7 @@ function createSmartOrders({db, save, project, serial}) {
     if (value === current) return 'Sin cambios';
     const proposal=order.assistedChange;
     if(proposal&&(['sending','pending','accepted','uncertain'].includes(proposal.state))&&(Date.now()<proposal.expiresAt||(reconciliationPending(proposal))))throw Error('Resuelve o descarta el cambio pendiente antes de cambiar el estado');
+    if(require('./order-change').captureActive(order))throw Error('Resuelve o descarta la solicitud de ubicación antes de cambiar el estado');
     if(['dispatched','cancelled'].includes(value)&&['address','waiting','received','quoted','accepted','extra_proof','extra_review','refund'].includes(order.locationChange?.state))throw Error('Resuelve el cambio de ubicación antes de despachar');
     if (value === 'cancelled') {
       if (['cancelled','delivered'].includes(current) || (!test && (current === 'dispatched' || order.source === 'pos')) ||
