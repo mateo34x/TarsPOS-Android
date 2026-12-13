@@ -1,0 +1,4 @@
+central-data/
+*.lock
+ios/Generated/
+ios/*.xcodeproj/
