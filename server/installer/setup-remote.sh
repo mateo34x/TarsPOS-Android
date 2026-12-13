@@ -6,6 +6,9 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 root="$HOME/.tars-pos-installer"
 export SVDIR="$PREFIX/var/service"
 state="$HOME/.tars-private"
+[[ -f "$root/runtime.cjs" && -f "$root/access.js" ]] || { echo "Primero prepara el POS."; exit 1; }
+exec 8>"$HOME/.tars-remote.lock"
+flock -n 8 || { echo "Ya hay una configuración remota en curso."; exit 1; }
 tokenfile="$HOME/.tars-tunnel/token"
 keyfile="$root/.setup-iphone-key"
 run(){ bash "$here/install.sh" "$@"; }
@@ -19,7 +22,7 @@ wait_code(){
  done
  return 1
 }
-echo 'Acceso iPhone: configura TLS local y, si eliges remoto, el túnel privado del negocio.'
+echo 'Acceso iPhone: TLS, autenticación y conector privado. No se publican puertos WAN.'
 ip="$(node -e 'const a=(require("os").networkInterfaces().wlan0||[]).filter(x=>x.family==="IPv4"&&!x.internal);if(a.length===1)console.log(a[0].address)' 2>/dev/null || true)"
 if [[ -z "$ip" ]]; then
  read -r -p 'No se detectó la IP Wi-Fi. Introduce la IPv4 privada del Redmi: ' ip
@@ -44,21 +47,17 @@ const fs=require('fs'),[root,file]=process.argv.slice(2);const a=require(root+'/
 JS
 fi
 [[ "$(stat -c %a "$keyfile")" == 600 ]] || fail 'Permisos inseguros de la clave local.'
-key="$(cat "$keyfile")"
-[[ "$key" =~ ^[a-f0-9]{64}$ ]] || fail 'Clave local inválida.'
-# Read secret from stdin rather than exposing it in the curl process arguments.
-code="$(printf 'header = "Authorization: Bearer %s"\n' "$key" | http_code --config - --cacert "$state/cert.pem" "$endpoint")"
-unset key
-[[ "$code" == 200 ]] || fail "Autenticación local no validada (HTTP $code); revisa el acceso sin generar duplicados."
+pin="$(node "$here/remote-ready.cjs" "$root" "$state/cert.pem" "$ip")" || fail 'No se confirmó el dashboard comercial autenticado.'
+[[ "$pin" =~ ^[a-f0-9]{64}$ && "$pin" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] || fail 'Huella inválida.'
 sv-enable tars-private-tls
 echo 'HTTPS y autenticación TEST comprobados. TLS habilitado al arrancar Termux.'
-remote=n
+remote=s
 if [[ -s "$tokenfile" || -e "$SVDIR/tars-private-tunnel" || -L "$SVDIR/tars-private-tunnel" ]]; then
  remote=s
 else
- read -r -p '¿Configurar acceso remoto privado de este negocio? [s/N] ' remote
+ read -r -p '¿Habilitar acceso remoto privado? [S/n; n = solo Wi-Fi local] ' remote
 fi
-if [[ "$remote" == s || "$remote" == S ]]; then
+if [[ "$remote" != n && "$remote" != N ]]; then
  command -v cloudflared >/dev/null || fail 'Falta cloudflared; ejecuta el instalador completo.'
  mkdir -p -m 700 "$HOME/.tars-tunnel"
  if [[ ! -s "$tokenfile" ]]; then
@@ -76,13 +75,19 @@ if [[ "$remote" == s || "$remote" == S ]]; then
  wait_code 200 http://127.0.0.1:20246/ready || { sv status tars-private-tunnel || true; fail 'Cloudflared no confirmó conexión al borde. Revisa el túnel y repite la instalación; no se regenera la clave ni se borra la sesión.'; }
  sv-enable tars-private-tunnel
  echo 'Conector conectado al borde y habilitado al arrancar Termux.'
+ remote_status=EDGE_READY
  echo 'PENDIENTE: verificar identidad WARP, ruta privada y acceso real desde el iPhone usando datos móviles.'
 else
- echo 'Acceso remoto omitido: solo conexión en la red local. Repite este asistente cuando tengas el túnel.'
+ remote_status=LOCAL_ONLY
+ echo 'Acceso remoto omitido explícitamente: solo Wi-Fi local. Repite el asistente cuando tengas el túnel.'
 fi
+echo '=== DATOS PARA EL DUEÑO DEL NEGOCIO ==='
+echo "Estado: $remote_status (EDGE_READY no verifica todavía WARP externo)"
+echo 'Conexión: Cloudflare Private'
 echo "URL iPhone: $url"
-printf 'Huella SHA-256: '
-openssl x509 -in "$state/cert.pem" -outform DER | sha256sum | cut -d' ' -f1
+printf 'Huella SHA-256: %s\n' "$pin"
+echo 'Certificado PEM: opcional, dejar vacío si se usa la huella.'
+echo 'Cloudflare One: iniciar sesión en la organización autorizada de este negocio.'
 echo 'Clave individual iPhone (copiar directamente; no compartir):'
 cat "$keyfile"; printf '\n'
 echo 'Completa los campos en TARS POS > Ajustes y prueba en modo TEST. Abre Termux:Boot y valida un reinicio físico.'
