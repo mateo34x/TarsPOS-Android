@@ -95,7 +95,7 @@ function parseReply(m,probe,allowed){
  if(typeof raw==='string'&&raw.length<=4096){try{data=JSON.parse(raw);}catch{return null;}}
  if(!data||typeof data!=='object'||Array.isArray(data))return null;
  if(probe.kind==='buttons')return data.id===probe.token?{kind:'buttons'}:null;
- if(data.flow_token!==probe.token||!safeText(data.address,5,240)||!safeText(data.neighborhood,2,100))return null;
+ if(probe.kind!=='flow'||(response?.contextInfo?.stanzaId&&response.contextInfo.stanzaId!==probe.messageId)||data.flow_token!==probe.token||!safeText(data.address,5,240)||!safeText(data.neighborhood,2,100))return null;
  return {kind:'flow',address:data.address.trim(),neighborhood:data.neighborhood.trim()};
 }
 function diagnostic(m,probe,allowed){const c=extract(m?.message);const r=c.interactiveResponseMessage;let obj;try{const raw=r?.nativeFlowResponseMessage?.paramsJson;if(typeof raw==='string'&&raw.length<=4096)obj=JSON.parse(raw);}catch{}
