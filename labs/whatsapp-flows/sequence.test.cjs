@@ -26,3 +26,22 @@ test('omitir, detener y respuestas antiguas; no conserva coordenadas ni datos de
  const result=seq.receive(msg({interactiveResponseMessage:{nativeFlowResponseMessage:{paramsJson:JSON.stringify({flow_token:p.token,address:'Calle ficticia 12',neighborhood:'Barrio ficticio'})}}}),[jid]);
  a.equal(result.result.status,'ok');a.ok(!JSON.stringify(seq.results()).includes('Calle ficticia'));
 });
+
+test('V4 acuses solo de mensaje propio vigente y destinatario autorizado; estado no retrocede',()=>{
+ const {V4_STAGES}=require('./sequence.cjs');
+ const seq=createSequence({stages:V4_STAGES,clock:()=>now});
+ let p=arm(seq);const key={id:p.messageId,fromMe:true,remoteJid:jid};
+ a.equal(seq.acknowledge({...key,remoteJid:'other@lid'},'delivered',[jid]),false);
+ a.equal(seq.acknowledge({...key,fromMe:false},'delivered',[jid]),false);
+ a.equal(seq.acknowledge(key,'server',[jid]),true);a.equal(seq.current().delivery,'server');
+ a.equal(seq.acknowledge(key,'delivered',[jid]),true);
+ a.equal(seq.acknowledge(key,'server',[jid]),false);
+ a.equal(seq.complete('omitted','No apareció').delivery,'delivered');
+ p=arm(seq);a.equal(p.kind,'list_buttons');a.equal(p.message.interactiveMessage.nativeFlowMessage.buttons.length,3);
+ a.equal(seq.acknowledge(key,'read',[jid]),false);
+ a.equal(seq.receive(msg(choice(p)),[jid]).result.delivery,'response');
+ p=arm(seq);a.equal(p.kind,'location');seq.complete('omitted','No apareció');
+ p=arm(seq);a.equal(p.kind,'location_text');a.ok(p.message.conversation);
+ a.equal(seq.receive(msg({locationMessage:{degreesLatitude:4.4,degreesLongitude:-75.2}}),[jid]).result.status,'ok');
+ p=arm(seq);a.equal(seq.receive(msg(choice(p)),[jid]).result.status,'ok');a.equal(seq.next(),null);
+});

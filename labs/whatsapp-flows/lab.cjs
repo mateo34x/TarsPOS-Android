@@ -4,13 +4,13 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 const readline=require('node:readline/promises');
 const {validNumber,validFlow,nodes,normalizeJid}=require('./protocol.cjs');
-const {createSequence,DEFAULT_STAGES,names}=require('./sequence.cjs');
+const {createSequence,DEFAULT_STAGES,V4_STAGES,names}=require('./sequence.cjs');
 process.umask(0o077);
 const rl=readline.createInterface({input:process.stdin,output:process.stdout});
 const ask=async text=>(await rl.question(text)).trim();
-let sock,deadline,done=false,sequence;
-function report(){if(!sequence)return;console.log('\nRESULTADOS TARS');for(const r of sequence.results())console.log(r.status.toUpperCase()+' · '+r.label+' · '+r.detail);console.log('Completadas: '+sequence.results().length+'/'+sequence.total);}
-function finish(code,message){if(done)return;done=true;clearTimeout(deadline);console.log(message);report();rl.close();try{sock?.end();}catch{}setTimeout(()=>process.exit(code),500);}
+let sock,deadline,deliveryTimer,done=false,sequence,blockedFlow=false;
+function report(){if(!sequence)return;console.log('\nRESULTADOS TARS');for(const r of sequence.results())console.log(r.status.toUpperCase()+' · '+r.label+' · '+r.detail+' · entrega: '+r.delivery);if(blockedFlow)console.log('BLOQUEADO · Formulario dirección/barrio · falta Flow propio publicado en Meta');console.log('Completadas: '+sequence.results().length+'/'+sequence.total+' enviables');}
+function finish(code,message){if(done)return;done=true;clearTimeout(deadline);clearTimeout(deliveryTimer);console.log(message);report();rl.close();try{sock?.end();}catch{}setTimeout(()=>process.exit(code),500);}
 process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.'));
 (async()=>{
  if(!process.stdin.isTTY)throw Error('Ejecuta en una terminal interactiva.');
@@ -32,13 +32,14 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const businessFile=path.join(root,'business.json');
  if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender){console.log('AVISO: el emisor coincide con la cuenta del POS. Pausa el bot principal antes de continuar para evitar respuestas o pedidos de prueba en el negocio. La sesión del laboratorio es independiente.');}}
  console.log('Emisor configurado: ***'+sender.slice(-4)+' · Receptor: ***'+recipient.slice(-4));
- console.log('0. Secuencia automática (5 pruebas)\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio');
+ console.log('0. V4 automático: lista, alternativa, ubicación, alternativa, confirmación y formulario si está configurado\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio');
  const kind=(await ask('Selecciona una prueba [0]: '))||'0';
  const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation'};
  if(kind!=='0'&&!Object.hasOwn(kinds,kind))throw Error('Opción inválida.');
- const flowId=kind==='2'?(process.env.TARS_LAB_FLOW_ID||await ask('ID del Flow propio publicado: ')):(kind==='0'?process.env.TARS_LAB_FLOW_ID||'':'');
+ const flowId=kind==='2'?(process.env.TARS_LAB_FLOW_ID||await ask('ID del Flow propio publicado: ')):(kind==='0'?(process.env.TARS_LAB_FLOW_ID||await ask('ID de Flow propio publicado para dirección y barrio (Enter si aún no tienes): ')):'');
  if((kind==='2'||flowId)&&!validFlow(flowId))throw Error('Se requiere un Flow propio publicado.');
- const stages=kind==='0'?[...DEFAULT_STAGES,...(flowId?['flow']:[])]:[kinds[kind]];
+ blockedFlow=kind==='0'&&!flowId;
+ const stages=kind==='0'?[...V4_STAGES,...(flowId?['flow']:[])]:[kinds[kind]];
  sequence=createSequence({stages,flowId});
  if(await ask('Escribe PRUEBA para autorizar hasta '+stages.length+' mensajes de laboratorio, uno por respuesta, al receptor indicado: ')!=='PRUEBA')return finish(0,'Cancelado sin envío.');
  fs.writeFileSync(configFile,JSON.stringify({sender,recipient},null,2),{mode:0o600});fs.chmodSync(configFile,0o600);
@@ -46,10 +47,12 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const {state,saveCreds}=await lib.useMultiFileAuthState(dir);
  const logger=pino({level:'silent'});
  let pairing=false,connected=false,started=false,allowed=[],reconnects=0,diagnostics=0,busy=false,targetJid;
- rl.close();
+ let queue=Promise.resolve();
+ function enqueue(fn){queue=queue.then(fn).catch(()=>finish(1,'Error durante la secuencia. No se reenvía automáticamente.'));}
+ rl.on('line',line=>{const command=line.trim().toUpperCase();if(command==='DETENER')return finish(0,'Secuencia detenida localmente.');if(command==='OMITIR')enqueue(async()=>{if(done||!connected||!sequence.current())return;const result=sequence.complete('omitted','Omitida desde Termux');console.log(result.status.toUpperCase()+' · '+result.label+' · entrega: '+result.delivery);await sendNext(sock);});});
  async function sendNext(current){
   if(done||sock!==current||!connected)return;
-  clearTimeout(deadline);
+  clearTimeout(deadline);clearTimeout(deliveryTimer);
   const stage=sequence.next();
   if(!stage)return finish(0,'SECUENCIA TERMINADA · No se realizaron ventas.');
   const probe=stage.probe;
@@ -60,7 +63,8 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
   await current.relayMessage(targetJid,packet.message,{messageId:packet.key.id,additionalNodes:nodes(probe.kind)});
   if(done||sock!==current)return;
   busy=false;
-  console.log('Enviado. Responde en WhatsApp. Si no se muestra, escribe OMITIR; para terminar, DETENER.');
+  console.log('Relay completado (no equivale a entrega). Responde en WhatsApp. OMITIR o DETENER funcionan también en Termux.');
+  deliveryTimer=setTimeout(()=>{if(!done&&sequence.current()===stage&&!['delivered','read','response'].includes(stage.delivery))console.log('SIN ACUSE DE ENTREGA tras 20 s · '+stage.delivery+' · si no aparece en el receptor, escribe OMITIR en Termux.');},20000);
   deadline=setTimeout(()=>{if(done||sequence.current()!==stage)return;sequence.complete('timeout','Sin respuesta válida; no se envían más mensajes sin intervención');finish(2,'Prueba detenida por falta de respuesta.');},180000);
  }
  async function connect(){
@@ -93,8 +97,12 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
    targetJid=jid;connected=true;
    await sendNext(current);
   })().catch(()=>finish(1,'Falló la prueba de conexión o envío. No se modificó TARS POS.'));});
+  // Only accept status updates for this exact outgoing packet and authorized peer.
+  const statusNames={2:'server',3:'delivered',4:'read',5:'read'};
+  const note=(key,status)=>{if(done||sock!==current||!status)return;if(sequence.acknowledge(key,status,allowed))console.log('ACUSE · '+status);};
+  current.ev.on('messages.update',updates=>{for(const u of updates||[])note(u.key,statusNames[u.update?.status]);});
+  current.ev.on('message-receipt.update',updates=>{for(const u of updates||[]){const r=u.receipt;if(!r||!allowed.includes(normalizeJid(r.userJid)))continue;note(u.key,Number(r.readTimestamp)>0||Number(r.playedTimestamp)>0?'read':Number(r.receiptTimestamp)>0?'delivered':undefined);}});
   // Serial queue prevents multiple taps from sending two next stages.
-  let queue=Promise.resolve();
   current.ev.on('messages.upsert',({type,messages})=>{
    if(done||type!=='notify'||sock!==current)return;
    queue=queue.then(async()=>{
@@ -105,7 +113,7 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
      if(diagnostics++<12)console.log('DIAGNÓSTICO (sin números ni contenido): '+JSON.stringify(reply.info));
      if(reply.stop)return finish(0,'Secuencia detenida por el receptor.');
      if(!reply.result)continue;
-     clearTimeout(deadline);console.log(reply.result.status.toUpperCase()+' · '+reply.result.detail);
+     clearTimeout(deadline);clearTimeout(deliveryTimer);console.log(reply.result.status.toUpperCase()+' · '+reply.result.detail+' · entrega: '+reply.result.delivery);
      await sendNext(current);
     }
    }).catch(()=>finish(1,'Error durante la secuencia. No se reenvía automáticamente.'));

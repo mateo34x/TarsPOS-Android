@@ -1,21 +1,22 @@
 'use strict';
 const {makeProbe,parseReply,diagnostic,normalizeJid,validFlow}=require('./protocol.cjs');
 const DEFAULT_STAGES=['delivery','list','location','payment','confirmation'];
-const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista de productos',location:'Solicitar ubicación',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
+const V4_STAGES=['list','list_buttons','location','location_text','confirmation'];
+const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_text:'Ubicación mediante adjunto',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
 function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
- if(!Array.isArray(stages)||!stages.length||stages.length>7||stages.some(k=>!Object.hasOwn(names,k))||new Set(stages).size!==stages.length)throw Error('Secuencia inválida');
+ if(!Array.isArray(stages)||!stages.length||stages.length>9||stages.some(k=>!Object.hasOwn(names,k))||new Set(stages).size!==stages.length)throw Error('Secuencia inválida');
  if(stages.includes('flow')&&!validFlow(flowId))throw Error('Se necesita un Flow propio publicado');
  let index=0,active=null,results=[],seen=new Set();
  function next(){
   if(active)throw Error('Ya existe una prueba activa');
   if(index>=stages.length)return null;
   const probe=makeProbe(stages[index],flowId);
-  active={probe,index,started:0};return active;
+  active={probe,index,started:0,delivery:'pending'};return active;
  }
  function arm(messageId){if(!active||active.started)throw Error('Prueba no disponible');if(typeof messageId!=='string'||!messageId)throw Error('ID de mensaje inválido');active.probe.messageId=messageId;active.started=clock();}
  function complete(status,detail){
   if(!active)return null;
-  const result={stage:active.probe.kind,label:names[active.probe.kind],status,detail};
+  const result={stage:active.probe.kind,label:names[active.probe.kind],status,detail,delivery:active.delivery};
   results.push(result);index++;active=null;return result;
  }
  function receive(m,allowed){
@@ -33,9 +34,15 @@ function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
   }
   if(!answer)return {info};
   if(answer.kind==='quoted-text'||answer.kind==='quoted-choice')return {info,result:complete('partial','Texto citado; no confirma token nativo'+(answer.label?' · '+answer.label:''))};
-  if(answer.kind==='location')return {info,result:complete('partial','Punto fijo recibido; '+(answer.correlated?'cita vinculada, ':'sin cita, ')+'comprueba visualmente si abrió el selector nativo')};
-  return {info,result:complete('ok',answer.label|| (answer.kind==='flow'?'Formulario recibido (sin guardar datos)':'Botón recibido'))};
+  if(answer.kind==='location'){active.delivery='response';return {info,result:complete(p.kind==='location_text'?'ok':'partial',p.kind==='location_text'?'Punto fijo recibido por alternativa manual':'Punto fijo recibido; '+(answer.correlated?'cita vinculada, ':'sin cita, ')+'comprueba visualmente si abrió el selector nativo')};}
+  active.delivery='response';return {info,result:complete('ok',answer.label|| (answer.kind==='flow'?'Formulario recibido (sin guardar datos)':'Botón recibido'))};
  }
- return {next,arm,receive,complete,results:()=>results.slice(),current:()=>active,remaining:()=>stages.length-index,total:stages.length};
+ function acknowledge(key,status,allowed){
+  if(!active?.started||key?.fromMe!==true||key.id!==active.probe.messageId||!allowed.some(j=>[key.remoteJid,key.remoteJidAlt].map(normalizeJid).includes(j)))return false;
+  const rank={pending:0,server:1,delivered:2,read:3,response:4};
+  if(!Object.hasOwn(rank,status)||rank[status]<=rank[active.delivery])return false;
+  active.delivery=status;return true;
+ }
+ return {next,arm,receive,complete,acknowledge,results:()=>results.slice(),current:()=>active,remaining:()=>stages.length-index,total:stages.length};
 }
-module.exports={createSequence,DEFAULT_STAGES,names};
+module.exports={createSequence,DEFAULT_STAGES,V4_STAGES,names};
