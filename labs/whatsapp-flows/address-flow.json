@@ -1,0 +1,56 @@
+{
+  "version": "7.3",
+  "screens": [
+    {
+      "id": "DELIVERY",
+      "title": "Datos de domicilio",
+      "terminal": true,
+      "success": true,
+      "data": {},
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "delivery_form",
+            "children": [
+              {
+                "type": "TextBody",
+                "text": "Prueba TARS: introduce datos ficticios."
+              },
+              {
+                "type": "TextInput",
+                "name": "address",
+                "label": "Dirección",
+                "input-type": "text",
+                "required": true,
+                "min-chars": 5,
+                "max-chars": 240
+              },
+              {
+                "type": "TextInput",
+                "name": "neighborhood",
+                "label": "Barrio",
+                "input-type": "text",
+                "required": true,
+                "min-chars": 2,
+                "max-chars": 100
+              },
+              {
+                "type": "Footer",
+                "label": "Enviar datos",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "address": "${form.address}",
+                    "neighborhood": "${form.neighborhood}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
