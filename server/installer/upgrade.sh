@@ -4,26 +4,84 @@ umask 077
 here="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$here/../.." && pwd -P)"
 root="$HOME/.tars-pos-installer"
-export SVDIR="$PREFIX/var/service"
-exec 9>"$HOME/.tars-setup.lock";flock -n 9
+export SVDIR="${PREFIX:?Termux requerido}/var/service"
+exec 9>"$HOME/.tars-setup.lock"
+flock -n 9
+
 node - "$root" <<'JS'
-const fs=require('fs'),p=process.argv[2];const d=JSON.parse(fs.readFileSync(p+'/data-pos/orders.json'));if(!d.catalog)throw Error('Solo actualizaciones R2 o R3 con catálogo dinámico');
+const fs=require('node:fs'),p=process.argv[2];
+const d=JSON.parse(fs.readFileSync(p+'/data-pos/orders.json'));
+if(!d.catalog||!Array.isArray(d.catalog.slots))throw Error('Solo actualizaciones con catálogo dinámico R2–R4');
 JS
-was=0;if sv status tars-installer-pos | grep -q '^run:';then was=1;fi
-sv -w 30 stop tars-installer-pos
-if [[ -e "$SVDIR/tars-installer-control" ]];then sv -w 30 stop tars-installer-control;fi
+
+stage="$(mktemp -d "$HOME/.tars-update.XXXXXX")"
+name=tars-installer-pos
+control=tars-installer-control
+was=0; control_was=0; maintenance=0; installed=0; completed=0
+if sv status "$name" | grep -q '^run:'; then was=1; fi
+if sv status "$control" 2>/dev/null | grep -q '^run:'; then control_was=1; fi
+finish(){
+ status=$?
+ trap - EXIT
+ set +e
+ if [[ "$maintenance" == 1 && "$completed" == 0 ]]; then
+  echo 'Actualización interrumpida. Restaurando únicamente el código anterior.' >&2
+  if [[ "$installed" == 1 ]]; then
+   sv -w 30 stop "$name"
+   if [[ -e "$SVDIR/$control" ]]; then sv -w 30 stop "$control"; fi
+   for previous in "$stage/old/"*; do
+    [[ -f "$previous" ]] || continue
+    file="${previous##*/}"
+    install -m 600 "$previous" "$root/$file.restore" && mv -T "$root/$file.restore" "$root/$file"
+   done
+  fi
+  if [[ "$control_was" == 1 ]]; then sv -w 20 start "$control"; fi
+  if [[ "$was" == 1 ]]; then sv -w 20 start "$name"; fi
+ fi
+ rm -rf "$stage"
+ exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$stage/new" "$stage/old"
+for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders;do
+ cp "$repo/server/commercial/$n.js" "$stage/new/"
+done
+cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/new/"
+for f in "$stage/new/"*; do node --check "$f"; done
+
+maintenance=1
+sv -w 30 stop "$name"
+if [[ -e "$SVDIR/$control" ]]; then sv -w 30 stop "$control"; fi
 mkdir -p -m 700 "$HOME/tars-respaldos"
-backup="$(mktemp -d "$HOME/tars-respaldos/pre-r3.XXXXXX")"
+backup="$(mktemp -d "$HOME/tars-respaldos/pre-r5.XXXXXX")"
 flock -n "$root/.lock" tar --exclude=node_modules --exclude=.lock --exclude=.access-lock -C "$root" -cf "$backup/pos.tar" .
 (cd "$backup";sha256sum pos.tar > SHA256SUMS;sha256sum -c SHA256SUMS)
-echo "Respaldo verificado: $backup"
-stage="$(mktemp -d "$HOME/.tars-update.XXXXXX")";trap 'rm -rf "$stage"' EXIT
-for n in access app-api auth-store catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders;do cp "$repo/server/commercial/$n.js" "$stage/";done
-cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/"
-for f in "$stage/"*.js "$stage/"*.cjs;do node --check "$f";done
-for f in "$stage/"*;do install -m 600 "$f" "$root/$(basename "$f").new";mv -T "$root/$(basename "$f").new" "$root/$(basename "$f")";done
+echo "Respaldo privado verificado: $backup"
+for f in "$stage/new/"*; do
+ file="${f##*/}"
+ [[ ! -L "$root/$file" ]] || { echo 'Archivo de código inesperado';exit 1; }
+ if [[ -f "$root/$file" ]]; then cp -p "$root/$file" "$stage/old/$file"; fi
+done
+installed=1
+for f in "$stage/new/"*; do
+ file="${f##*/}"
+ install -m 600 "$f" "$root/$file.new"
+ mv -T "$root/$file.new" "$root/$file"
+done
 node "$root/runtime.cjs" --check
-bash "$here/control-service.sh"
-if [[ "$was" == 1 ]];then bash "$here/install.sh" start;fi
-for i in $(seq 1 20);do if [[ "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8766/api/server-control || true)" == 401 ]];then echo 'Control autenticado disponible. Conservadas sesión, datos y claves.';exit 0;fi;sleep 1;done
-echo 'Control no disponible. Respaldo conservado; revisar Termux.' >&2;exit 1
+bash "$here/control-service.sh" 9>&-
+if [[ "$was" == 1 ]]; then bash "$here/install.sh" start 9>&-; fi
+for _ in $(seq 1 25); do
+ control_code="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8766/api/server-control || true)"
+ pos_code="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 'http://127.0.0.1:8768/api/dashboard?mode=test' || true)"
+ if [[ "$control_code" == 401 && ( "$was" == 0 || "$pos_code" == 401 ) ]]; then
+  completed=1
+  echo 'R5 actualizado. Datos, credenciales y sesión conservados.'
+  exit 0
+ fi
+ sleep 1
+done
+echo 'El servicio no pasó la comprobación de inicio.' >&2
+exit 1

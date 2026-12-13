@@ -1,5 +1,8 @@
 name: Build Android APK
-on: [workflow_dispatch, push]
+on:
+  push:
+    branches: [installer-v100]
+  workflow_dispatch:
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -40,7 +43,7 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unzip -tq "$apk"
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='15' versionName='1.0.0-installer.4'"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='16' versionName='1.0.0-installer.5'"
           "$tools/apksigner" verify --print-certs "$apk"
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4

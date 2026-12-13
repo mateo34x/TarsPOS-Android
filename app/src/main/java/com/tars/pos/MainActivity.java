@@ -32,10 +32,10 @@ public class MainActivity extends AppCompatActivity {
  String pageFilter(){switch(tab){case "Pedidos":return "all";case "Solicitudes":return "requests";case "Pendientes":return "pending";case "Cocina":return "kitchen";case "Despachados":return "dispatched";case "Reimpresión":return "reprint";case "Asignar":return "assign";case "Entregas":return "deliveries";case "Cotizar":case "Domicilios":return "quote";case "Activos":return "active";case "Finalizados":return "finished";default:return "none";}}
  void go(String t){tab=t;navigating=true;int dest=t.equals("Inbox")?5:t.equals("Inicio")?1:t.equals("Caja")?3:Arrays.asList("Ajustes","Productos","Negocio","Personal","Domicilios","Notificaciones Inbox","WhatsApp").contains(t)?4:2;navigation.setSelectedItemId(dest);navigating=false;scroll.scrollTo(0,0);reloadPage(0);}
  Runnable poll=new Runnable(){public void run(){if(active){if(!token.isEmpty()&&!tab.equals("Caja")&&(!orderScreen()||android.os.SystemClock.uptimeMillis()-lastScrollTouch>900))refresh();timer.postDelayed(this,4000);}}};protected void onResume(){super.onResume();active=true;androidx.core.content.ContextCompat.registerReceiver(this,inboxEvents,new android.content.IntentFilter("com.tars.pos.INBOX_CHANGED"),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);timer.removeCallbacks(poll);timer.post(poll);}protected void onPause(){unregisterReceiver(inboxEvents);active=false;timer.removeCallbacks(poll);super.onPause();}
- @Override public void onBackPressed(){if(!tab.equals("Inicio")){go("Inicio");}else super.onBackPressed();}
+ @Override public void onBackPressed(){if(installerPage!=null){installerPage.back.run();return;}if(!tab.equals("Inicio")){go("Inicio");}else super.onBackPressed();}
  String money(long n){return "$"+String.format(new Locale("es","CO"),"%,d",n);} String elapsed(long t){if(t<=0)return "Hora desconocida";long m=Math.max(0,(System.currentTimeMillis()-t)/60000);if(m==0)return "Hace menos de 1 min";if(m<60)return "Hace "+m+" min";if(m<1440)return "Hace "+m/60+" h "+m%60+" min";return "Hace "+m/1440+" d";} String date(long n){if(n<=0)return "—";SimpleDateFormat f=new SimpleDateFormat("dd/MM/yyyy HH:mm",new Locale("es","CO"));f.setTimeZone(TimeZone.getTimeZone("America/Bogota"));return f.format(new Date(n));}
  private long sessionEpoch;
- private static final class ApiSession {
+ static final class ApiSession {
   final String host, key;
   final boolean test;
   final long epoch;
@@ -43,8 +43,8 @@ public class MainActivity extends AppCompatActivity {
    this.host=host; this.key=key; this.test=test; this.epoch=epoch;
   }
  }
- private ApiSession apiSession(){return new ApiSession(serverHost,token,test,sessionEpoch);}
- private boolean current(ApiSession session){return session.epoch==sessionEpoch&&!isFinishing()&&!isDestroyed();}
+ ApiSession apiSession(){return new ApiSession(serverHost,token,test,sessionEpoch);}
+ boolean current(ApiSession session){return session.epoch==sessionEpoch&&!isFinishing()&&!isDestroyed();}
  private boolean commercialServer(){return data!=null&&"commercial".equals(data.optString("deployment"));}
  JSONObject request(String endpoint,JSONObject payload,ApiSession session)throws Exception{
   return request(endpoint,payload,session,"",null);
@@ -78,7 +78,7 @@ public class MainActivity extends AppCompatActivity {
     }
    }
    JSONObject result=new JSONObject(out.toString("UTF-8"));
-   if(code!=200)throw new IOException(result.optString("error","HTTP "+code));
+   if(code<200||code>=300)throw new IOException(result.optString("error","HTTP "+code));
    if(endpoint.equals("dashboard")){
     String tag=c.getHeaderField("ETag");
     if(tag!=null)result.put("_etag",tag);
@@ -146,16 +146,15 @@ public class MainActivity extends AppCompatActivity {
   if(data==null)return;String[] modes={"off","manual","automatic"};String[] labels={"Sin impresora","Impresión manual","Impresión automática"};
   new MaterialAlertDialogBuilder(this).setTitle("Modalidad de impresión").setSingleChoiceItems(labels,Arrays.asList(modes).indexOf(data.optString("printerMode")),(d,w)->{d.dismiss();confirm("Cambiar modalidad","No cambia los pedidos anteriores. Si hubo una impresión incierta, revisa la copia anterior antes de reemplazarla.",()->action(obj("action","printerMode","value",modes[w])));}).setNegativeButton("Cerrar",null).show();
  }
+ InstallerPage installerPage;
+ void showInstallerPage(InstallerPage page){installerPage=page;setContentView(page.screen);}
+ void closeInstallerPage(){installerPage=null;setContentView(root);}
+ void showBusinessSettings(){
+  BusinessSettingsPage page=new BusinessSettingsPage(this);page.show();page.load();
+ }
  void serverControl(){
   if(token.isEmpty()){Toast.makeText(this,"Introduce primero la clave individual",Toast.LENGTH_LONG).show();return;}
-  final ApiSession session=apiSession();LinearLayout content=vertical();content.setPadding(dp(16),dp(8),dp(16),dp(8));ScrollView sc=new ScrollView(this);sc.addView(content);
-  TextView info=text("Consultando supervisor…",16,INK,true);content.addView(info);TextView events=text("",13,MUTED,false);content.addView(events);
-  final boolean[] waiting={false};final Runnable[] update=new Runnable[1];
-  update[0]=()->{if(waiting[0]||!current(session))return;waiting[0]=true;new Thread(()->{try{JSONObject r=request("server-control",null,session);runOnUiThread(()->{waiting[0]=false;if(!current(session))return;JSONObject job=r.optJSONObject("job");JSONObject pairing=r.optJSONObject("pairing");info.setText((r.optBoolean("running")?"En ejecución":"Detenido")+"\nWhatsApp: "+r.optString("whatsapp")+"\nBase de datos: "+(r.optBoolean("database")?"Disponible":"No confirmada")+"\nAPI: "+(r.optBoolean("api")?"Activa":"No disponible")+"\nArranque automático: "+(r.optBoolean("auto")?"Sí":"No")+(job==null?"":"\nOperación: "+job.optString("action")+" · "+job.optString("state"))+(pairing==null?"":"\nCódigo de vinculación: "+pairing.optString("code","Esperando")));JSONArray a=r.optJSONArray("events");StringBuilder lines=new StringBuilder();if(a!=null)for(int i=Math.max(0,a.length()-10);i<a.length();i++)lines.append(a.optJSONObject(i).optString("message")).append("\n");events.setText(lines.toString());});}catch(Exception e){runOnUiThread(()->{waiting[0]=false;info.setText("Supervisor no disponible. Abre Termux y verifica la actualización.");});}}).start();};
-  String[] names={"Iniciar","Detener","Reiniciar","Crear respaldo","Activar arranque automático","Desactivar arranque automático","Detectar impresora USB","Vincular WhatsApp"};
-  String[] commands={"start","stop","restart","backup","autoOn","autoOff","printer","pair"};
-  for(int i=0;i<names.length;i++){final String op=commands[i],label=names[i];button(content,label,()->confirm(label,"Operación del servidor Android. No elimina ventas ni sustituye una sesión vinculada.",()->{if(!current(session))return;new Thread(()->{try{request("server-control",obj("action",op),session);runOnUiThread(update[0]);}catch(Exception e){runOnUiThread(()->Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show());}}).start();}));}
-  button(content,"Consultar estado / registros",update[0]);AlertDialog panel=new MaterialAlertDialogBuilder(this).setTitle("Control del servidor").setView(sc).setPositiveButton("Cerrar",null).create();panel.show();Runnable tick=new Runnable(){public void run(){if(panel.isShowing()&&current(session)){update[0].run();timer.postDelayed(this,3000);}}};panel.setOnDismissListener(d->timer.removeCallbacks(tick));timer.post(tick);
+  ServerControlPage page=new ServerControlPage(this);page.show();page.start();
  }
  void installerGuide(){String command="pkg install git -y && (if [ -d ~/TARS-Installer/.git ]; then git -C ~/TARS-Installer pull --ff-only origin installer-v100; else git clone --branch installer-v100 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Installer; fi) && bash ~/TARS-Installer/server/installer/install.sh all";new android.app.AlertDialog.Builder(this).setTitle("TARS POS Installer").setMessage("Solo Android nuevo. Instala Termux y Termux:API de la misma fuente. Copia el comando, revísalo y pégalo en Termux. El asistente vincula WhatsApp, compila la impresora, inicia el servidor y genera la clave sin comandos adicionales. La app no puede ejecutar comandos de Termux sin autorización. Usa 127.0.0.1 y la clave nueva; prueba antes de habilitar el negocio.").setPositiveButton("Copiar preparación",(d,w)->{android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);c.setPrimaryClip(android.content.ClipData.newPlainText("TARS Installer",command));Toast.makeText(this,"Comando copiado. Abre Termux.",Toast.LENGTH_LONG).show();}).setNegativeButton("Cerrar",null).show();}
  void render(){int y=scroll.getScrollY();ageUpdates.clear();body.setPadding(dp(16),tab.equals("Inicio")?dp(16):0,dp(16),dp(14));body.removeAllViews();modeLabel.setText(test?"TARS POS · TEST":commercialServer()?"TARS POS · REAL":"PILOTO · SIM REAL");if(data==null){tile(token.isEmpty()||login.getVisibility()==View.VISIBLE?"Conectar TARS POS":"Cargando información…",token.isEmpty()||login.getVisibility()==View.VISIBLE?"Instala el servidor e introduce su clave individual.":"Consultando el servidor.",PANEL,null);return;}if(!tab.equals("Inicio")&&!tab.equals("Caja"))section(tab);switch(tab){case "Inbox":renderInboxList(new JSONArray());String pendingTarget=requestedInboxTarget;requestedInboxTarget=null;openInbox(pendingTarget);break;case "Notificaciones Inbox":button(body,"Alertas de emergencia",()->emergencyPanel());button(body,"Estado de notificaciones",()->new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico Inbox").setMessage(getSharedPreferences("inbox_diagnostic",0).getString("status","Servicio todavía no iniciado")).setPositiveButton("Cerrar",null).show());button(body,"Activar notificaciones",()->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},82);return;}startInboxService();});button(body,"Desactivar notificaciones",()->{getSharedPreferences("inbox_lifecycle",0).edit().putBoolean("enabled",false).commit();stopService(new Intent(this,InboxService.class));});button(body,"Probar notificación",()->{android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);if(android.os.Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new android.app.NotificationChannel("inbox_messages","Atención humana",android.app.NotificationManager.IMPORTANCE_HIGH));if(!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()){Toast.makeText(this,"Android bloquea las notificaciones",Toast.LENGTH_LONG).show();return;}android.app.Notification.Builder nb=android.os.Build.VERSION.SDK_INT>=26?new android.app.Notification.Builder(this,"inbox_messages"):new android.app.Notification.Builder(this);nm.notify(712,nb.setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("TARS Inbox · Diagnóstico").setContentText("Prueba local sin servidor").setAutoCancel(true).build());Toast.makeText(this,"Notificación de prueba solicitada",Toast.LENGTH_LONG).show();});break;case "Caja":cashier();break;case "Inicio":home();break;
@@ -163,7 +162,7 @@ public class MainActivity extends AppCompatActivity {
  case "Domicilios":tile("Cotización",data.optString("mode"),PANEL,null);button(body,"Automático (Geoapify)",()->global("Cambiar modo de todos los clientes",obj("action","mode","value","auto")));button(body,"Manual",()->global("Cambiar modo de todos los clientes",obj("action","mode","value","manual")));list("Cotizar");break;
  case "Productos":catalogScreen();break;case "Negocio":businessServiceCard();tile(data.optString("businessName","TARS POS"),data.optString("address")+"\nAtención: "+(data.optBoolean("enabled")?"activa":"inactiva"),PANEL,null);button(body,data.optBoolean("enabled")?"Desactivar atención":"Activar atención",()->global("Esto afecta la atención real de WhatsApp",obj("action","enabled","value",!data.optBoolean("enabled"))));for(int i=0;i<arr("products").length();i++){JSONObject p=arr("products").optJSONObject(i);if(!p.optBoolean("active",true))continue;tile(p.optString("name"),money(p.optLong("price")),PANEL,null);}break;
  case "WhatsApp":tile("Menú automático","Imagen y mensajes de atención",PANEL,()->openWhatsAppMenu());break;
- case "Ajustes":tile("Control del servidor","Iniciar, detener, respaldar y diagnosticar",PANEL,()->serverControl());if(data.has("printerMode"))tile("Impresora",data.optString("printerMode"),PANEL,()->printerSettings());if(data.has("catalogRevision"))tile("Productos","Crear, editar y retirar productos",PANEL,()->go("Productos"));tile("Instalador","Asistente de servidor nuevo",PANEL,()->installerGuide());tile("WhatsApp","Menú y mensajes automáticos",PANEL,()->go("WhatsApp"));tile("Notificaciones Inbox","Servicio, estado y pruebas de avisos",PANEL,()->go("Notificaciones Inbox"));tile("Disponibilidad del negocio","Abrir, cerrar y configurar el mensaje automático",PANEL,()->go("Negocio"));tile("Entorno",test?"Pruebas aisladas de ventas reales":commercialServer()?"Operaciones comerciales reales":"Simulación del entorno real",PANEL,null);button(body,test?(commercialServer()?"Cambiar a modo real":"Cambiar a simulación real"):"Cambiar a pruebas",()->confirm("Cambiar entorno","Las acciones se limitarán a los pedidos del entorno seleccionado. En el servidor comercial los ajustes se modifican en modo real.",()->{if(busy||inboxBusy){Toast.makeText(this,"Espera la operación actual",Toast.LENGTH_SHORT).show();return;}test=!test;sessionEpoch++;generation++;cart=new int[512];cashDraft="";photo="";draftId=UUID.randomUUID().toString();pageOffset=0;data=null;getPreferences(0).edit().putBoolean("test",test).apply();render();refresh();}));button(body,"Cambiar servidor o clave piloto",()->{login.setVisibility(View.VISIBLE);hostField.requestFocus();});break;
+ case "Ajustes":if(data.has("catalogRevision"))tile("Configuración del negocio","Identidad, domicilios, impresora y menú",PANEL,this::showBusinessSettings);tile("Control del servidor","Iniciar, detener, respaldar y diagnosticar",PANEL,()->serverControl());if(data.has("printerMode"))tile("Impresora",data.optString("printerMode"),PANEL,()->printerSettings());if(data.has("catalogRevision"))tile("Productos","Crear, editar y retirar productos",PANEL,()->go("Productos"));tile("Instalador","Asistente de servidor nuevo",PANEL,()->installerGuide());tile("WhatsApp","Menú y mensajes automáticos",PANEL,()->go("WhatsApp"));tile("Notificaciones Inbox","Servicio, estado y pruebas de avisos",PANEL,()->go("Notificaciones Inbox"));tile("Disponibilidad del negocio","Abrir, cerrar y configurar el mensaje automático",PANEL,()->go("Negocio"));tile("Entorno",test?"Pruebas aisladas de ventas reales":commercialServer()?"Operaciones comerciales reales":"Simulación del entorno real",PANEL,null);button(body,test?(commercialServer()?"Cambiar a modo real":"Cambiar a simulación real"):"Cambiar a pruebas",()->confirm("Cambiar entorno","Las acciones se limitarán a los pedidos del entorno seleccionado. En el servidor comercial los ajustes se modifican en modo real.",()->{if(busy||inboxBusy){Toast.makeText(this,"Espera la operación actual",Toast.LENGTH_SHORT).show();return;}test=!test;sessionEpoch++;generation++;cart=new int[512];cashDraft="";photo="";draftId=UUID.randomUUID().toString();pageOffset=0;data=null;getPreferences(0).edit().putBoolean("test",test).apply();render();refresh();}));button(body,"Cambiar servidor o clave piloto",()->{login.setVisibility(View.VISIBLE);hostField.requestFocus();});break;
  case "Personal":tile("Acceso piloto: administrador","Los cargos de abajo corresponden a WhatsApp. Cambios globales.",PANEL,null);button(body,"Agregar personal por JID",()->{EditText e=new EditText(this);e.setHint("573001234567@s.whatsapp.net");new MaterialAlertDialogBuilder(this).setTitle("Identificador exacto de WhatsApp").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(d,w)->roles(e.getText().toString().trim())).show();});for(int i=0;i<arr("staff").length();i++){JSONObject s=arr("staff").optJSONObject(i);tile(s.optString("id"),s.optString("role"),PANEL,()->roles(s.optString("id")));}break;
  default:list(tab);break;}scroll.post(()->scroll.scrollTo(0,y));}
  void global(String title,JSONObject a){if(test&&commercialServer()){Toast.makeText(this,"Cambia a modo real para guardar este ajuste",Toast.LENGTH_LONG).show();return;}confirm(title,"Este ajuste afecta al negocio.",()->action(a));} void roles(String id){String[] labels={"Administrador","Cajero","Cocina","Domiciliario","Quitar acceso"},values={"admin","cajero","cocina","domiciliario","remove"};new MaterialAlertDialogBuilder(this).setTitle(id).setItems(labels,(d,w)->global("Modificar cargo",obj("action","staff","staff",id,"value",values[w]))).show();}
@@ -204,7 +203,7 @@ public class MainActivity extends AppCompatActivity {
  if(!transfer){cashField=new TextInputEditText(this);cashField.setInputType(2);cashField.setText(cashDraft);LinearLayout cashCard=tile("Pago en efectivo","",PANEL,null);cashCard.addView(field("Dinero recibido",cashField));change=text("",24,GREEN,true);cashCard.addView(change);updateChange();cashField.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){cashDraft=s.toString();updateChange();}public void afterTextChanged(android.text.Editable e){}});}else{button(body,photo.isEmpty()?"◎ Fotografiar comprobante":"✓ Foto capturada · repetir",()->{try{startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),31);}catch(Exception e){Toast.makeText(this,"Cámara no disponible",Toast.LENGTH_LONG).show();}});if(!photo.isEmpty()){ImageView preview=new ImageView(this);byte[] bytes=android.util.Base64.decode(photo,0);preview.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length));preview.setAdjustViewBounds(true);body.addView(preview,new LinearLayout.LayoutParams(-1,dp(180)));}}
  button(body,"Registrar pedido e imprimir",()->submitSale());}
  long cashValue(){try{return Long.parseLong(cashDraft);}catch(Exception e){return 0;}}void updateChange(){long n=cashValue()-cartTotal;change.setText(styled((n>=0?"Cambio: ":"Faltante: ")+money(Math.abs(n))));}
- protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==MENU_IMAGE_PICKER){if(c==RESULT_OK&&d!=null&&d.getData()!=null&&menuEditor!=null)menuEditor.select(d.getData());return;}if(r==31&&c==RESULT_OK&&d!=null&&d.getExtras()!=null){Object x=d.getExtras().get("data");if(x instanceof android.graphics.Bitmap){ByteArrayOutputStream out=new ByteArrayOutputStream();((android.graphics.Bitmap)x).compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out);photo=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);render();}}}
+ protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==BusinessSettingsPage.LOGO_PICKER){if(c==RESULT_OK&&d!=null&&d.getData()!=null&&installerPage instanceof BusinessSettingsPage)((BusinessSettingsPage)installerPage).selectLogo(d.getData());return;}if(r==MENU_IMAGE_PICKER){if(c==RESULT_OK&&d!=null&&d.getData()!=null&&menuEditor!=null)menuEditor.select(d.getData());return;}if(r==31&&c==RESULT_OK&&d!=null&&d.getExtras()!=null){Object x=d.getExtras().get("data");if(x instanceof android.graphics.Bitmap){ByteArrayOutputStream out=new ByteArrayOutputStream();((android.graphics.Bitmap)x).compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out);photo=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);render();}}}
  void submitSale(){if(data==null||busy||cartTotal<=0||(!transfer&&cashValue()<cartTotal)||(transfer&&photo.isEmpty())){Toast.makeText(this,"Revisa productos, efectivo o comprobante",Toast.LENGTH_LONG).show();return;}JSONArray items=new JSONArray();for(int i=0;i<cart.length;i++)if(cart[i]>0)items.put(obj("i",i,"q",cart[i]));JSONObject a=obj("action","create","requestId",draftId,"items",items,"payment",transfer?"transfer":"cash","cash",cashValue(),"photo",transfer?photo:"","verified",transfer);confirm("Registrar "+money(cartTotal),transfer?"Confirma que el dinero ingresó al banco y que la foto es legible.":"Cambio a devolver: "+money(cashValue()-cartTotal),()->{if(busy)return;busy=true;final ApiSession session=apiSession();new Thread(()->{try{JSONObject r=request("action",a,session);runOnUiThread(()->{busy=false;if(!current(session))return;cart=new int[512];cashDraft="";photo="";draftId=java.util.UUID.randomUUID().toString();go("Pedidos");new MaterialAlertDialogBuilder(this).setMessage(r.optString("message")).setPositiveButton("Aceptar",null).show();refresh();});}catch(Exception e){runOnUiThread(()->{busy=false;if(!current(session))return;Toast.makeText(this,e.getMessage()+" · Reintenta sin cambiar el pedido",Toast.LENGTH_LONG).show();});}}).start();});}
  void viewPaymentProof(String id){
   final ApiSession session=apiSession();
@@ -415,11 +414,39 @@ public class MainActivity extends AppCompatActivity {
  if(o.optBoolean("canModify")){
   if(Arrays.asList("pending","accepted","uncertain","sending").contains(changeState)){
    card.addView(text("Cambio · "+("accepted".equals(changeState)?"Cliente aprobó": "uncertain".equals(changeState)?"Envío incierto":"Esperando aprobación")+" · "+money(change.optLong("total")),14,INK,true));
-   if("accepted".equals(changeState)){if("transfer".equals(change.optString("payment"))){card.addView(text(change.optBoolean("proofReceived")?"Comprobante recibido · verifica el banco":"Esperando comprobante de transferencia",13,MUTED,false));if(change.optBoolean("proofReceived"))button(card,"Verificar abono y aplicar",()->{EditText ref=new TextInputEditText(this);ref.setHint("Referencia bancaria");new MaterialAlertDialogBuilder(this).setTitle("Verifica el abono real en el banco").setView(ref).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar abono",(d,w)->submitAssisted(obj("action","applyChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true,"bankVerified",true,"reference",ref.getText().toString().trim()))).show();});}else button(card,"Aplicar cambio aprobado",()->confirm("Aplicar cambio #"+o.optString("id"),"Confirma disponibilidad y que el pedido no se ha cobrado.",()->submitAssisted(obj("action","applyChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true))));}
+   if("accepted".equals(changeState))confirmOrderSettlement(card,conversation,o,change);
    button(card,"Descartar propuesta",()->confirm("Descartar cambio","transfer".equals(change.optString("payment"))&&"accepted".equals(changeState)?"Comprueba primero que no se recibió dinero o que fue devuelto realmente. El pedido original se conserva.":"Se conservará el pedido original.",()->submitAssisted(obj("action","discardChange","id",conversation.optString("id"),"orderId",o.optString("id"),"revision",o.optLong("stateRevision"),"code",change.optString("code"),"paymentCleared",true))));
   }else button(card,"Modificar pedido",()->assistedForm(conversation,true));
  }else card.addView(text("Edición protegida por pago, estado o impresión.",12,MUTED,false));
  if(conversation.optBoolean("canTakeOrder"))button(card,draft==null?"Tomar otro pedido":"Completar pedido adicional",()->assistedForm(conversation,false));
+ }
+ void confirmOrderSettlement(LinearLayout card,JSONObject conversation,JSONObject order,JSONObject change){
+  JSONObject settlement=change.optJSONObject("settlement");
+  String kind=settlement==null?("transfer".equals(change.optString("payment"))?"transfer":"none"):settlement.optString("kind","none");
+  JSONObject action=obj("action","applyChange","id",conversation.optString("id"),"orderId",order.optString("id"),
+      "revision",order.optLong("stateRevision"),"code",change.optString("code"),"kitchenConfirmed",true,"cashUncollected",true);
+  if(kind.equals("none")){
+   button(card,"Aplicar cambio aprobado",()->confirm("Aplicar cambio","Confirma disponibilidad del pedido.",()->submitAssisted(action)));
+   return;
+  }
+  if(kind.equals("transfer")&&!change.optBoolean("proofReceived")){
+   card.addView(text("Esperando comprobante de transferencia",13,MUTED,false));return;
+  }
+  boolean refund=kind.equals("refund");
+  card.addView(text("Importe a conciliar: "+money(Math.abs(settlement==null?change.optLong("total"):settlement.optLong("delta"))),14,INK,true));
+  button(card,refund?"Registrar devolución y aplicar":"Verificar abono y aplicar",()->{
+   EditText reference=new TextInputEditText(this);reference.setHint("Referencia de conciliación");
+   new MaterialAlertDialogBuilder(this).setTitle(refund?"Confirma la devolución ya realizada":"Confirma el abono recibido")
+    .setView(reference).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar",(dialog,which)->{
+     try{
+      action.put("reference",reference.getText().toString().trim());
+      action.put("refundConfirmed",refund);
+      action.put("bankVerified",kind.equals("transfer"));
+      action.put("cashVerified",kind.equals("cash"));
+      submitAssisted(action);
+     }catch(org.json.JSONException ignored){}
+    }).show();
+  });
  }
  void locationChangeControls(LinearLayout card,JSONObject conversation,JSONObject order){
   JSONObject change=order.optJSONObject("locationChange");String state=change==null?"":change.optString("state");
@@ -487,7 +514,14 @@ public class MainActivity extends AppCompatActivity {
  final android.widget.Spinner delivery=new android.widget.Spinner(this);delivery.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Recoger en el punto","Domicilio"}));
  delivery.setSelection(draft!=null&&"delivery".equals(draft.optString("delivery"))?1:0);
  final EditText fee=new TextInputEditText(this);fee.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);fee.setText(draft==null?"0":String.valueOf(draft.optLong("deliveryFee")));
- final Runnable totalUpdate=()->{long value=0;for(int j=0;j<products.length();j++)value+=(long)quantities[j]*products.optJSONObject(j).optLong("price");if(delivery.getSelectedItemPosition()==1)try{value+=Math.max(0,Long.parseLong(fee.getText().toString()));}catch(Exception ignored){}totalView.setText("Total: "+money(value));};
+ final Runnable totalUpdate=()->{
+  long subtotal=0,charge=0;
+  for(int j=0;j<products.length();j++)subtotal+=(long)quantities[j]*products.optJSONObject(j).optLong("price");
+  if(delivery.getSelectedItemPosition()==1)try{charge=Math.max(0,Long.parseLong(fee.getText().toString()));}catch(NumberFormatException ignored){}
+  long value=subtotal+charge;
+  totalView.setText(modifying?"Total anterior: "+money(confirmed.optLong("total"))+"\nSubtotal nuevo: "+money(subtotal)+
+      "\nDomicilio: "+money(charge)+"\nTotal nuevo: "+money(value)+"\nDiferencia: "+money(value-confirmed.optLong("total")):"Total: "+money(value));
+ };
  for(int j=0;j<products.length();j++){final int index=j;JSONObject product=products.optJSONObject(j);if(!product.optBoolean("active",true))continue;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(product.optString("name")+" · "+money(product.optLong("price")),14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
  TextView q=text(""+quantities[j],18,INK,true);q.setGravity(Gravity.CENTER);
  MaterialButton minus=control("−",()->{quantities[index]=Math.max(0,quantities[index]-1);q.setText(""+quantities[index]);totalUpdate.run();});
@@ -504,6 +538,15 @@ public class MainActivity extends AppCompatActivity {
   payment.setSelection(draft!=null&&"transfer".equals(draft.optString("assistedPayment",draft.optString("payment")))?1:0);
   if(modifying)content.addView(text("El cliente aprobará todos los cambios. Si cambia a transferencia, verifica el abono antes de aplicar.",13,MUTED,false));else if(confirmed!=null)content.addView(text("Pedido adicional separado del #"+confirmed.optString("id")+".",13,MUTED,false));
  }
+ final EditText neighborhood=modifying?assistedInput(content,"Barrio",confirmed.optString("neighborhood"),1):null;
+ JSONObject originalCoords=modifying?confirmed.optJSONObject("coords"):null;
+ int decimal=android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL;
+ final EditText lat=modifying?assistedInput(content,"Latitud",originalCoords==null?"":originalCoords.optString("lat"),decimal):null;
+ final EditText lng=modifying?assistedInput(content,"Longitud",originalCoords==null?"":originalCoords.optString("lng"),decimal):null;
+ final EditText notes=modifying?assistedInput(content,"Observaciones",confirmed.optString("notes"),1):null;
+ final EditText received=modifying?assistedInput(content,"Dinero ya recibido (COP)",confirmed.optString("amountReceived","0"),2):null;
+ final android.widget.CheckBox route=new android.widget.CheckBox(this);route.setText("Recalcular ruta al enviar");
+ if(modifying)content.addView(route);
  final EditText n=name,p=phone,ad=address;
  delivery.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> v,View x,int at,long id){if(ad!=null){ad.setEnabled(at==1);fee.setEnabled(at==1);}totalUpdate.run();}public void onNothingSelected(android.widget.AdapterView<?> v){}});
  fee.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){totalUpdate.run();}public void afterTextChanged(android.text.Editable e){}});
@@ -518,8 +561,38 @@ public class MainActivity extends AppCompatActivity {
    String recipient=n.getText().toString().trim(),tel=p.getText().toString().trim(),location=ad.getText().toString().trim();boolean home=delivery.getSelectedItemPosition()==1;long charge=0;
    if(home){try{charge=Long.parseLong(fee.getText().toString());}catch(Exception e){fee.setError("Valor entero requerido");return;}}
    if(recipient.length()<2){n.setError("Nombre requerido");return;}if(!tel.replaceAll("[\\s()+-]","").matches("(57)?[0-9]{10}")){p.setError("Teléfono colombiano");return;}if(home&&location.length()<5){ad.setError("Dirección completa");return;}if(charge<0||charge>99999999){fee.setError("Valor inválido");return;}
-   payload=obj("action","proposeChange","id",conversation.optString("id"),"orderId",confirmed.optString("id"),"revision",confirmed.optLong("stateRevision"),"items",chosen,"requestId",UUID.randomUUID().toString(),"kitchenConfirmed",true,"cashUncollected",true,"deliveryConfirmed",true,"details",obj("name",recipient,"phone",tel,"delivery",home?"delivery":"pickup","address",location,"fee",charge,"payment",payment.getSelectedItemPosition()==1?"transfer":"cash"));
-   form.dismiss();confirm("Enviar propuesta","Confirma que el negocio puede realizar el cambio, que la cobertura y tarifa son correctas y que el pedido aún no se ha cobrado.",()->submitAssisted(payload));return;
+   Object point=JSONObject.NULL;
+   if(home&&(!lat.getText().toString().isEmpty()||!lng.getText().toString().isEmpty()||route.isChecked())){
+    try{
+     double latitude=Double.parseDouble(lat.getText().toString().replace(',','.'));
+     double longitude=Double.parseDouble(lng.getText().toString().replace(',','.'));
+     if(Double.isNaN(latitude)||Double.isNaN(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)throw new NumberFormatException();
+     point=obj("lat",latitude,"lng",longitude);
+    }catch(NumberFormatException invalid){lat.setError("Coordenadas inválidas");return;}
+   }
+   long paid;
+   try{paid=Long.parseLong(received.getText().toString());if(paid<0)throw new NumberFormatException();}
+   catch(NumberFormatException invalid){received.setError("Importe inválido");return;}
+   String mode=home?"delivery":"pickup", method=payment.getSelectedItemPosition()==1?"transfer":"cash";
+   JSONObject details=obj("name",recipient,"phone",tel,"delivery",mode,"address",location,"fee",charge,"payment",method,
+          "neighborhood",neighborhood.getText().toString().trim(),"coords",point,"notes",notes.getText().toString().trim(),"autoQuote",home&&route.isChecked());
+   payload=obj("action","proposeChange","id",conversation.optString("id"),"orderId",confirmed.optString("id"),"revision",confirmed.optLong("stateRevision"),"items",chosen,"requestId",UUID.randomUUID().toString(),"kitchenConfirmed",true,"cashUncollected",true,"deliveryConfirmed",true,"received",paid,"details",details);
+   ArrayList<String> changed=new ArrayList<>();
+   if(!recipient.equals(confirmed.optString("name")))changed.add("nombre");
+   if(!tel.equals(confirmed.optString("phone")))changed.add("teléfono");
+   if(!mode.equals(confirmed.optString("delivery")))changed.add("entrega");
+   if(!method.equals(confirmed.optString("payment")))changed.add("pago");
+   if(!location.equals(confirmed.optString("address")))changed.add("dirección");
+   if(!details.optString("neighborhood").equals(confirmed.optString("neighborhood")))changed.add("barrio");
+   if(!details.optString("notes").equals(confirmed.optString("notes")))changed.add("observaciones");
+   if(!sameJson(details.optJSONObject("coords"),originalCoords,false))changed.add("ubicación");
+   if(route.isChecked()||charge!=confirmed.optLong("deliveryFee"))changed.add("tarifa");
+   boolean itemsChanged=previous==null||chosen.length()!=previous.length();
+   if(previous!=null)for(int i=0;i<previous.length();i++){JSONObject item=previous.optJSONObject(i);int index=item.optInt("index",-1);if(index<0||index>=quantities.length||quantities[index]!=item.optInt("qty"))itemsChanged=true;}
+   if(itemsChanged)changed.add("productos");
+   if(changed.isEmpty()){Toast.makeText(this,"No hay campos modificados",Toast.LENGTH_SHORT).show();return;}
+   confirm("Enviar propuesta","Campos modificados: "+android.text.TextUtils.join(", ",changed)+". Verifica disponibilidad, cobertura y dinero recibido.",
+        ()->{form.dismiss();submitAssisted(payload);});return;
   }
   String recipient=n.getText().toString().trim(),tel=p.getText().toString().trim(),location=ad.getText().toString().trim();boolean home=delivery.getSelectedItemPosition()==1;long charge=0;
   if(home)charge=0;
@@ -674,7 +747,7 @@ public class MainActivity extends AppCompatActivity {
   }
  }
 
- private String encodeMenuImage(android.net.Uri uri)throws IOException{
+ String encodeMenuImage(android.net.Uri uri)throws IOException{
   android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
   options.inJustDecodeBounds=true;
   try(InputStream in=getContentResolver().openInputStream(uri)){android.graphics.BitmapFactory.decodeStream(in,null,options);}

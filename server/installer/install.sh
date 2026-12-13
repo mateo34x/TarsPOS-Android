@@ -16,7 +16,12 @@ guard(){ [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$svc/tars-commercial" &&
 ready(){ test -f "$root/business.json" && test -f "$root/runtime.cjs" || fail 'Ejecuta prepare primero.'; }
 case "$cmd" in
  delivery)
-  guard;ready;bash "$here/delivery-setup.sh"
+  guard;ready
+  if [[ -f "$root/business-settings.js" ]]; then
+   echo 'Abre TARS POS → Ajustes → Configuración del negocio → Configuración de domicilios.'
+  else
+   bash "$here/delivery-setup.sh"
+  fi
   ;;
  upgrade)
   guard;ready;bash "$here/upgrade.sh"
@@ -35,12 +40,13 @@ case "$cmd" in
  prepare)
   guard;need node npm flock
   [[ ! -e "$root" ]] || fail 'Ya existe una instalación. No se sobrescribe.'
-  read -r -p 'Nombre del negocio: ' business
-  read -r -p 'Dirección completa de recogida: ' address
+  read -r -p 'Nombre del negocio [TARS POS]: ' business
+  business="${business:-TARS POS}"
+  read -r -p 'Dirección de recogida (opcional, se puede completar en la app): ' address
   read -r -p 'WhatsApp nuevo (código país, solo dígitos): ' phone
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
-  for n in access app-api auth-store catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
+  for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders; do cp "$repo/server/commercial/$n.js" "$stage/"; done
   cp "$here/"{config.cjs,runtime.cjs,control.cjs} "$stage/"
   node - "$stage" "$business" "$address" "$phone" <<'JS'
 const [root,name,address,phone]=process.argv.slice(2);
@@ -63,7 +69,15 @@ const fs=require('fs');const p=process.argv[2];const c=JSON.parse(fs.readFileSyn
 JS
   mkdir -p -m 700 "$state" "$state/log/$name" "$svc"
   dest="$state/$name"
-  [[ ! -e "$dest" && ! -e "$svc/$name" && ! -L "$svc/$name" ]] || fail 'Servicio existente; no se sobrescribe.'
+  if [[ -e "$svc/$name" || -L "$svc/$name" ]]; then
+   [[ -L "$svc/$name" && "$(readlink "$svc/$name")" == "$dest" && -x "$dest/run" ]] || fail 'Servicio existente requiere revisión.'
+   exit 0
+  fi
+  if [[ -d "$dest" ]]; then
+   [[ -x "$dest/run" && -x "$dest/log/run" ]] && grep -Fq "$root/runtime.cjs" "$dest/run" || fail 'Servicio existente requiere revisión.'
+   ln -sT "$dest" "$svc/$name"
+   exit 0
+  fi
   stage="$(mktemp -d "$state/.install.XXXXXX")";trap 'rm -rf "$stage"' EXIT
   mkdir "$stage/log"
   printf 's250000\nn5\n' > "$state/log/$name/config"

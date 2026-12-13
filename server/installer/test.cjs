@@ -133,3 +133,47 @@ test('delivery config applies only explicit business routing and tariffs',()=>{
  assert.throws(()=>cfg.validate({...c,delivery:{...c.delivery,lat:91}}));assert.throws(()=>cfg.validate({...c,delivery:{...c.delivery,max:1}}));
  const {delivery,...bare}=c;cfg.apply(bare);assert.equal(process.env.POS_GEOAPIFY_API_KEY,undefined);
 });
+
+test('R5 profile persists without changing pairing, auth or data; routing redacts key and uses motorcycle distance',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-settings-'));
+ try{
+  cfg.create(root,{name:'Tienda de prueba',address:'Calle inicial',phone:'573000000000',delivery:{
+   key:'mock_key_01234567890',lat:4,lng:-74,base:3000,included:2,per:1000,max:10,surcharge:1000,surchargeKm:3,surchargeStart:'16:00'}});
+  const {openBusiness,routeQuote}=require('../commercial/business-settings');
+  const dir=path.join(root,'data-pos');
+  const store=openBusiness(dir,()=> 'auto');
+  const key=store.rates().key;
+  assert.equal(store.viewRates().keyConfigured,true);
+  assert.equal(JSON.stringify(store.viewRates()).includes(key),false);
+  assert.deepEqual(store.viewRates().surchargeDays,[6,0]);
+  const ledger=fs.readFileSync(path.join(dir,'orders.json'),'utf8');
+  store.updateProfile({revision:0,name:'Nuevo nombre',whatsapp:'573100000000',pickup:false});
+  assert.equal(cfg.read(root).phone,'573000000000');
+  assert.equal(fs.readFileSync(path.join(dir,'orders.json'),'utf8'),ledger);
+  assert.throws(()=>store.updateRates({revision:0,base:5000}),/cambiaron/);
+  const rates=store.updateRates({revision:1,base:5000,surchargeDays:[6],surchargeStart:'21:00',surchargeEnd:'03:00',key:''});
+  assert.equal(rates.key,undefined);
+  assert.equal(openBusiness(dir,()=> 'manual').profile().name,'Nuevo nombre');
+  const mock=distance=>async (url,opts)=>{
+   assert.equal(url.hostname,'api.geoapify.com');assert.equal(url.searchParams.get('mode'),'motorcycle');
+   assert.equal(url.searchParams.get('apiKey'),key);assert.equal(opts.redirect,'error');
+   return {ok:true,json:async()=>({features:[{properties:{distance}}]})};
+  };
+  const at=Date.parse('2026-12-13T06:00:00Z'),dest={lat:4.1,lng:-74.1};
+  assert.deepEqual(await routeQuote(store.rates(),dest,at,mock(3120)),{km:3.12,fee:8000,surcharge:1000,provider:'geoapify'});
+  assert.equal(await routeQuote(store.rates(),dest,at,mock(15000)),null);
+  assert.equal(await routeQuote(store.rates(),dest,at,async()=>{throw Error('network');}),null);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('R5 money reconciliation accounts for prior amounts and prohibits an implicit change of payment method',()=>{
+ const {settlement,reconciliationPending}=require('../commercial/order-change');
+ const paid={payment:'transfer',verified:true,amountReceived:30000};
+ assert.deepEqual(settlement(paid,{payment:'transfer'},30000,37000),{received:30000,delta:7000,kind:'transfer'});
+ const refund=settlement(paid,{payment:'transfer'},30000,20000);
+ assert.deepEqual(refund,{received:30000,delta:-10000,kind:'refund'});
+ assert.ok(reconciliationPending({state:'accepted',settlement:refund}));
+ assert.throws(()=>settlement(paid,{payment:'cash'},30000,20000),/Concilia/);
+ assert.throws(()=>settlement(paid,{payment:'transfer'},30000,20000,0),/importe/);
+ assert.deepEqual(settlement({payment:'cash'},{payment:'cash'},30000,40000,20000),{received:20000,delta:20000,kind:'cash'});
+});

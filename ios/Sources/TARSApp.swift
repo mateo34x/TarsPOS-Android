@@ -67,8 +67,8 @@ struct Home: View {
             VStack(alignment:.leading,spacing:18){
                 HStack(alignment:.center){
                     VStack(alignment:.leading,spacing:3){
-                        Text("paichin").font(.system(size:29,weight:.semibold))
-                        Text("TARS POS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(TarsTheme.muted)
+                        Text(pos.dashboard.str("businessName","TARS POS")).font(.system(size:29,weight:.semibold))
+                        if pos.dashboard["businessName"] != nil { Text("TARS POS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(TarsTheme.muted) }
                     }
                     Spacer()
                     TagPill(text:pos.mode=="real" ? "REAL":"PRUEBAS",color:TarsTheme.accent)
@@ -456,40 +456,146 @@ struct LocationControls:View {
         if ["address","waiting","received","quoted"].contains(state){ConfirmAction(title:"Descartar cambio",path:"inbox",payload:bodyFor("discardLocationChange"))}
     }}
 }
-struct ProductChange:View {
-    @EnvironmentObject var pos:POS
-    let chat:String;let order:JSON
-    @State private var q=Array(repeating:0,count:512)
-    @State private var name=""
-    @State private var phone=""
-    @State private var address=""
-    @State private var fee="0"
-    @State private var delivery="pickup"
-    @State private var payment="cash"
-    @State private var reference=""
-    var change:JSON{order.obj("change")}
-    var products:[JSON]{pos.dashboard.rows("products")}
-    var total:Int{products.indices.filter{$0<512}.reduce(0){$0+q[$1]*products[$1].num("price")}+(delivery=="delivery" ? (Int(fee) ?? 0):0)}
-    func payload(_ action:String,_ extra:JSON=[:])->JSON{var p:JSON=["action":action,"id":chat,"orderId":order.str("id"),"revision":order.num("stateRevision"),"code":change.str("code")];for(k,v)in extra{p[k]=v};return p}
-    var body:some View{Section("Modificar pedido"){
-        if ["pending","accepted","sending","uncertain"].contains(change.str("state")){
-            Text(change.str("state")+" · "+money(change.num("total")))
-            if change.str("state")=="accepted"{
-                if change.str("payment")=="transfer"{Text(change.flag("proofReceived") ? "Comprobante recibido: verifica el banco":"Esperando comprobante");TextField("Referencia bancaria",text:$reference);ConfirmAction(title:"Verificar abono y aplicar",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true,"bankVerified":true,"reference":reference]),message:"Confirma el abono real y la disponibilidad del pedido.").disabled(!change.flag("proofReceived")||reference.trimmingCharacters(in:.whitespacesAndNewlines).count<3)}
-                else{ConfirmAction(title:"Aplicar cambio",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true]),message:"Confirma disponibilidad y que no se ha cobrado.")}
-            }
-            ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange",["paymentCleared":true]),message:change.str("payment")=="transfer" && change.str("state")=="accepted" ? "Verifica que no se recibió dinero o que ya se devolvió.":"Se conserva el pedido original.")
-        }else{
+struct ProductChange: View {
+    @EnvironmentObject var pos: POS
+    let chat: String
+    let order: JSON
+    @State private var q = Array(repeating:0,count:512)
+    @State private var name = ""
+    @State private var phone = ""
+    @State private var address = ""
+    @State private var neighborhood = ""
+    @State private var notes = ""
+    @State private var latitude = ""
+    @State private var longitude = ""
+    @State private var fee = "0"
+    @State private var received = "0"
+    @State private var delivery = "pickup"
+    @State private var payment = "cash"
+    @State private var reference = ""
+    @State private var requestID = UUID().uuidString.lowercased()
+    @State private var autoQuote = false
+
+    private var change: JSON { order.obj("change") }
+    private var products: [JSON] { pos.dashboard.rows("products") }
+    private var subtotal: Int { products.indices.prefix(512).reduce(0){$0+q[$1]*products[$1].num("price")} }
+    private var deliveryFee: Int { delivery == "delivery" ? Int(fee) ?? 0 : 0 }
+    private var total: Int { subtotal+deliveryFee }
+    private var settlement: String { change.obj("settlement").str("kind",change.str("payment")=="transfer" ? "transfer":"none") }
+    private var coordinates: JSON? {
+        guard let lat=Double(latitude.replacingOccurrences(of:",",with:".")),let lng=Double(longitude.replacingOccurrences(of:",",with:".")),
+              lat.isFinite,lng.isFinite,abs(lat)<=90,abs(lng)<=180 else { return nil }
+        return ["lat":lat,"lng":lng]
+    }
+
+    private var modified: [String] {
+        var fields = [String]()
+        if order.rows("items").count != q.filter({$0>0}).count ||
+            order.rows("items").contains(where:{item in
+                guard let index=productIndex(item) else{return true}
+                return q[index] != item.num("qty")
+            }) { fields.append("productos") }
+        for (label,value,original) in [
+            ("nombre",name,order.str("name")),("teléfono",phone,order.str("phone")),("entrega",delivery,order.str("delivery")),
+            ("pago",payment,order.str("payment")),("observaciones",notes,order.str("notes"))
+        ] where value != original { fields.append(label) }
+        if delivery=="delivery" {
+            if address != order.str("address") { fields.append("dirección") }
+            if neighborhood != order.str("neighborhood") { fields.append("barrio") }
+            if (coordinates?["lat"] as? Double) != (order.obj("coords")["lat"] as? Double) ||
+                (coordinates?["lng"] as? Double) != (order.obj("coords")["lng"] as? Double) { fields.append("ubicación") }
+            if deliveryFee != order.num("deliveryFee") || autoQuote { fields.append("tarifa") }
+        }
+        return fields
+    }
+
+    private func productIndex(_ item: JSON) -> Int? {
+        products.indices.prefix(512).first { index in item["index"] != nil ? index == item.num("index") : products[index].str("name")==item.str("name") }
+    }
+
+    private func payload(_ action: String,_ extra: JSON = [:]) -> JSON {
+        ["action":action,"id":chat,"orderId":order.str("id"),"revision":order.num("stateRevision"),"code":change.str("code")]
+            .merging(extra) { _,new in new }
+    }
+
+    private var proposal: JSON {
+        let details: JSON = ["name":name,"phone":phone,"delivery":delivery,"address":address,"neighborhood":neighborhood,
+            "notes":notes,"coords":(coordinates as Any?) ?? NSNull(),"fee":Int(fee) ?? 0,"payment":payment,"autoQuote":autoQuote]
+        return payload("proposeChange",["items":selectedItems(q),"requestId":requestID,"received":Int(received) ?? -1,
+            "kitchenConfirmed":true,"cashUncollected":true,"deliveryConfirmed":true,"details":details])
+    }
+
+    var body: some View {
+        Section("Modificar pedido") {
+            if ["pending","accepted","sending","uncertain"].contains(change.str("state")) {
+                Text(change.str("state")+" · "+money(change.num("total")))
+                if change.str("state")=="accepted" { settlementControls }
+                ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange",["paymentCleared":true]),
+                    message:"Conserva el pedido original y comprueba primero si quedó algún abono del cambio por conciliar.")
+            } else { editor }
+        }.onAppear { populate() }
+    }
+
+    private var editor: some View {
+        Group {
             Quantities(products:products,quantities:$q)
             TextField("Nombre del destinatario",text:$name)
             TextField("Teléfono",text:$phone).keyboardType(.phonePad)
-            Picker("Entrega",selection:$delivery){Text("Recoger").tag("pickup");Text("Domicilio").tag("delivery")}
-            if delivery=="delivery"{TextField("Dirección y barrio",text:$address);TextField("Tarifa COP",text:$fee).keyboardType(.numberPad)}
-            Picker("Pago",selection:$payment){Text("Efectivo").tag("cash");Text("Transferencia").tag("transfer")}
-            Text("Nuevo total: "+money(total)).font(.headline)
-            ConfirmAction(title:"Enviar propuesta",path:"inbox",payload:payload("proposeChange",["items":selectedItems(q),"requestId":UUID().uuidString.lowercased(),"kitchenConfirmed":true,"cashUncollected":true,"deliveryConfirmed":true,"details":["name":name,"phone":phone,"delivery":delivery,"address":address,"fee":Int(fee) ?? -1,"payment":payment]]),message:"Confirma disponibilidad, cobertura y tarifa. El pedido debe estar sin cobrar.").disabled(q.allSatisfy{$0==0}||name.count<2||phone.isEmpty||(delivery=="delivery"&&(address.count<5||Int(fee)==nil||(Int(fee) ?? -1)<0)))
+            Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }
+            if delivery=="delivery" {
+                TextField("Dirección",text:$address)
+                TextField("Barrio",text:$neighborhood)
+                TextField("Latitud",text:$latitude).keyboardType(.numbersAndPunctuation)
+                TextField("Longitud",text:$longitude).keyboardType(.numbersAndPunctuation)
+                TextField("Tarifa de domicilio",text:$fee).keyboardType(.numberPad)
+                Toggle("Recalcular ruta al enviar",isOn:$autoQuote)
+            }
+            Picker("Pago",selection:$payment) { Text("Efectivo").tag("cash"); Text("Transferencia").tag("transfer") }
+            TextField("Dinero ya recibido (COP)",text:$received).keyboardType(.numberPad)
+            TextField("Observaciones",text:$notes,axis:.vertical)
+            LabeledContent("Total anterior",value:money(order.num("total")))
+            LabeledContent("Nuevo subtotal",value:money(subtotal))
+            LabeledContent("Domicilio",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(deliveryFee))
+            LabeledContent("Nuevo total",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(total))
+            LabeledContent("Diferencia",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(total-order.num("total")))
+            Text("Campos modificados: "+(modified.isEmpty ? "Ninguno":modified.joined(separator:", "))).font(.footnote)
+            ConfirmAction(title:"Enviar propuesta completa",path:"inbox",payload:proposal,
+                message:"Verifica disponibilidad, cobertura y dinero ya recibido antes de solicitar aprobación.")
+                .disabled(modified.isEmpty || q.allSatisfy{$0==0} || name.count<2 || phone.isEmpty || Int(received)==nil ||
+                    (delivery=="delivery" && (address.count<5 || (!autoQuote && Int(fee)==nil) ||
+                    ((!latitude.isEmpty || !longitude.isEmpty || autoQuote) && coordinates==nil))))
         }
-    }.onAppear{name=order.str("name");phone=order.str("phone");address=order.str("address");delivery=order.str("delivery","pickup");payment=order.str("payment","cash");fee=String(order.num("deliveryFee"));for item in order.rows("items"){if let i=products.indices.first(where:{index in item["index"] != nil ? index==item.num("index"):products[index].str("name")==item.str("name")}),i<512,products[i]["active"] as? Bool ?? true{q[i]=min(30,max(0,item.num("qty")))}}}}
+    }
+
+    private var settlementControls: some View {
+        Group {
+            let delta=change.obj("settlement").num("delta")
+            if settlement=="none" {
+                ConfirmAction(title:"Aplicar cambio",path:"inbox",payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true]))
+            } else {
+                let transfer=settlement=="transfer", refund=settlement=="refund"
+                Text(transfer && !change.flag("proofReceived") ? "Esperando comprobante" : "Importe a conciliar: "+money(abs(delta)))
+                TextField("Referencia de conciliación",text:$reference)
+                ConfirmAction(title:refund ? "Registrar devolución y aplicar" : "Verificar abono y aplicar",path:"inbox",
+                    payload:payload("applyChange",["kitchenConfirmed":true,"cashUncollected":true,"bankVerified":transfer,
+                        "refundConfirmed":refund,"cashVerified":settlement=="cash","reference":reference]),
+                    message:refund ? "Confirma la devolución ya realizada." : "Confirma el abono recibido antes de aplicar.")
+                    .disabled(reference.trimmingCharacters(in:.whitespacesAndNewlines).count<3 || (transfer && !change.flag("proofReceived")))
+            }
+        }
+    }
+
+    private func populate() {
+        name=order.str("name");phone=order.str("phone");address=order.str("address")
+        neighborhood=order.str("neighborhood");notes=order.str("notes")
+        delivery=order.str("delivery","pickup");payment=order.str("payment","cash")
+        fee=String(order.num("deliveryFee"));received=String(order.num("amountReceived"))
+        latitude=(order.obj("coords")["lat"] as? NSNumber)?.stringValue ?? ""
+        longitude=(order.obj("coords")["lng"] as? NSNumber)?.stringValue ?? ""
+        for item in order.rows("items") {
+            if let i=productIndex(item),products[i]["active"] as? Bool ?? true { q[i]=min(30,max(0,item.num("qty"))) }
+        }
+    }
 }
 func jpeg(_ data: Data, maxBytes: Int) -> Data? {
     guard !data.isEmpty, data.count <= 32 * 1024 * 1024,
@@ -632,8 +738,7 @@ struct Settings:View{
         if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
             if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
-            if pos.dashboard["printerMode"] != nil{NavigationLink("Impresora"){PrinterModeView()}}
-            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Menú e imagen de WhatsApp"){MenuSettings()}}
+            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Configuración del negocio"){BusinessSettingsView()}}
             NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }

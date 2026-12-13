@@ -16,6 +16,11 @@ pkg install git nodejs-lts termux-services termux-api cloudflared openssl-tool c
 exec 9>"$HOME/.tars-setup.lock"
 flock -n 9 || { echo 'Ya hay un instalador ejecutándose.';exit 1; }
 step '2/6 Negocio y base de datos vacía'
+if [[ -f "$root/runtime.cjs" && ! -f "$root/business-settings.js" && -L "$SVDIR/$name" ]]; then
+ flock -u 9
+ run upgrade
+ flock -n 9
+fi
 if [[ -d "$root" ]]; then
  if ! node - "$root" <<'JS'
 const fs=require('fs'),p=process.argv[2];const d=JSON.parse(fs.readFileSync(p+'/data-pos/orders.json'));process.exit(d.catalog?0:1);
@@ -47,7 +52,7 @@ step '4/6 Impresora y supervisor'
 if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi
 if [[ ! -f "$root/control.cjs" ]];then echo 'Instalación R2 existente: ejecuta install.sh upgrade para conservar todo.';exit 1;fi
-run control
+run control 9>&-
 # Source in a child shell without inherited nounset/errexit; runit may already be up.
 bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 9>&- || true
 for i in $(seq 1 25);do if sv status "$name" >/dev/null 2>&1;then break;fi;sleep 1;done
@@ -95,5 +100,5 @@ if [[ "$remote" == s || "$remote" == S ]];then
  run key "iphone-$(date +%s)"
  echo 'Activa WARP y verifica acceso desde otra red antes de habilitar los servicios remotos al arrancar.'
 fi
-echo 'TARS POS preparado y servidor iniciado. Abre la APK, conecta, ve a Ajustes > Productos y crea el catálogo. El bot está desactivado hasta que lo habilites.'
+echo 'TARS POS preparado y servidor iniciado. Completa Ajustes > Configuración del negocio y crea el catálogo en Productos. El bot está desactivado hasta que lo habilites.'
 echo 'Prueba impresora, recepción de WhatsApp y reinicio antes de usar pedidos reales. Para reanudar ejecuta el mismo comando all.'

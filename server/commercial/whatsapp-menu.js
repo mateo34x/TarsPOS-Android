@@ -4,17 +4,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {atomic} = require('./recovery-store');
 
-const business=process.env.TARS_BUSINESS_NAME||'Arroz Paichin';
-const address=process.env.TARS_BUSINESS_ADDRESS||'El Salado';
+function defaultMessages(profile) {
+const {name:business,address}=profile;
 const details = fields => [
   'Hola, somos '+business+'.',
-  'Ubicados en '+address+'.',
+  address?'Ubicados en '+address+'.':'',
   'Agradecemos que en un solo mensaje nos indiques:\n\n'+fields.map(field=>'* '+field+':').join('\n'),
   'En nuestro menú encuentras:\n\n* PRECIOS\n* PRODUCTOS Y CANTIDADES',
   'Gracias, quedamos atentos para la toma de tu pedido.'
-].join('\n\n');
+].filter(Boolean).join('\n\n');
 
-const defaults = {
+return {
   enabled:true,
   welcome:'¡Hola! 👋 Bienvenido a '+business+'.\n\nGracias por comunicarte con nosotros.',
   deliveryQuestion:'¿Cómo deseas recibir tu pedido?\n\n1️⃣ A domicilio.\n2️⃣ Recoger en nuestro punto.',
@@ -22,6 +22,7 @@ const defaults = {
   pickup:details(['Tu pedido','Teléfono','Forma de pago','Nombre de quien recibe']),
   farewell:business+': ¡Muchas gracias por preferirnos! Esperamos poder servirte nuevamente. 😊'
 };
+}
 const MAX_IMAGE = 1024*1024;
 
 function decodeImage(image) {
@@ -50,9 +51,9 @@ function decodeImage(image) {
   throw Error('Usa una imagen JPEG o PNG válida de hasta 4096 píxeles por lado');
 }
 
-function openMenu(dir) {
+function openMenu(dir,profile=()=>({name:process.env.TARS_BUSINESS_NAME||'TARS POS',address:process.env.TARS_BUSINESS_ADDRESS||''})) {
   const file=path.join(dir,'whatsapp-menu.json');
-  let saved={...defaults,revision:0,image:null,transferInfo:'',menuMode:'text',menuText:''};
+  let saved={revision:0,enabled:true,image:null,transferInfo:'',menuMode:'text',menuText:''};
   if(fs.existsSync(file)){
     const parsed=JSON.parse(fs.readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(parsed.revision)||parsed.revision<0||typeof parsed.enabled!=='boolean')throw Error('Configuración de menú inválida');
@@ -71,7 +72,7 @@ function openMenu(dir) {
       next.enabled=body.enabled;
     }
     if('resetMessages' in body&&typeof body.resetMessages!=='boolean')throw Error('Restauración inválida');
-    if(body.resetMessages)for(const field of ['welcome','deliveryQuestion','delivery','pickup','farewell'])next[field]=defaults[field];
+    if(body.resetMessages)for(const field of ['welcome','deliveryQuestion','delivery','pickup','farewell'])delete next[field];
     for(const field of ['welcome','deliveryQuestion','delivery','pickup','farewell']){
       if(!(field in body))continue;
       if(typeof body[field]!=='string'||!body[field].trim()||body[field].length>1500)throw Error('Plantilla inválida (1 a 1500 caracteres)');
@@ -93,7 +94,7 @@ function openMenu(dir) {
     saved=next;
     return view();
   }
-  function view(){return {...saved,defaults:{welcome:defaults.welcome,deliveryQuestion:defaults.deliveryQuestion,delivery:defaults.delivery,pickup:defaults.pickup,farewell:defaults.farewell}};}
+  function view(){const defaults=defaultMessages(profile());return {...defaults,...saved,defaults};}
   function image(){return saved.image?decodeImage(saved.image):null;}
   return {view,update,image};
 }

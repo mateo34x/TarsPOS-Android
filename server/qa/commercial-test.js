@@ -465,7 +465,7 @@ test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras av
  assert.equal(f.prints(),0);
 });
 
-test('Respuesta a recordatorio no confirma venta; negativa explícita cierra solicitud',async t=>{
+test('Respuesta al recordatorio conserva el pedido y la cancelación se confirma',async t=>{
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
  await req('action',{action:'enabled',value:true});
  for(const message of ['recoger','Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo'])
@@ -477,6 +477,11 @@ test('Respuesta a recordatorio no confirma venta; negativa explícita cierra sol
  await f.customerMessage(restarted,customer,'sí');
  assert.equal(f.get(id).stage,'accept_total');assert.equal(f.prints(),0);
  await f.customerMessage(restarted,customer,'No nada gracia');
+ assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(restarted,customer,'Cancelar mi pedido');
+ assert.equal(f.get(id).stage,'accept_total');
+ assert.match(f.messages.at(-1).text,/seguro.*cancelar/i);
+ await f.customerMessage(restarted,customer,'Sí');
  assert.equal(f.get(id).stage,'cancelled');assert.equal(f.prints(),0);
  assert.match(f.messages.at(-1).text,/cerramos tu solicitud/i);
 });
@@ -1110,3 +1115,39 @@ for(const scenario of [{payment:'transfer',fee:6000,state:'extra_proof'},{paymen
   const report=await (await req('dashboard')).json();assert.equal(report.salesCount,1);assert.equal(report.whatsappSales,22000+scenario.fee);assert.equal(report[scenario.payment==='cash'?'cashSales':'transferSales'],22000+scenario.fee);
  });
 }
+
+test('Salir de edición conserva el mismo pedido en el resumen, campo puntual, modalidad y pago',async t=>{
+ const f=fixture(t),pos=f.make({quote:async()=>({fee:4500,km:2,provider:'geoapify'})});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ const phrases=['Nada.','Ninguno.','Ninguna.','No quiero cambiar nada.','Déjalo así.','Mejor no.',
+  'Ya no quiero modificar.','Cancelar cambio.','Continuar con mi pedido.','Está bien como está.'];
+ for(const [index,phrase] of phrases.entries()){
+  const chat=String(10000000030+index)+'@lid';
+  for(const msg of ['recoger','Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo'])
+   await f.customerMessage(pos,chat,msg);
+  const id=f.read().active[chat],initial=f.get(id);
+  await f.customerMessage(pos,chat,'2');
+  if(index%3===1)await f.customerMessage(pos,chat,'Teléfono');
+  if(index%3===2)await f.customerMessage(pos,chat,'Tipo de entrega');
+  await f.customerMessage(pos,chat,phrase);
+  const restored=f.get(id);
+  assert.equal(f.read().active[chat],id,phrase);
+  assert.equal(restored.stage,'accept_total',phrase);
+  assert.equal(restored.delivery,'pickup',phrase);
+  assert.deepEqual(restored.items,initial.items,phrase);
+  assert.equal(restored.recipientPhone,initial.recipientPhone,phrase);
+  assert.match(f.messages.at(-2).text,/no realizamos ningún cambio/);
+  assert.match(f.messages.at(-1).text,/CONFIRMACIÓN/);
+ }
+ const chat=String(10000000050)+'@lid';
+ for(const msg of ['domicilio','Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo\nDirección: Calle 12 # 4-25','sin ubicación'])
+   await f.customerMessage(pos,chat,msg);
+ const id=f.read().active[chat];
+ assert.equal(f.get(id).stage,'quote');
+ await f.customerMessage(pos,chat,'Cambiar mi teléfono');
+ await f.customerMessage(pos,chat,'Déjalo así');
+ assert.equal(f.get(id).stage,'quote');
+ assert.match(f.messages.at(-1).text,/pendiente de cotización/);
+ assert.equal(f.read().next,1);
+ assert.equal(f.prints(),0);
+});

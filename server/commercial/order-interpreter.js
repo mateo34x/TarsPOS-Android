@@ -231,4 +231,8 @@ function cashAmount(text,total) {
   return /^(?:\d{1,8}|\d{1,3}(?:[., ]\d{3}){1,2})$/.test(digits)?Number(digits.replace(/[., ]/g,'')):null;
 }
 
-module.exports={productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
+function cancelsEdit(text) {
+  return /^(?:nada|ninguno|ninguna|no quiero cambiar nada|dejalo asi|mejor no|ya no quiero modificar|cancelar cambio|continuar con mi pedido|esta bien como esta)(?: (?:por favor|gracias))?$/.test(intentPhrase(text));
+}
+
+module.exports={cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};

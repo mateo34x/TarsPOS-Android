@@ -69,6 +69,8 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
           contact(req,test);
           return send(200,inbox(test));
         }
+        if (route === '/api/business-settings' && commercial.businessSettings) return send(200,commercial.businessSettings());
+        if (route === '/api/delivery-settings' && commercial.deliverySettings) return send(200,commercial.deliverySettings());
         if (route === '/api/whatsapp-menu') return send(200,commercial.menuSettings());
         if (route === '/api/payment-proof') return send(200,commercial.readProof(url.searchParams.get('id'),test));
         if (route === '/api/emergency-alert') return send(200,{...commercial.emergencyStatus(),online:!test && !!getSocket()});
@@ -87,19 +89,23 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
         return res.end(body);
       }
-      if (req.method !== 'POST' || !['/api/inbox','/api/action','/api/emergency-alert','/api/whatsapp-menu'].includes(route)) {
+      if (req.method !== 'POST' || !['/api/inbox','/api/action','/api/emergency-alert','/api/whatsapp-menu','/api/business-settings','/api/delivery-settings','/api/delivery-simulate'].includes(route)) {
         return send(404,{error:'Ruta no disponible'});
       }
       if (pending >= 32) return send(503,{error:'Servidor ocupado'});
       pending++;
       try {
-        const data = await readBody(req,route === '/api/whatsapp-menu' ? 1430000 : route === '/api/action' ? 2100000 : route === '/api/inbox' ? 24000 : 2048);
+        const data = await readBody(req,['/api/whatsapp-menu','/api/business-settings'].includes(route) ? 1430000 : route === '/api/action' ? 2100000 : route === '/api/inbox' ? 24000 : 2048);
         const authorize = () => {
           const current = authenticate(req);
           if (!current || current.name !== actor.name || current.role !== 'admin') {
             throw new RequestError(401,'Acceso revocado');
           }
         };
+        if (route === '/api/business-settings' && commercial.updateBusiness) return send(200,await commercial.updateBusiness(data,authorize));
+        if (route === '/api/delivery-settings' && commercial.updateDelivery) return send(200,await commercial.updateDelivery(data,authorize));
+        if (route === '/api/delivery-simulate' && commercial.simulateDelivery) return send(200,await commercial.simulateDelivery(data,authorize));
+        if (['/api/business-settings','/api/delivery-settings','/api/delivery-simulate'].includes(route))return send(404,{error:'Configuración del instalador no disponible'});
         if (route === '/api/whatsapp-menu') {
           if (test && process.env.TARS_CATALOG_DYNAMIC!=='1') return send(400,{error:'Configuración reservada al modo real'});
           return send(200,await commercial.updateMenu(data,authorize));
