@@ -54,3 +54,6 @@ El paso 5 espera el dashboard autenticado con catálogo válido; HTTP 401 sin cr
 
 ## R6: solicitar ubicación desde Modificar pedido
 Desde Inbox, toma atención y abre Modificar pedido → Domicilio → Solicitar ubicación al cliente. WhatsApp solicita un punto fijo de ubicación actual, luego dirección y barrio con etiquetas. Ambos se rellenan automáticamente; la solicitud no modifica el pedido. Si Geoapify automático responde, se sugiere tarifa y distancia; si falla o está en manual, abre Maps y confirma la tarifa manual. La ubicación fija no es rastreo continuo. Se puede descartar o dejar vencer a los 30 minutos sin cancelar el pedido original. Envía la propuesta completa para aprobación con el mismo consecutivo. Las modificaciones de pago conservan las protecciones R5. Android/iOS R6 requieren actualizar servidor mediante upgrade. Mantener R5 si las pruebas R6 no terminan exitosamente.
+
+### R6 corrección API de captura de domicilio
+Se permiten las acciones autenticadas `requestDeliveryCapture` y `discardDeliveryCapture` en `/api/inbox`. La regresión de captura pasa por HTTP real, verifica autenticación, rechazo de acciones desconocidas y el flujo de propuesta. Basta actualizar el servidor; no requiere APK/IPA nueva.

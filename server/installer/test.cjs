@@ -315,6 +315,7 @@ test('R5 app API synchronizes profile and rates between two individual app keys'
 
 test('delivery capture: customer location then address, auto quote, fallback, same order and cancel',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-capture-'));
+ let server;
  try{
   const config={name:'Negocio QA',address:'Calle 1 prueba',phone:'573000000000'};
   cfg.create(root,config);cfg.apply(config);
@@ -329,7 +330,16 @@ test('delivery capture: customer location then address, auto quote, fallback, sa
   let quoted=0,available=true;
   const pos=require('../commercial/commercial').createPOS({dir:path.dirname(file),print:async()=>{},quote:async point=>{quoted++;return available?{fee:5500,km:4,provider:'geoapify'}:null;}});
   await pos.updateDelivery({revision:0,key:'fake-geoapify-test-key',mode:'auto',lat:4.4,lng:-75.1,max:10,base:3500,per:1000,included:2},()=>{});
-  const act=(a,actor='qa')=>pos.inboxAction(socket,{id:token,orderId:id,revision:0,...a},false,actor);
+  // Exercise the same authenticated HTTP endpoint as Android/iOS, not just the internal handler.
+  const access=require('../commercial/access');
+  const keys={qa:access.issue(root,'qa'),other:access.issue(root,'other')};
+  server=require('../commercial/app-api').start({commercial:pos,getSocket:()=>socket,root,port:0});
+  await new Promise(resolve=>server.once('listening',resolve));
+  const endpoint='http://127.0.0.1:'+server.address().port+'/api/inbox?mode=real';
+  const httpAction=(a,key=keys.qa)=>fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({id:token,orderId:id,revision:0,...a})});
+  const act=async(a,actor='qa')=>{const r=await httpAction(a,keys[actor]);const d=await r.json();if(!r.ok)throw Error(d.error);return d.message;};
+  assert.equal((await httpAction({action:'requestDeliveryCapture'},'0'.repeat(64))).status,401);
+  assert.equal((await httpAction({action:'unknownDeliveryAction'})).status,400);
   const recv=(body,message={conversation:body},remoteJid=jid)=>pos.handle({key:{remoteJid,fromMe:false,id:crypto.randomUUID()},message,messageTimestamp:Math.floor(Date.now()/1000)},socket,body);
   const read=()=>JSON.parse(fs.readFileSync(file)).orders[id];
   const capture=()=>read().deliveryCapture;
@@ -344,7 +354,9 @@ test('delivery capture: customer location then address, auto quote, fallback, sa
   assert.equal(capture().state,'waiting_address');assert.equal(quoted,0);
   await recv('Dirección: Calle 15 casa 20');assert.equal(capture().state,'waiting_address');assert.equal(capture().address,'Calle 15 casa 20');
   await recv('Barrio: Ceiba Norte');assert.equal(capture().state,'ready');assert.equal(capture().neighborhood,'Ceiba Norte');assert.equal(capture().suggestedFee,5500);assert.equal(quoted,1);
-  const view=pos.inboxList(false).find(c=>c.id===token).activeOrder.deliveryCapture;
+  const snapshot=await fetch(endpoint,{headers:{Authorization:'Bearer '+keys.qa}});
+  assert.equal(snapshot.status,200);
+  const view=(await snapshot.json()).conversations.find(c=>c.id===token).activeOrder.deliveryCapture;
   assert.equal(view.coords.lat,4.41);assert.equal(view.suggestedFee,5500);assert.equal(view.quoteState,'automatic');assert.equal(read().delivery,'pickup');
   await act({action:'discardDeliveryCapture',captureId:capture().id});
   available=false;await act(request);await recv('',{locationMessage:{degreesLatitude:4.42,degreesLongitude:-75.22}});
@@ -362,5 +374,5 @@ test('delivery capture: customer location then address, auto quote, fallback, sa
   await act({action:'applyChange',code:p.code,kitchenConfirmed:true,cashUncollected:true});
   assert.equal(read().delivery,'delivery');assert.equal(read().address,'Calle 20 casa 5');assert.equal(read().neighborhood,'Centro');assert.deepEqual(read().coords,{lat:4.43,lng:-75.23});assert.equal(read().deliveryFee,6000);
   const result=JSON.parse(fs.readFileSync(file));assert.equal(result.next,6);assert.equal(Object.keys(result.orders).length,1);assert.equal(pos.appSnapshot(false,true).sales,36000);
- }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}fs.rmSync(root,{recursive:true,force:true});}
 });
