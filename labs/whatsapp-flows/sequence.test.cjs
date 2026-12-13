@@ -62,3 +62,13 @@ test('V5 compares variants, separates alternative text from native Flow and reta
  a.equal(r.result.status,'ok');a.equal(seq.next(),null);
  a.ok(!JSON.stringify(seq.results()).includes('Calle ficticia'));
 });
+
+test('V6 separate field progression, skips and no retention',()=>{
+ const {V6_STAGES}=require('./sequence.cjs');a.equal(V6_STAGES.length,7);
+ const seq=createSequence({clock:()=>now,stages:['address_field','neighborhood_field','confirmation']});
+ arm(seq);a.equal(seq.receive(msg({conversation:'Hola'}),[jid]).result,undefined);
+ a.equal(seq.receive(msg({conversation:'Mz 3 casa 1'}),[jid]).result.status,'ok');
+ arm(seq);a.equal(seq.receive(msg({conversation:'OMITIR'}),[jid]).result.status,'omitted');
+ const p=arm(seq);a.equal(seq.receive(msg(choice(p)),[jid]).result.status,'ok');a.equal(seq.next(),null);
+ a.ok(!JSON.stringify(seq.results()).includes('Mz 3'));
+});

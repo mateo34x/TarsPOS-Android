@@ -75,3 +75,18 @@ test('V5 traditional list and minimal location, structured text clearly separate
  a.equal(p.parseReply({...text,message:{conversation:'Dirección: Calle ficticia 5'}},address,[jid]),null);
  a.equal(p.parseReply(text,p.makeProbe('flow','1234567890'),[jid]),null);
 });
+
+test('V6 list metadata, wrapped location and separate address fields',()=>{
+ const l=p.makeProbe('list_biz');a.equal(l.message.listMessage.listType,1);
+ a.deepEqual(p.nodes('list_biz'),[{tag:'biz',attrs:{},content:[{tag:'list',attrs:{type:'product_list',v:'2'}}]}]);
+ const m={key:{remoteJid:jid,fromMe:false},message:{listResponseMessage:{singleSelectReply:{selectedRowId:l.choices[0].id}}}};
+ a.equal(p.parseReply(m,l,[jid]).value,'bath');
+ const loc=p.makeProbe('location_wrapped');a.equal(loc.message.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons[0].name,'send_location');
+ a.equal(loc.message.viewOnceMessage.message.messageContextInfo.deviceListMetadataVersion,2);
+ const addr=p.makeProbe('address_field'),barrio=p.makeProbe('neighborhood_field');
+ const text=body=>({key:{remoteJid:jid,fromMe:false},message:{conversation:body}});
+ for(const t of ['Mz 3 casa 1','Cra 5 #20-30','Dir: Calle 15 casa 20'])a.deepEqual(p.parseReply(text(t),addr,[jid]),{kind:'address_field'});
+ for(const t of ['OMITIR','DETENER','Hola','Jordán','¿Calle 5?'])a.equal(p.parseReply(text(t),addr,[jid]),null);
+ for(const t of ['Jordán octava etapa','Barrio: El Salado','Centro ficticio'])a.deepEqual(p.parseReply(text(t),barrio,[jid]),{kind:'neighborhood_field'});
+ for(const t of ['OMITIR','DETENER','Hola','Gracias','Cra 5 #20-30'])a.equal(p.parseReply(text(t),barrio,[jid]),null);
+});
