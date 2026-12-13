@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 const readline=require('node:readline/promises');
 const {validNumber,validFlow,nodes,normalizeJid}=require('./protocol.cjs');
-const {createSequence,V7_STAGES,names}=require('./sequence.cjs');
+const {createSequence,V71_STAGES,names}=require('./sequence.cjs');
 const {createRetryCache}=require('./retry-cache.cjs');
 process.umask(0o077);
 const rl=readline.createInterface({input:process.stdin,output:process.stdout});
@@ -40,14 +40,14 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const businessFile=path.join(root,'business.json');
  if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender){console.log('AVISO: el emisor coincide con la cuenta del POS. Pausa el bot principal antes de continuar para evitar respuestas o pedidos de prueba en el negocio. La sesión del laboratorio es independiente.');}}
  console.log('Emisor configurado: ***'+sender.slice(-4)+' · Receptor: ***'+recipient.slice(-4));
- console.log('0. V7 enfocado: ubicación privada + formulario Meta si está configurado\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado');
+ console.log('0. V7.1: dos variantes de ubicación + control manual + formulario Meta opcional\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado\n16. Ubicación con cabecera y contexto\n17. Solicitud directa requestLocationMessage');
  const kind=(await ask('Selecciona una prueba [0]: '))||'0';
- const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation','8':'list_legacy','9':'location_minimal','10':'address_text','11':'list_biz','12':'location_wrapped','13':'address_field','14':'neighborhood_field','15':'location_private'};
+ const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation','8':'list_legacy','9':'location_minimal','10':'address_text','11':'list_biz','12':'location_wrapped','13':'address_field','14':'neighborhood_field','15':'location_private','16':'location_header','17':'location_proto'};
  if(kind!=='0'&&!Object.hasOwn(kinds,kind))throw Error('Opción inválida.');
  const flowId=kind==='2'?(process.env.TARS_LAB_FLOW_ID||config.flowId||await ask('ID del Flow propio publicado: ')):(kind==='0'?(process.env.TARS_LAB_FLOW_ID||config.flowId||await ask('ID de Flow propio publicado para dirección y barrio (Enter si aún no tienes): ')):'');
  if((kind==='2'||flowId)&&!validFlow(flowId))throw Error('Se requiere un Flow propio publicado.');
  blockedFlow=kind==='0'&&!flowId;
- const stages=kind==='0'?[...V7_STAGES,...(flowId?['flow']:[])]:[kinds[kind]];
+ const stages=kind==='0'?[...V71_STAGES,...(flowId?['flow']:[])]:[kinds[kind]];
  sequence=createSequence({stages,flowId});
  if(await ask('Escribe PRUEBA para autorizar hasta '+stages.length+' mensajes de laboratorio, uno por respuesta, al receptor indicado: ')!=='PRUEBA')return finish(0,'Cancelado sin envío.');
  fs.writeFileSync(configFile,JSON.stringify({sender,recipient,...(flowId?{flowId}:config.flowId?{flowId:config.flowId}:{})},null,2),{mode:0o600});fs.chmodSync(configFile,0o600);
@@ -67,7 +67,8 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
   // Check protobuf shape on the actually installed library, without patching it.
   if(lib.proto?.Message?.fromObject&&lib.proto.Message.encode&&lib.proto.Message.decode){
    const codec=lib.proto.Message;const decoded=codec.decode(codec.encode(codec.fromObject(probe.message)).finish());
-   const type=Object.keys(probe.message)[0];if(decoded[type]==null){sequence.complete('unsupported','El protobuf instalado no conserva el tipo de mensaje');console.log('TIPO NO DISPONIBLE · '+type);return sendNext(current);}
+   const type=Object.keys(probe.message).find(k=>k!=='messageContextInfo');if(!type||decoded[type]==null){sequence.complete('unsupported','El protobuf instalado no conserva el tipo de mensaje');console.log('TIPO NO DISPONIBLE · '+type);return sendNext(current);}
+   if(probe.kind==='location_header'&&(!decoded.interactiveMessage?.nativeFlowMessage?.buttons?.length||decoded.interactiveMessage?.header?.hasMediaAttachment!==false||!decoded.messageContextInfo)){sequence.complete('unsupported','El protobuf instalado no conserva la estructura completa');return sendNext(current);}
    if(probe.kind==='location_wrapped'&&!decoded.viewOnceMessage?.message?.interactiveMessage?.nativeFlowMessage?.buttons?.length){sequence.complete('unsupported','El protobuf instalado no conserva el botón de ubicación');return sendNext(current);}
   }
   const packet=lib.generateWAMessageFromContent(targetJid,probe.message,{userJid:current.user.id});

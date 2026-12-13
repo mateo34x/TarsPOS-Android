@@ -72,3 +72,13 @@ test('V6 separate field progression, skips and no retention',()=>{
  const p=arm(seq);a.equal(seq.receive(msg(choice(p)),[jid]).result.status,'ok');a.equal(seq.next(),null);
  a.ok(!JSON.stringify(seq.results()).includes('Mz 3'));
 });
+
+test('V7.1 separates native location attempts from validated manual fallback',()=>{
+ const {V71_STAGES}=require('./sequence.cjs');const seq=createSequence({stages:V71_STAGES,clock:()=>now});
+ a.equal(arm(seq).kind,'location_header');seq.complete('omitted','No llegó');
+ a.equal(arm(seq).kind,'location_proto');
+ const loc={locationMessage:{degreesLatitude:4,degreesLongitude:-75}};
+ a.equal(seq.receive(msg(loc),[jid]).result.status,'partial');
+ a.equal(arm(seq).kind,'location_text');a.equal(seq.receive(msg(loc),[jid]).result.status,'ok');
+ a.equal(seq.next(),null);
+});

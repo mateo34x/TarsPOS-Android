@@ -98,3 +98,19 @@ test('V7 private-chat location metadata: only one biz node, known location paylo
  const msg={key:{remoteJid:jid,fromMe:false},message:{locationMessage:{degreesLatitude:4,degreesLongitude:-75}}};
  a.deepEqual(p.parseReply(msg,probe,[jid]),{kind:'location',correlated:false});
 });
+
+test('V7.1 distinct location payloads with no bot marker and no flow version in header variant',()=>{
+ const header=p.makeProbe('location_header');
+ a.equal(header.message.interactiveMessage.header.hasMediaAttachment,false);
+ a.equal(header.message.messageContextInfo.deviceListMetadataVersion,2);
+ a.equal(header.message.interactiveMessage.nativeFlowMessage.messageVersion,undefined);
+ a.equal(header.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson,'{}');
+ a.deepEqual(p.nodes('location_header').map(n=>n.tag),['biz']);
+ const direct=p.makeProbe('location_proto');
+ a.deepEqual(direct.message,{requestLocationMessage:{contextInfo:{}}});
+ a.deepEqual(p.nodes('location_proto'),[]);
+ for(const probe of [header,direct]){
+  const m={key:{remoteJid:jid,fromMe:false},message:{locationMessage:{degreesLatitude:4,degreesLongitude:-75}}};
+  a.deepEqual(p.parseReply(m,probe,[jid]),{kind:'location',correlated:false});
+ }
+});

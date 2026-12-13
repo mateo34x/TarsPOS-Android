@@ -5,7 +5,8 @@ const V4_STAGES=['list','list_buttons','location','location_text','confirmation'
 const V5_STAGES=['list','list_legacy','list_buttons','location','location_minimal','location_text','address_text','confirmation'];
 const V6_STAGES=['list_biz','list_buttons','location_wrapped','location_text','address_field','neighborhood_field','confirmation'];
 const V7_STAGES=['location_private'];
-const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_legacy:'Lista tradicional listMessage',list_biz:'Lista tradicional con nodo de lista',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_minimal:'Ubicación nativa con parámetros mínimos',location_wrapped:'Ubicación nativa con envoltorio de contexto',location_private:'Ubicación nativa con nodo para chat privado',location_text:'Ubicación mediante adjunto',address_text:'Dirección y barrio por texto (alternativa)',address_field:'Dirección en mensaje separado',neighborhood_field:'Barrio en mensaje separado',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
+const V71_STAGES=['location_header','location_proto','location_text'];
+const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_legacy:'Lista tradicional listMessage',list_biz:'Lista tradicional con nodo de lista',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_minimal:'Ubicación nativa con parámetros mínimos',location_wrapped:'Ubicación nativa con envoltorio de contexto',location_private:'Ubicación nativa con nodo para chat privado',location_header:'Ubicación sin envoltorio, cabecera explícita y contexto',location_proto:'Solicitud directa requestLocationMessage',location_text:'Ubicación mediante adjunto',address_text:'Dirección y barrio por texto (alternativa)',address_field:'Dirección en mensaje separado',neighborhood_field:'Barrio en mensaje separado',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
 function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
  if(!Array.isArray(stages)||!stages.length||stages.length>9||stages.some(k=>!Object.hasOwn(names,k))||new Set(stages).size!==stages.length)throw Error('Secuencia inválida');
  if(stages.includes('flow')&&!validFlow(flowId))throw Error('Se necesita un Flow propio publicado');
@@ -50,4 +51,4 @@ function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
  }
  return {next,arm,receive,complete,acknowledge,results:()=>results.slice(),current:()=>active,remaining:()=>stages.length-index,total:stages.length};
 }
-module.exports={createSequence,DEFAULT_STAGES,V4_STAGES,V5_STAGES,V6_STAGES,V7_STAGES,names};
+module.exports={createSequence,DEFAULT_STAGES,V4_STAGES,V5_STAGES,V6_STAGES,V7_STAGES,V71_STAGES,names};
