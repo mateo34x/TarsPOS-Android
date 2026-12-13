@@ -27,9 +27,10 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const sender=process.env.TARS_LAB_SENDER||config.sender||await ask('Número de prueba emisor (código país, solo dígitos): ');
  const recipient=process.env.TARS_LAB_RECIPIENT||config.recipient||await ask('Número propio receptor (código país, solo dígitos): ');
  if(!validNumber(sender)||!validNumber(recipient)||sender===recipient)throw Error('Usa dos números distintos válidos.');
- // Refuse known POS sender, even though the laboratory uses a separate auth directory.
+ // A shared WhatsApp account can receive the same events on the POS session.
+ // Warn before consent; never stop, start, or alter the business service automatically.
  const businessFile=path.join(root,'business.json');
- if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender)throw Error('El emisor coincide con el número del servidor POS. Usa otra cuenta de prueba.');}
+ if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender){console.log('AVISO: el emisor coincide con la cuenta del POS. Pausa el bot principal antes de continuar para evitar respuestas o pedidos de prueba en el negocio. La sesión del laboratorio es independiente.');}}
  console.log('Emisor configurado: ***'+sender.slice(-4)+' · Receptor: ***'+recipient.slice(-4));
  console.log('0. Secuencia automática (5 pruebas)\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio');
  const kind=(await ask('Selecciona una prueba [0]: '))||'0';
