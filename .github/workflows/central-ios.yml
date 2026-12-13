@@ -1,0 +1,47 @@
+name: TARS Central iOS
+on:
+  push:
+    branches: [central-cloud-free]
+    paths: ['central/**', '.github/workflows/central-ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check central/agent.mjs
+          bash -n central/install-agent.sh
+          node --test central/cloudflare/core-test.mjs central/agent-ready-test.mjs
+  ios:
+    needs: backend
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: |
+          cd central/ios
+          xcodegen generate
+          xcodebuild -project TarsCentral.xcodeproj -scheme TarsCentral -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/central-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - run: |
+          mkdir -p "$RUNNER_TEMP/central-package/Payload" "$GITHUB_WORKSPACE/out"
+          cp -R "$RUNNER_TEMP/central-build/Build/Products/Release-iphoneos/TarsCentral.app" "$RUNNER_TEMP/central-package/Payload/"
+          app="$RUNNER_TEMP/central-package/Payload/TarsCentral.app"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.central.admin
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 0.0.4
+          test "$(lipo -archs "$app/TarsCentral")" = arm64
+          if codesign -dv "$app/TarsCentral" 2>/dev/null; then codesign --remove-signature "$app/TarsCentral"; fi
+          (cd "$RUNNER_TEMP/central-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Central-0.0.4-unsigned.ipa" Payload)
+          unzip -tq out/TARS-Central-0.0.4-unsigned.ipa
+          (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-Central-iOS-0.0.4
+          path: out/
+          if-no-files-found: error

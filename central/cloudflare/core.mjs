@@ -3,14 +3,17 @@ export const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)^b.charCodeAt(i)),0)===0;
 const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
+export const intervals=[60,120,180,300,600,900];
+const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
+const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b)});
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
 export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now}){
  const response=(status,data,changed=false)=>({status,data,changed});
  const fail=(status,error)=>response(status,{error});
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
- const online=b=>!!b.lastSeen&&now-b.lastSeen<180000&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null});
+ const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(180000,interval(b)*3000)&&!b.revoked;
+ const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
  if(route==='/v1/enroll'&&method==='POST'){
@@ -19,14 +22,17 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   b.agentHash=newHash;delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');return response(200,{id:b.id,key:newToken},true);
  }
  if(route==='/v1/agent/poll'&&method==='POST'&&agent){
-  // Per-agent pacing prevents unnecessary writes; normal agent reports every 60 s.
-  if(agent.lastSeen&&now-agent.lastSeen<30000)return fail(429,'Espera antes de volver a consultar');
+  // Paused clients only receive control policy; no new diagnostics or jobs are stored.
+  if(agent.paused===true)return response(200,{job:null,...policy(agent),reported:false});
+  if(body.controlOnly===true)return response(200,{job:null,...policy(agent),reported:false,reportRequired:true});
+  if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<30000)return fail(429,'Espera antes de volver a consultar');
+  if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<Math.max(30000,(interval(agent)-5)*1000))return response(200,{job:null,...policy(agent),reported:false});
   agent.lastSeen=now;agent.health=health(body);
   const jobs=db.jobs.filter(j=>j.business===agent.id);expire(jobs);
   let j=jobs.find(j=>j.state==='queued');
   if(j&&!agent.health.remoteRestart){j.state='denied';audit(agent.id,'restart_denied');j=null;}
   if(j){j.state='leased';j.expires=now+120000;audit(agent.id,'restart_leased');}
-  return response(200,{job:j?{id:j.id,action:'restart'}:null},true);
+  return response(200,{job:j?{id:j.id,action:'restart'}:null,...policy(agent),reported:true},true);
  }
  if(route==='/v1/agent/result'&&method==='POST'&&agent){
   const j=db.jobs.find(x=>x.business===agent.id&&x.id===body.id);
@@ -42,12 +48,22 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   const b={id:newId,name,created:now,activationHash:newHash,activationExpires:now+86400000};
   db.businesses.push(b);audit(b.id,'registered');return response(201,{business:view(b),code:newToken},true);
  }
- const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(restart|revoke|activation|events)$/);
+ const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(restart|revoke|activation|events|monitor)$/);
  if(!m)return fail(404,'Ruta no disponible');
  const b=db.businesses.find(x=>x.id===m[1]);if(!b)return fail(404,'Negocio no encontrado');
  const op=m[2],jobs=db.jobs.filter(j=>j.business===b.id);
  if(op==='events'&&method==='GET')return response(200,{events:db.audit.filter(x=>x.business===b.id).slice(-50),jobs:jobs.slice(-20)});
  if(method!=='POST'||op==='events')return fail(405,'Método inválido');
+ if(op==='monitor'){
+  if(b.revoked)return fail(409,'Negocio revocado');
+  if(!['true','false'].includes(body.paused)||typeof body.intervalSeconds!=='string'||!intervals.includes(Number(body.intervalSeconds)))return fail(400,'Intervalo o estado inválido');
+  const paused=body.paused==='true',wasPaused=b.paused===true;
+  b.intervalSeconds=Number(body.intervalSeconds);b.paused=paused;
+  if(paused){for(const j of jobs)if(j.state==='queued')j.state='denied';}
+  if(wasPaused&&!paused)b.resumedAt=now;
+  audit(b.id,paused?'monitor_paused':wasPaused?'monitor_resumed':'monitor_interval_'+b.intervalSeconds);
+  return response(200,{business:view(b)},true);
+ }
  if(op==='activation'){
   if(b.revoked||b.agentHash)return fail(409,'Negocio vinculado o revocado');
   b.activationHash=newHash;b.activationExpires=now+86400000;audit(b.id,'activation_rotated');return response(200,{code:newToken},true);

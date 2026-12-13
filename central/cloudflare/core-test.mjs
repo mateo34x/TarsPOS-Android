@@ -26,3 +26,31 @@ test('free backend activation, tenant isolation, throttling and consent',()=>{
  assert.equal(req('/v1/agent/poll',b,{}).status,200);
  assert.equal(req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses.length,2);
 });
+
+test('per-business policy, pause suppresses diagnostics and queued restart, resume requires fresh signal',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),agent='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const x=req('/v1/businesses',adminHash,{name:'QA negocio'},{newHash:code,newToken:code}).data.business;
+ const path='/v1/businesses/'+x.id;
+ assert.equal(req('/v1/enroll',null,{}, {codeHash:code,newHash:agent,newToken:agent}).status,200);
+ assert.equal(req(path+'/monitor',agent,{paused:'false',intervalSeconds:'300'}).status,401);
+ assert.equal(req(path+'/monitor',adminHash,{paused:'false',intervalSeconds:'1'}).status,400);
+ assert.equal(req(path+'/monitor',adminHash,{paused:'false',intervalSeconds:'300'}).status,200);
+ assert.equal(req('/v1/agent/poll',agent,{api:true,remoteRestart:true}).data.nextPollSeconds,300);
+ now+=60000;
+ assert.equal(req('/v1/agent/poll',agent,{api:false}).data.reported,false);
+ assert.equal(db.businesses[0].health.api,true);
+ assert.equal(req(path+'/restart',adminHash).status,202);
+ assert.equal(req(path+'/monitor',adminHash,{paused:'true',intervalSeconds:'300'}).status,200);
+ assert.equal(db.jobs[0].state,'denied');
+ now+=300000;
+ let r=req('/v1/agent/poll',agent,{api:false,remoteRestart:true});
+ assert.equal(r.changed,false);assert.equal(r.data.paused,true);assert.equal(r.data.job,null);
+ assert.equal(db.businesses[0].health.api,true);
+ assert.equal(req(path+'/restart',adminHash).status,409);
+ assert.equal(req(path+'/monitor',adminHash,{paused:'false',intervalSeconds:'120'}).data.business.online,false);
+ r=req('/v1/agent/poll',agent,{controlOnly:true});assert.equal(r.data.reportRequired,true);
+ now+=1000;r=req('/v1/agent/poll',agent,{api:true,remoteRestart:true});assert.equal(r.data.reported,true);assert.equal(r.data.nextPollSeconds,120);
+ assert.equal(req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0].online,true);
+});

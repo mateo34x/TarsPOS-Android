@@ -24,7 +24,7 @@ const localKey=()=>fs.readFileSync(path.join(root,'.setup-android-key'),'utf8');
 async function local(method='GET'){
  const r=await fetch('http://127.0.0.1:8766/api/server-control',{method,headers:{Authorization:'Bearer '+localKey(),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({action:'restart'})}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('Supervisor no disponible');return r.json();
 }
-async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.3'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.3'};}}
+async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.4'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.4'};}}
 const journal=path.join(dir,'last-job.json');
 async function runJob(j){
  if(!j||j.action!=='restart'||!/^[a-f0-9-]{36}$/.test(j.id))return;
@@ -43,12 +43,16 @@ async function runJob(j){
  }
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
+let delay=60,paused=false;
 for(;;){
  try{
-  const h=await health();
+  const h=paused?{controlOnly:true}:await health();
   const r=await post(origin,'/v1/agent/poll',h,cfg.key);
-  write(path.join(dir,'last-ack.json'),{id:cfg.id,at:Date.now(),api:h.api===true,remoteRestart:h.remoteRestart===true});
-  if(r.job)await runJob(r.job);
- }catch{console.error('Central no disponible; se conserva el POS local.');}
- await pause(60000+Math.floor(Math.random()*5000));
+  paused=r.paused===true;
+  delay=[60,120,180,300,600,900].includes(r.nextPollSeconds)?r.nextPollSeconds:60;
+  if(!paused&&r.reportRequired===true)delay=1;
+  if(!paused&&r.reported!==false&&!h.controlOnly)write(path.join(dir,'last-ack.json'),{id:cfg.id,at:Date.now(),api:h.api===true,remoteRestart:h.remoteRestart===true});
+  if(!paused&&r.job)await runJob(r.job);
+ }catch{console.error('Central no disponible; se conserva el POS local.');delay=Math.max(60,delay);}
+ await pause(delay*1000+Math.floor(Math.random()*3000));
 }
