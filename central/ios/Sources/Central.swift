@@ -32,7 +32,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  @Published var error=""
  @Published var busy=false
  @Published var connected=false
- @Published var editing:Set<String>=[]
+ @Published var editing: Set<String> = []
  @Published var origin=UserDefaults.standard.string(forKey:"central.origin") ?? ""
  private var key=Vault.read()
  private let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)

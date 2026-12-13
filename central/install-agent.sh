@@ -6,7 +6,9 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 test -f "$HOME/.tars-pos-installer/.setup-android-key" || { echo 'Instala primero TARS POS.';exit 1; }
 dir="$HOME/.tars-central-agent"
 mkdir -p -m 700 "$dir"
-if [[ ! -f "$dir/config.json" ]]; then
+existing=no
+[[ ! -f "$dir/config.json" ]] || existing=yes
+if [[ "$existing" == no ]]; then
  origin='https://tarspos-android.mateo15rg.workers.dev'
  echo 'Conectando con TARS Central del proveedor.'
  read -r -s -p 'Código de activación: ' code;echo
@@ -40,5 +42,16 @@ allow=no
 since="$(node -e 'console.log(Date.now())')"
 termux-wake-lock
 tars_enable_service tars-central-agent || { echo 'Agente no confirmado; se conserva activación.' >&2;exit 1; }
-node "$here/agent-ready.mjs" "$dir" "$since" "$allow"
-echo 'Agente vinculado, inicio automático habilitado y señal recibida en Central.'
+if [[ "$existing" == yes ]];then
+ # Reload the previously running JS only after checking its local operation journal.
+ if ! node -e 'const fs=require("fs");try{const x=JSON.parse(fs.readFileSync(process.argv[1]));process.exit(x.version==="0.0.4"?0:1)}catch{process.exit(1)}' "$dir/runtime-version.json";then
+  if ! node -e 'const fs=require("fs");try{const x=JSON.parse(fs.readFileSync(process.argv[1]));process.exit(x.state==="started"?1:0)}catch(e){process.exit(e.code==="ENOENT"?0:1)}' "$dir/last-job.json";then
+   echo 'Hay un reinicio previo pendiente o incierto. No se interrumpe el agente.' >&2;exit 1
+  fi
+  sv -w 20 restart tars-central-agent 8>&- 9>&- || { echo 'No se confirmó la actualización del agente.' >&2;exit 1; }
+ fi
+ node "$here/agent-ready.mjs" "$dir" "$since" "$allow" existing
+else
+ node "$here/agent-ready.mjs" "$dir" "$since" "$allow"
+fi
+echo 'Agente vinculado, inicio automático habilitado y comunicación confirmada con Central.'

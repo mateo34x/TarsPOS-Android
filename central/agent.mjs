@@ -43,12 +43,17 @@ async function runJob(j){
  }
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
+const policyFile=path.join(dir,'policy.json');
 let delay=60,paused=false;
+try{paused=JSON.parse(fs.readFileSync(policyFile,'utf8')).paused===true;}catch{}
+write(path.join(dir,'runtime-version.json'),{version:'0.0.4',pid:process.pid});
 for(;;){
  try{
   const h=paused?{controlOnly:true}:await health();
   const r=await post(origin,'/v1/agent/poll',h,cfg.key);
   paused=r.paused===true;
+  write(policyFile,{paused});
+  write(path.join(dir,'last-control-ack.json'),{id:cfg.id,at:Date.now(),paused,api:h.api===true,version:'0.0.4'});
   delay=[60,120,180,300,600,900].includes(r.nextPollSeconds)?r.nextPollSeconds:60;
   if(!paused&&r.reportRequired===true)delay=1;
   if(!paused&&r.reported!==false&&!h.controlOnly)write(path.join(dir,'last-ack.json'),{id:cfg.id,at:Date.now(),api:h.api===true,remoteRestart:h.remoteRestart===true});
