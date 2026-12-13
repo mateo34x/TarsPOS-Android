@@ -403,7 +403,7 @@ struct Chat:View {
                         }
                     }
                 }
-                if !active.isEmpty{OrderRow(order:active);OrderActions(order:active);if active.flag("canChangeLocation"){LocationControls(chat:id,order:active)};if active.flag("canModify"){ProductChange(chat:id,order:active)}}
+                if !active.isEmpty{OrderRow(order:active);OrderActions(order:active);if active.flag("canChangeLocation") && (!active.flag("deliveryCaptureSupported") || ["address","waiting","received","quoted","accepted","extra_proof","extra_review","refund"].contains(active.obj("locationChange").str("state"))){LocationControls(chat:id,order:active)};if active.flag("canModify"){ProductChange(chat:id,order:active)}}
                 Section("Mensajes"){ForEach(c.rows("messages").indices,id:\.self){i in let m=c.rows("messages")[i];HStack{if m.str("direction")=="out"{Spacer()};Text(m.str("text")).padding(8).background(m.str("direction")=="out" ? TarsTheme.accent.opacity(0.22):Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:12));if m.str("direction") != "out"{Spacer()}}}}
                 if !c.flag("automated"){Section{TextField("Responder al cliente",text:$message,axis:.vertical).disabled(attempt != nil);Button(attempt==nil ? "Enviar":"Reintentar mismo mensaje"){let text=attempt ?? message.trimmingCharacters(in:.whitespacesAndNewlines);guard !text.isEmpty else{return};attempt=text;Task{if await pos.send("inbox",["action":"reply","id":id,"text":text,"requestId":requestId]){message="";attempt=nil;requestId=UUID().uuidString.lowercased()}}}.disabled(pos.busy||message.isEmpty)}}
             }
@@ -477,6 +477,12 @@ struct ProductChange: View {
     @State private var autoQuote = false
     @State private var quoting = false
     @State private var quoteMessage = ""
+    @State private var advancedLocation = false
+    @State private var lastCapture = ""
+    private var capture: JSON { order.obj("deliveryCapture") }
+    private var captureState: String { capture.str("state") }
+    private var capturePending: Bool { ["waiting_location","waiting_address","ready"].contains(captureState) }
+    private var captureStamp: String { [capture.str("id"),captureState,capture.str("quoteState"),String(capture.num("updated")),capture.str("address"),capture.str("neighborhood")].joined(separator:"|") }
 
     private var change: JSON { order.obj("change") }
     private var products: [JSON] { pos.dashboard.rows("products") }
@@ -523,7 +529,7 @@ struct ProductChange: View {
     private var proposal: JSON {
         let details: JSON = ["name":name,"phone":phone,"delivery":delivery,"address":address,"neighborhood":neighborhood,
             "notes":notes,"coords":(coordinates as Any?) ?? NSNull(),"fee":Int(fee) ?? 0,"payment":payment,"autoQuote":autoQuote]
-        return payload("proposeChange",["items":selectedItems(q),"requestId":requestID,"received":Int(received) ?? -1,
+        return payload("proposeChange",["items":selectedItems(q),"requestId":requestID,"received":Int(received) ?? -1,"captureId":capturePending ? capture.str("id"):"",
             "kitchenConfirmed":true,"cashUncollected":true,"deliveryConfirmed":true,"details":details])
     }
 
@@ -535,7 +541,7 @@ struct ProductChange: View {
                 ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange",["paymentCleared":true]),
                     message:"Conserva el pedido original y comprueba primero si quedó algún abono del cambio por conciliar.")
             } else { editor }
-        }.onAppear { populate() }
+        }.onAppear { populate(); syncCapture() }.onChange(of:captureStamp){_,_ in syncCapture()}
     }
 
     private var editor: some View {
@@ -546,17 +552,33 @@ struct ProductChange: View {
             }
             TextField("Nombre del destinatario",text:$name)
             TextField("Teléfono",text:$phone).keyboardType(.phonePad)
-            Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }
+            Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }.onChange(of:delivery){_,v in if v=="delivery" && order.str("delivery")=="pickup" && !capturePending{fee=""}}
             if delivery=="delivery" {
                 TextField("Dirección",text:$address)
                 TextField("Barrio",text:$neighborhood)
-                TextField("Latitud",text:$latitude).keyboardType(.numbersAndPunctuation)
-                TextField("Longitud",text:$longitude).keyboardType(.numbersAndPunctuation)
+                if order.flag("deliveryCaptureSupported") {
+                    Button { Task { await pos.send("inbox",payload("requestDeliveryCapture")) } } label: { Label("Solicitar ubicación al cliente",systemImage:"location.circle") }.disabled(capturePending || pos.busy)
+                    if capturePending {
+                        Label(captureState=="waiting_location" ? "Esperando ubicación por WhatsApp":captureState=="waiting_address" ? "Esperando dirección y barrio":capture.str("quoteState")=="automatic" ? "Ubicación recibida · tarifa sugerida "+money(capture.num("suggestedFee")):capture.str("quoteState")=="calculating" ? "Calculando ruta…":"Datos recibidos · cotización manual",systemImage:captureState=="ready" ? "checkmark.circle":"clock")
+                            .foregroundStyle(captureState=="ready" ? Color.green:Color.orange)
+                        if capture.str("quoteState")=="automatic",let km=capture["km"] as? Double { Text(String(format:"Distancia: %.1f km",km)).font(.caption) }
+                        ConfirmAction(title:"Descartar solicitud de ubicación",path:"inbox",payload:payload("discardDeliveryCapture",["captureId":capture.str("id")]),message:"Se conserva el pedido original.")
+                    }
+                    if captureState=="cancelled" || captureState=="expired"{Text(captureState=="cancelled" ? "Solicitud descartada":"Solicitud vencida").font(.footnote)}
+                }
+                if let point=coordinates,let lat=point["lat"] as? Double,let lng=point["lng"] as? Double {
+                    if let maps=URL(string:"https://maps.apple.com/?ll=\(lat),\(lng)&q=Entrega"){Link(destination:maps){Label("Ver ubicación en Mapas",systemImage:"map")}}
+                    if let google=URL(string:"https://www.google.com/maps/search/?api=1&query=\(lat),\(lng)"){Link("Abrir en Google Maps",destination:google)}
+                }
                 TextField("Tarifa de domicilio",text:$fee).keyboardType(.numberPad)
-                Toggle("Recalcular ruta al enviar",isOn:$autoQuote)
-                Button("Cotizar con estas coordenadas") { Task { await previewQuote() } }
-                    .disabled(coordinates==nil || quoting || pos.busy)
-                if !quoteMessage.isEmpty { Text(quoteMessage).font(.footnote) }
+                DisclosureGroup("Coordenadas y cotización avanzada",isExpanded:$advancedLocation){
+                    TextField("Latitud",text:$latitude).keyboardType(.numbersAndPunctuation)
+                    TextField("Longitud",text:$longitude).keyboardType(.numbersAndPunctuation)
+                    Toggle("Recalcular ruta al enviar",isOn:$autoQuote)
+                    Button("Cotizar con estas coordenadas") { Task { await previewQuote() } }
+                        .disabled(coordinates==nil || quoting || pos.busy)
+                    if !quoteMessage.isEmpty { Text(quoteMessage).font(.footnote) }
+                }
             }
             Picker("Pago",selection:$payment) { Text("Efectivo").tag("cash"); Text("Transferencia").tag("transfer") }
             TextField("Dinero ya recibido (COP)",text:$received).keyboardType(.numberPad)
@@ -569,7 +591,7 @@ struct ProductChange: View {
             Text("Campos modificados: "+(modified.isEmpty ? "Ninguno":modified.joined(separator:", "))).font(.footnote)
             ConfirmAction(title:"Enviar propuesta completa",path:"inbox",payload:proposal,
                 message:"Verifica disponibilidad, cobertura y dinero ya recibido antes de solicitar aprobación.")
-                .disabled(modified.isEmpty || q.allSatisfy{$0==0} || name.count<2 || phone.isEmpty || Int(received)==nil ||
+                .disabled(modified.isEmpty || q.allSatisfy{$0==0} || name.count<2 || phone.isEmpty || Int(received)==nil || (capturePending && (captureState != "ready" || capture.str("quoteState")=="calculating" || delivery != "delivery")) ||
                     (delivery=="delivery" && (address.count<5 || (!autoQuote && Int(fee)==nil) ||
                     ((!latitude.isEmpty || !longitude.isEmpty || autoQuote) && coordinates==nil))))
         }
@@ -607,6 +629,17 @@ struct ProductChange: View {
         } catch { quoteMessage=error.localizedDescription }
     }
 
+    private func syncCapture(){
+        guard captureStamp != lastCapture else{return};lastCapture=captureStamp
+        if capturePending {
+            delivery="delivery"
+            let point=capture.obj("coords")
+            latitude=(point["lat"] as? NSNumber)?.stringValue ?? "";longitude=(point["lng"] as? NSNumber)?.stringValue ?? ""
+            if !capture.str("address").isEmpty{address=capture.str("address")};if !capture.str("neighborhood").isEmpty{neighborhood=capture.str("neighborhood")}
+            if capture.str("quoteState")=="automatic"{fee=String(capture.num("suggestedFee"))}else if capture.str("quoteState") != "calculating"{fee=""}
+            autoQuote=false
+        }else if ["cancelled","expired"].contains(captureState){delivery=order.str("delivery","pickup");address=order.str("address");neighborhood=order.str("neighborhood");latitude=(order.obj("coords")["lat"] as? NSNumber)?.stringValue ?? "";longitude=(order.obj("coords")["lng"] as? NSNumber)?.stringValue ?? "";fee=String(order.num("deliveryFee"));autoQuote=false}
+    }
     private func populate() {
         name=order.str("name");phone=order.str("phone");address=order.str("address")
         neighborhood=order.str("neighborhood");notes=order.str("notes")
