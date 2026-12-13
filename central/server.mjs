@@ -23,7 +23,7 @@ export function createCentral({dir,adminKey,port=8787,host='127.0.0.1'}){
  const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:!!b.lastSeen&&now()-b.lastSeen<90000&&!b.revoked,revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null});
  const send=(res,code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));};
  const body=async req=>{let parts=[],n=0;for await(const c of req){n+=c.length;if(n>8192)throw Error('body');parts.push(c);}const v=JSON.parse(Buffer.concat(parts).toString());if(!v||typeof v!=='object'||Array.isArray(v))throw Error('body');return v;};
- const adminHash=hash(adminKey);const failures=new Map();
+ const adminHash=hash(adminKey);
  const server=http.createServer(async(req,res)=>{
   try{
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
@@ -37,7 +37,7 @@ export function createCentral({dir,adminKey,port=8787,host='127.0.0.1'}){
     const key=token();b.agentHash=hash(key);delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');save();return send(res,200,{id:b.id,key});
    }
    if(p==='/v1/agent/poll'&&m==='POST'&&agent){
-    const d=await body(req);agent.lastSeen=now();agent.health=clean(d);
+    const d=await body(req);if(agent.revoked||!same(agent.agentHash,hash(a)))return send(res,401,{error:'Agente revocado'});agent.lastSeen=now();agent.health=clean(d);
     const jobs=db.jobs.filter(j=>j.business===agent.id);
     for(const j of jobs){if(j.state==='queued'&&j.expires<now())j.state='expired';if(j.state==='leased'&&j.expires<now())j.state='uncertain';}
     let job=jobs.find(j=>j.state==='queued'&&j.expires>now());
@@ -46,7 +46,7 @@ export function createCentral({dir,adminKey,port=8787,host='127.0.0.1'}){
     save();return send(res,200,{job:job?{id:job.id,action:job.action}:null});
    }
    if(p==='/v1/agent/result'&&m==='POST'&&agent){
-    const d=await body(req),j=db.jobs.find(x=>x.business===agent.id&&x.id===d.id);
+    const d=await body(req);if(agent.revoked||!same(agent.agentHash,hash(a)))return send(res,401,{error:'Agente revocado'});const j=db.jobs.find(x=>x.business===agent.id&&x.id===d.id);
     if(!j||!['leased','uncertain'].includes(j.state)||!['done','failed','denied','uncertain'].includes(d.state))return send(res,409,{error:'Resultado no válido'});
     j.state=d.state;audit(agent.id,'restart_'+j.state);save();return send(res,200,{ok:true});
    }
@@ -66,7 +66,8 @@ export function createCentral({dir,adminKey,port=8787,host='127.0.0.1'}){
     if(op==='revoke'){b.revoked=true;delete b.agentHash;delete b.activationHash;for(const j of db.jobs.filter(j=>j.business===b.id&&j.state==='queued'))j.state='denied';audit(b.id,'revoked');save();return send(res,200,{ok:true});}
     if(op==='activation'){if(b.revoked||b.agentHash)return send(res,409,{error:'Negocio vinculado o revocado'});const code=token();b.activationHash=hash(code);b.activationExpires=now()+86400000;audit(b.id,'activation_rotated');save();return send(res,200,{code});}
     if(b.revoked||!b.agentHash||!view(b).online||!b.health?.remoteRestart)return send(res,409,{error:'Requiere agente en línea y permiso local de reinicio'});
-    if(db.jobs.some(j=>j.business===b.id&&(['leased','queued'].includes(j.state)&&j.expires>now()||j.state==='uncertain')))return send(res,409,{error:'Operación pendiente o incierta; revisar localmente'});
+    for(const j of db.jobs.filter(j=>j.business===b.id)){if(j.state==='leased'&&j.expires<now())j.state='uncertain';if(j.state==='queued'&&j.expires<now())j.state='expired';}
+    if(db.jobs.some(j=>j.business===b.id&&(['leased','queued','uncertain'].includes(j.state))))return send(res,409,{error:'Operación pendiente o incierta; revisar localmente'});
     if(db.jobs.length>=10000)return send(res,409,{error:'Límite de auditoría alcanzado'});
     const j={id:randomUUID(),business:b.id,action:'restart',state:'queued',created:now(),expires:now()+60000};db.jobs.push(j);audit(b.id,'restart_requested');save();return send(res,202,{job:j});
    }
