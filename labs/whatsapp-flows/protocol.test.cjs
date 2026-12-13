@@ -90,3 +90,11 @@ test('V6 list metadata, wrapped location and separate address fields',()=>{
  for(const t of ['Jordán octava etapa','Barrio: El Salado','Centro ficticio'])a.deepEqual(p.parseReply(text(t),barrio,[jid]),{kind:'neighborhood_field'});
  for(const t of ['OMITIR','DETENER','Hola','Gracias','Cra 5 #20-30'])a.equal(p.parseReply(text(t),barrio,[jid]),null);
 });
+
+test('V7 private-chat location metadata: only one biz node, known location payload',()=>{
+ const probe=p.makeProbe('location_private');
+ a.equal(probe.message.interactiveMessage.nativeFlowMessage.buttons[0].name,'send_location');
+ const n=p.nodes('location_private');a.equal(n.filter(x=>x.tag==='biz').length,1);a.equal(n[1].tag,'bot');
+ const msg={key:{remoteJid:jid,fromMe:false},message:{locationMessage:{degreesLatitude:4,degreesLongitude:-75}}};
+ a.deepEqual(p.parseReply(msg,probe,[jid]),{kind:'location',correlated:false});
+});
