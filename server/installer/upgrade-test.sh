@@ -19,6 +19,19 @@ cat > "$tmp/bin/sv" <<'MOCK'
 #!/usr/bin/env bash
 echo "$*" >> "$TARS_TEST_LOG"
 if [[ "$1" == status && "$2" == tars-installer-pos ]]; then echo 'run: tars-installer-pos'; fi
+if [[ "$1" == status && "$2" == tars-installer-control ]];then
+ service="$PREFIX/var/service/$2"
+ [[ -p "$service/supervise/ok" ]] || exit 1
+ if [[ -f "$service/mock-running" ]];then echo 'run: tars-installer-control';else echo 'down: tars-installer-control';fi
+fi
+if [[ "$1" == -w && "$3" == start && "$4" == tars-installer-control ]];then
+ service="$PREFIX/var/service/$4"
+ [[ -p "$service/supervise/ok" ]] || exit 1
+ touch "$service/mock-running"
+fi
+if [[ "$1" == -w && "$3" == stop && "$4" == tars-installer-control ]];then
+ rm -f "$PREFIX/var/service/$4/mock-running"
+fi
 exit 0
 MOCK
 for stub in sv-enable sv-disable termux-wake-lock; do
@@ -32,7 +45,13 @@ for scenario in success check-failure start-failure; do
  export PREFIX="$HOME/prefix"
  root="$HOME/.tars-pos-installer"
  mkdir -p "$root/data-pos" "$root/baileys_auth_info" "$PREFIX/var/service/tars-installer-pos" "$PREFIX/etc/profile.d"
- touch "$PREFIX/etc/profile.d/start-services.sh"
+ cat > "$PREFIX/etc/profile.d/start-services.sh" <<'MOCK_BOOT'
+service="$PREFIX/var/service/tars-installer-control"
+if [[ -x "$service/run" ]];then
+ mkdir -p "$service/supervise"
+ [[ -p "$service/supervise/ok" ]] || mkfifo "$service/supervise/ok"
+fi
+MOCK_BOOT
  printf 'console.log("previous runtime");\n' > "$root/runtime.cjs"
  printf 'module.exports = "previous";\n' > "$root/commercial.js"
  printf '{"name":"QA","address":"QA","phone":"573000000000"}' > "$root/business.json"
