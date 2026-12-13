@@ -84,7 +84,8 @@ struct Detail:View {
  if let h=b.health{Section("Diagnóstico"){LabeledContent("Servidor",value:h.server);LabeledContent("API",value:h.api ? "Activa":"No confirmada");LabeledContent("WhatsApp",value:h.whatsapp);LabeledContent("Cloudflare",value:h.tunnel);LabeledContent("USB",value:h.printer ? "Detectado":"No confirmado");LabeledContent("Base",value:h.database ? "Válida":"No confirmada");LabeledContent("Reinicio autorizado",value:h.remoteRestart ? "Sí":"No");LabeledContent("Agente",value:h.version)}}
  Section("Soporte"){Button("Reiniciar POS"){op="restart";confirm=true}.disabled(!m.connected || !b.online || b.health?.remoteRestart != true);if !b.enrolled && !b.revoked{Button("Generar nuevo código"){Task{if let c=await m.activate(id){code=c;show=true}}}};Button("Revocar agente",role:.destructive){op="revoke";confirm=true}.disabled(!m.connected || b.revoked)}
  Section("Auditoría"){ForEach(Array(events.reversed().enumerated()),id:\.offset){e in VStack(alignment:.leading){Text(e.element.event);Text(Date(timeIntervalSince1970:e.element.at/1000),style:.time).font(.caption)}}}
- }.navigationTitle(m.businesses.first(where:{$0.id==id})?.name ?? "Negocio")}
+ }}
+ .navigationTitle(m.businesses.first(where:{$0.id==id})?.name ?? "Negocio")
  .task{events=await m.events(id)}
  .refreshable{await m.refresh();events=await m.events(id)}
  .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar acceso del agente",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{await m.action(id,op);events=await m.events(id)}};Button("Cancelar",role:.cancel){}}
