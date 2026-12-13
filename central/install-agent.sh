@@ -13,16 +13,23 @@ if [[ ! -f "$dir/config.json" ]]; then
  unset code
 fi
 export SVDIR="$PREFIX/var/service"
+source "$here/../server/installer/supervisor-ready.sh"
 svc="$SVDIR/tars-central-agent"
 mkdir -p "$SVDIR"
-if [[ ! -e "$svc" ]];then
- mkdir -m 700 "$svc"
- printf '#!%s/bin/bash\nexec flock -n %q node %q\n' "$PREFIX" "$dir/agent.lock" "$here/agent.mjs" > "$svc/run"
- chmod 700 "$svc/run"
+if [[ ! -e "$svc" && ! -L "$svc" ]];then
+ dest="$dir/service"
+ if [[ ! -d "$dest" ]];then
+  stage="$(mktemp -d "$dir/.service.XXXXXX")"
+  trap 'rm -rf "$stage"' EXIT
+  printf '#!%s/bin/bash\numask 077\nexec flock -n %q node %q\n' "$PREFIX" "$dir/agent.lock" "$here/agent.mjs" > "$stage/run"
+  chmod 700 "$stage/run";touch "$stage/down"
+  mv -T "$stage" "$dest";trap - EXIT
+ fi
+ [[ -x "$dest/run" ]] || { echo 'Servicio de agente incompleto.' >&2;exit 1; }
+ ln -sT "$dest" "$svc"
 fi
-source "$PREFIX/etc/profile.d/start-services.sh"
-sv-enable tars-central-agent
-sv -w 15 start tars-central-agent
+termux-wake-lock
+tars_enable_service tars-central-agent || { echo 'No se confirmó el agente; reintenta sin borrar la activación.' >&2;exit 1; }
 echo 'Agente iniciado. El cliente debe autorizar localmente el reinicio remoto.'
 read -r -p '¿Autorizar reinicio remoto del POS? [s/N] ' answer
 if [[ "$answer" == s || "$answer" == S ]];then touch "$dir/allow-restart";else rm -f "$dir/allow-restart";fi
