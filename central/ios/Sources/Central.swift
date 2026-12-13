@@ -89,8 +89,13 @@ struct PrimaryButton:ButtonStyle{
 }
 struct Root:View {
  @EnvironmentObject var m:Model
- @State private var host="",secret="",name="",code="",search=""
- @State private var showCode=false,register=false
+ @State private var host=""
+ @State private var secret=""
+ @State private var name=""
+ @State private var code=""
+ @State private var search=""
+ @State private var showCode=false
+ @State private var register=false
  @Environment(\.scenePhase) private var phase
  var filtered:[Business]{m.businesses.filter{search.isEmpty||$0.name.localizedCaseInsensitiveContains(search)}}
  var estimate:Int{m.businesses.filter{!$0.revoked && $0.enrolled}.reduce(0){$0+86400/($1.isPaused ? 300:$1.interval)}}
@@ -178,8 +183,11 @@ struct CodeView:View{
 struct Detail:View {
  @EnvironmentObject var m:Model
  let id:String
- @State private var events:[AuditEvent]=[],op="",code=""
- @State private var confirm=false,show=false
+ @State private var events:[AuditEvent]=[]
+ @State private var op=""
+ @State private var code=""
+ @State private var confirm=false
+ @State private var show=false
  var body:some View{
   ScrollView{
    if let b=m.businesses.first(where:{$0.id==id}){
