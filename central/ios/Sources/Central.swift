@@ -2,7 +2,9 @@ import SwiftUI
 import Security
 
 struct Health: Codable { let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
-struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?
+struct RemoteSetup: Codable { let state:String; let ip:String; let email:String; let networkName:String; let stage:String? }
+struct RemoteResponse: Codable { let remote:RemoteSetup? }
+struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?
  var isPaused:Bool { paused == true }
  var interval:Int { intervalSeconds ?? 60 }
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? "En línea" : "Sin señal" }
@@ -56,6 +58,22 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    if let i=businesses.firstIndex(where:{$0.id==b.id}){businesses[i]=r.business}
    error=""
   }catch{self.error=error.localizedDescription}
+ }
+ func provision(_ id:String,ip:String,email:String)async{
+  guard connected,!editing.contains(id) else{return}
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   for _ in 0..<5{
+    let r:RemoteResponse=try await request("/v1/businesses/"+id+"/provision",body:["ip":ip,"email":email])
+    if r.remote?.state=="ready"{break}
+   }
+   await refresh();error=""
+  }catch{await refresh();self.error=error.localizedDescription}
+ }
+ func disableRemote(_ id:String)async{
+  guard connected,!editing.contains(id) else{return}
+  editing.insert(id);defer{editing.remove(id)}
+  do{let _:RemoteResponse=try await request("/v1/businesses/"+id+"/disable-remote",body:[:]);await refresh()}catch{self.error=error.localizedDescription}
  }
  func logout(){Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];connected=false}
 }
@@ -162,7 +180,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.4").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.5").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -188,6 +206,10 @@ struct Detail:View {
  @State private var code=""
  @State private var confirm=false
  @State private var show=false
+ @State private var remoteIP=""
+ @State private var remoteEmail=""
+ @State private var confirmRemote=false
+ @State private var confirmDisable=false
  var body:some View{
   ScrollView{
    if let b=m.businesses.first(where:{$0.id==id}){
@@ -212,6 +234,24 @@ struct Detail:View {
       Text("Diagnóstico").font(.headline)
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada");statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
+     if !b.revoked{
+      Panel{
+       Text("Acceso privado").font(.headline)
+       if let r=b.remote{
+        statusRow("Estado",r.state=="ready" ? "Ruta preparada":r.state=="disabled" ? "Deshabilitado":r.state=="uncertain" || r.state=="creating" || r.state=="disabling" ? "Requiere revisión": "Preparación pendiente")
+        statusRow("IP",r.ip);statusRow("Correo autorizado",r.email)
+        Text(r.networkName).font(.caption.monospaced()).textSelection(.enabled)
+        if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(m.editing.contains(id))}
+        if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(m.editing.contains(id))}
+       }else{
+        TextField("IP Wi-Fi del Android",text:$remoteIP).keyboardType(.decimalPad).padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
+        TextField("Correo del propietario",text:$remoteEmail).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
+        Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||remoteIP.isEmpty||remoteEmail.isEmpty)
+       }
+       if m.editing.contains(id){ProgressView()}
+       Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)
+      }
+     }
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
@@ -230,6 +270,8 @@ struct Detail:View {
    .task{events=await m.events(id)}
    .refreshable{await m.refresh();events=await m.events(id)}
    .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar acceso del agente",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{await m.action(id,op);events=await m.events(id)}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:remoteIP.trimmingCharacters(in:.whitespacesAndNewlines),email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .sheet(isPresented:$show){CodeView(code:code)}
  }
  func statusRow(_ title:String,_ value:String)->some View{

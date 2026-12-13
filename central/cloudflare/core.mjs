@@ -1,3 +1,4 @@
+import {remoteView} from './provision.mjs';
 // Pure API state transitions; executed inside a synchronous SQLite transaction.
 export const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)^b.charCodeAt(i)),0)===0;
@@ -13,7 +14,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
  const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(180000,interval(b)*3000)&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b)});
+ const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
  if(route==='/v1/enroll'&&method==='POST'){
@@ -69,6 +70,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   b.activationHash=newHash;b.activationExpires=now+86400000;audit(b.id,'activation_rotated');return response(200,{code:newToken},true);
  }
  if(op==='revoke'){
+  if(b.remote&&b.remote.state!=='disabled')return fail(409,'Primero deshabilita acceso privado en Central');
   b.revoked=true;delete b.agentHash;delete b.activationHash;delete b.activationExpires;
   for(const j of jobs)if(j.state==='queued')j.state='denied';
   audit(b.id,'revoked');return response(200,{ok:true},true);

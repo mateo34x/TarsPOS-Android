@@ -58,13 +58,9 @@ if [[ "$mode" == --remote ]]; then
  command -v cloudflared >/dev/null || fail 'Falta cloudflared; ejecuta el instalador completo.'
  mkdir -p -m 700 "$HOME/.tars-tunnel"
  if [[ ! -s "$tokenfile" ]]; then
-  echo 'Usa exclusivamente el token del túnel privado preconfigurado para este negocio (ruta /32 y políticas WARP).'
-  read -r -s -p 'Token del túnel: ' token; printf '\n'
-  [[ -n "$token" ]] || fail 'Token vacío. Repite el instalador para reanudar.'
-  tmp="$(mktemp "$HOME/.tars-tunnel/.token.XXXXXX")"
-  trap 'rm -f "$tmp"' EXIT
-  printf '%s' "$token" > "$tmp"; unset token
-  chmod 600 "$tmp"; mv -T "$tmp" "$tokenfile"; trap - EXIT
+  echo "Preparando con Central el túnel privado para $ip (no necesitas copiar tokens)."
+  node "$here/../../central/fetch-tunnel.mjs" "$ip" || fail "En TARS Central > Negocio > Acceso privado, prepara la IP $ip y el correo autorizado. Reintenta desde este asistente."
+
  fi
  [[ "$(stat -c %a "$tokenfile")" == 600 ]] || fail 'Permisos inseguros del token.'
  if [[ ! -e "$SVDIR/tars-private-tunnel" && ! -L "$SVDIR/tars-private-tunnel" ]]; then run tunnel; fi

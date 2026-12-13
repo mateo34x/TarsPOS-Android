@@ -1,0 +1,64 @@
+// Private-only provisioning. No DNS, public hostname, billing or global Gateway changes.
+export const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
+export const privateIP=v=>{
+ if(typeof v!=='string'||!/^(\d{1,3}\.){3}\d{1,3}$/.test(v))return false;
+ const a=v.split('.').map(Number);if(a.some(x=>x>255)||a.join('.')!==v||a[3]===0||a[3]===255)return false;
+ return a[0]===10||(a[0]===172&&a[1]>=16&&a[1]<=31)||(a[0]===192&&a[1]===168);
+};
+export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
+export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
+export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null}:null;
+export class ProviderError extends Error{constructor(status){super('Cloudflare HTTP '+status);this.status=status;}}
+export function cloudAPI(env,fetcher=fetch){
+ if(!configured(env))throw new Error('Cloudflare no autorizado');
+ return async (method,path,body)=>{
+  const r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(7000)});
+  if(!r.ok)throw new ProviderError(r.status);
+  const j=await r.json();if(j.success!==true)throw new Error('Respuesta de Cloudflare inválida');return j.result;
+ };
+}
+const resource=(r)=>{if(!uuid(r?.id))throw new Error('Identificador inválido');return r.id};
+const dest=(r,port)=>({type:'private',cidr:r.ip+'/32',vnet_id:r.vnetId,...(port?{port_range:'8766',l4_protocol:'tcp'}:{})});
+const appName=(r,allow)=>r.networkName+(allow?'-pos':'-deny');
+const appBody=(r,allow)=>({name:appName(r,allow),type:'self_hosted',destinations:[dest(r,allow)],allow_authenticate_via_warp:true,app_launcher_visible:false,session_duration:'24h',policies:[{name:allow?'Propietario autorizado':'Bloquear otros puertos',decision:allow?'allow':'deny',include:allow?[{email:{email:r.email}}]:[{everyone:{}}],precedence:1}]});
+function verifyApp(app,policies,r,allow){
+ const expected=dest(r,allow),d=app?.destinations?.[0],p=policies?.[0],rule=p?.include?.[0];
+ if(app?.name!==appName(r,allow)||app?.type!=='self_hosted'||app?.allow_authenticate_via_warp!==true||app.destinations.length!==1||!d||Object.entries(expected).some(([k,v])=>d[k]!==v)||(!allow&&(d.port_range||d.l4_protocol))||policies?.length!==1||p.decision!==(allow?'allow':'deny')||p.include.length!==1||(p.exclude||[]).length||(p.require||[]).length||Object.keys(rule||{}).length!==1||(allow?rule?.email?.email!==r.email:!rule?.everyone))throw new Error('Política privada no confirmada');
+}
+export const stages=['tunnel','network','deny','allow','route'];
+export async function provisionStep(r,api){
+ if(!privateIP(r.ip)||!emailOK(r.email)||!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName))throw new Error('Configuración inválida');
+ const stage=stages.find(x=>!r[x+'Id']);
+ if(!stage)throw new Error('Ya preparado');
+ if(stage==='tunnel'){
+  const t=await api('POST','/cfd_tunnel',{name:r.networkName,config_src:'cloudflare'});
+  if(t.name!==r.networkName||t.config_src!=='cloudflare')throw new Error('Túnel no confirmado');
+  return {tunnelId:resource(t)};
+ }
+ if(stage==='network'){
+  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName,is_default_network:false});
+  if(n.name!==r.networkName||n.is_default_network!==false)throw new Error('Red no aislada');
+  return {networkId:resource(n),vnetId:n.id};
+ }
+ if(stage==='deny'||stage==='allow'){
+  const app=await api('POST','/access/apps',appBody(r,stage==='allow'));return {[stage+'Id']:resource(app)};
+ }
+ // Read back both exact policies before creating any route. If verification fails, no route.
+ for(const allow of [false,true]){
+  const id=allow?r.allowId:r.denyId;
+  const app=await api('GET','/access/apps/'+id);
+  const policies=await api('GET','/access/apps/'+id+'/policies');
+  verifyApp(app,policies,r,allow);
+ }
+ const rt=await api('POST','/teamnet/routes',{network:r.ip+'/32',tunnel_id:r.tunnelId,virtual_network_id:r.vnetId,comment:r.networkName});
+ if(rt.network!==r.ip+'/32'||rt.tunnel_id!==r.tunnelId||rt.virtual_network_id!==r.vnetId)throw new Error('Ruta no confirmada');
+ return {routeId:resource(rt)};
+}
+export async function connectorToken(r,api,ip){
+ if(r?.state!=='ready'||ip!==r.ip||!uuid(r.tunnelId)||!uuid(r.routeId))throw new Error('Ruta privada pendiente');
+ const route=await api('GET','/teamnet/routes/'+r.routeId);
+ if(route.deleted_at||route.network!==r.ip+'/32'||route.virtual_network_id!==r.vnetId||route.tunnel_id!==r.tunnelId)throw new Error('Ruta ya no válida');
+ const token=await api('GET','/cfd_tunnel/'+r.tunnelId+'/token');
+ if(typeof token!=='string'||!/^eyJ[A-Za-z0-9+/=_-]{30,2048}$/.test(token))throw new Error('Token inválido');
+ return token;
+}

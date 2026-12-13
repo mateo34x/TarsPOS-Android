@@ -78,7 +78,16 @@ echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'
 cat "$keyfile";printf '\n'
 read -r -p '¿Deseas copiar la clave al portapapeles local? [s/N] ' copy
 if [[ "$copy" == s || "$copy" == S ]];then termux-clipboard-set < "$keyfile" || echo 'No se pudo copiar; usa la clave mostrada.';fi
-step '6/7 Acceso privado y verificación final'
+step '6/7 Activación y supervisión TARS Central'
+while ! bash "$here/../../central/install-agent.sh" 9>&-;do
+ echo 'Central INCOMPLETO. El POS, WhatsApp y credenciales locales se conservan.'
+ read -r -p '¿Reintentar la activación o comprobación ahora? [S/n] ' retry
+ if [[ "$retry" == n || "$retry" == N ]];then
+  echo 'Instalación comercial incompleta: Central pendiente.' >&2
+  exit 1
+ fi
+done
+step '7/7 Acceso privado y verificación final'
 iphone=s
 if [[ ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
  read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
@@ -98,15 +107,6 @@ if [[ "$iphone" != n && "$iphone" != N ]];then
 else
  echo 'RESULTADO: Android local; acceso remoto omitido expresamente.'
 fi
-step '7/7 Activación y supervisión TARS Central'
-while ! bash "$here/../../central/install-agent.sh" 9>&-;do
- echo 'Central INCOMPLETO. El POS, WhatsApp y credenciales locales se conservan.'
- read -r -p '¿Reintentar la activación o comprobación ahora? [S/n] ' retry
- if [[ "$retry" == n || "$retry" == N ]];then
-  echo 'Instalación comercial incompleta: Central pendiente.' >&2
-  exit 1
- fi
-done
 echo 'INSTALACIÓN COMERCIAL: Central recibió una señal autenticada; servicios locales habilitados.'
 echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
 echo 'El bot está desactivado hasta que lo habilites. Valida impresora, WhatsApp y reinicio físico antes de pedidos reales.'

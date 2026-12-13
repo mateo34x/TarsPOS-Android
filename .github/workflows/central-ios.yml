@@ -34,14 +34,14 @@ jobs:
           cp -R "$RUNNER_TEMP/central-build/Build/Products/Release-iphoneos/TarsCentral.app" "$RUNNER_TEMP/central-package/Payload/"
           app="$RUNNER_TEMP/central-package/Payload/TarsCentral.app"
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.central.admin
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 0.0.4
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 0.0.5
           test "$(lipo -archs "$app/TarsCentral")" = arm64
           if codesign -dv "$app/TarsCentral" 2>/dev/null; then codesign --remove-signature "$app/TarsCentral"; fi
-          (cd "$RUNNER_TEMP/central-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Central-0.0.4-unsigned.ipa" Payload)
-          unzip -tq out/TARS-Central-0.0.4-unsigned.ipa
+          (cd "$RUNNER_TEMP/central-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Central-0.0.5-unsigned.ipa" Payload)
+          unzip -tq out/TARS-Central-0.0.5-unsigned.ipa
           (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: TARS-Central-iOS-0.0.4
+          name: TARS-Central-iOS-0.0.5
           path: out/
           if-no-files-found: error
