@@ -21,7 +21,7 @@ jobs:
           node --check server/installer/control.cjs
           bash -n server/installer/control-service.sh
           bash -n server/installer/upgrade.sh
-          node --test server/installer/test.cjs
+          node --test server/installer/test.cjs server/installer/readiness-test.cjs
           bash server/installer/upgrade-test.sh
           bash server/installer/runtime-check.sh
       - name: Compile USB printer helper (Linux ABI smoke test)

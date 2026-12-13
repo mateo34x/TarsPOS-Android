@@ -27,7 +27,7 @@ jobs:
           bash -n server/installer/setup-all.sh
           bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs
-          node --test server/installer/test.cjs
+          node --test server/installer/test.cjs server/installer/readiness-test.cjs
           bash server/installer/upgrade-test.sh
   build:
     needs: termux
