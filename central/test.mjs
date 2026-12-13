@@ -1,0 +1,38 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {once} from 'node:events';
+import {createCentral} from './server.mjs';
+test('activation, heartbeat, isolation, local consent, restart and revocation',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'central-')),key='a'.repeat(64);
+ const server=createCentral({dir,adminKey:key,port:0});
+ await once(server,'listening');
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port;
+ async function req(route,k,body){const r=await fetch(origin+route,{method:body===undefined?'GET':'POST',headers:{...(k?{Authorization:'Bearer '+k}:{}),'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,data:await r.json()};}
+ assert.equal((await req('/v1/businesses')).status,401);
+ const a=(await req('/v1/businesses',key,{name:'A negocio'})).data,b=(await req('/v1/businesses',key,{name:'B negocio'})).data;
+ const aa=(await req('/v1/enroll',null,{code:a.code})).data,bb=(await req('/v1/enroll',null,{code:b.code})).data;
+ assert.equal((await req('/v1/enroll',null,{code:a.code})).status,401);
+ assert.equal((await req('/v1/businesses',aa.key)).status,401);
+ const route='/v1/businesses/'+aa.id;
+ await req('/v1/agent/poll',aa.key,{server:'running',api:true,remoteRestart:false,privateChat:'never store'});
+ assert.equal((await req(route+'/restart',key,{})).status,409);
+ await req('/v1/agent/poll',aa.key,{server:'running',api:true,remoteRestart:true});
+ assert.equal((await req(route+'/restart',key,{})).status,202);
+ assert.equal((await req('/v1/agent/poll',bb.key,{remoteRestart:true})).data.job,null);
+ const job=(await req('/v1/agent/poll',aa.key,{remoteRestart:true})).data.job;
+ assert.equal(job.action,'restart');
+ assert.equal((await req('/v1/agent/result',bb.key,{id:job.id,state:'done'})).status,409);
+ assert.equal((await req('/v1/agent/poll',aa.key,{remoteRestart:true})).data.job,null);
+ assert.equal((await req('/v1/agent/result',aa.key,{id:job.id,state:'done'})).status,200);
+ const list=(await req('/v1/businesses',key)).data.businesses;
+ assert.equal(list.length,2);assert.equal(list[0].online,true);
+ const state=fs.readFileSync(path.join(dir,'state.json'),'utf8');
+ for(const secret of [aa.key,bb.key,a.code,b.code,'never store'])assert.ok(!state.includes(secret));
+ assert.equal((await req(route+'/revoke',key,{})).status,200);
+ assert.equal((await req('/v1/agent/poll',aa.key,{})).status,401);
+ assert.equal((await req('/v1/agent/poll',bb.key,{})).status,200);
+});

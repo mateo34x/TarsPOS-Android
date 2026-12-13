@@ -1,0 +1,68 @@
+// Pure API state transitions; executed inside a synchronous SQLite transaction.
+export const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)^b.charCodeAt(i)),0)===0;
+const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
+const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
+export const initial=()=>({businesses:[],jobs:[],audit:[]});
+export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now}){
+ const response=(status,data,changed=false)=>({status,data,changed});
+ const fail=(status,error)=>response(status,{error});
+ const admin=equal(authHash,adminHash);
+ const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
+ const online=b=>!!b.lastSeen&&now-b.lastSeen<180000&&!b.revoked;
+ const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null});
+ const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
+ const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
+ if(route==='/v1/enroll'&&method==='POST'){
+  const b=db.businesses.find(x=>!x.revoked&&!x.agentHash&&x.activationExpires>now&&equal(x.activationHash,codeHash));
+  if(!b)return fail(401,'Activación inválida o vencida');
+  b.agentHash=newHash;delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');return response(200,{id:b.id,key:newToken},true);
+ }
+ if(route==='/v1/agent/poll'&&method==='POST'&&agent){
+  // Per-agent pacing prevents unnecessary writes; normal agent reports every 60 s.
+  if(agent.lastSeen&&now-agent.lastSeen<30000)return fail(429,'Espera antes de volver a consultar');
+  agent.lastSeen=now;agent.health=health(body);
+  const jobs=db.jobs.filter(j=>j.business===agent.id);expire(jobs);
+  let j=jobs.find(j=>j.state==='queued');
+  if(j&&!agent.health.remoteRestart){j.state='denied';audit(agent.id,'restart_denied');j=null;}
+  if(j){j.state='leased';j.expires=now+120000;audit(agent.id,'restart_leased');}
+  return response(200,{job:j?{id:j.id,action:'restart'}:null},true);
+ }
+ if(route==='/v1/agent/result'&&method==='POST'&&agent){
+  const j=db.jobs.find(x=>x.business===agent.id&&x.id===body.id);
+  if(!j||!['leased','uncertain'].includes(j.state)||!['done','failed','denied','uncertain'].includes(body.state))return fail(409,'Resultado no válido');
+  j.state=body.state;audit(agent.id,'restart_'+j.state);return response(200,{ok:true},true);
+ }
+ if(!admin)return fail(401,'Acceso no autorizado');
+ if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view)});
+ if(route==='/v1/businesses'&&method==='POST'){
+  const name=typeof body.name==='string'?body.name.trim():'';
+  if(name.length<2||name.length>80||/[\x00-\x1f]/.test(name))return fail(400,'Nombre inválido');
+  if(db.businesses.filter(b=>!b.revoked).length>=40||db.businesses.length>=100)return fail(409,'Límite piloto Free alcanzado');
+  const b={id:newId,name,created:now,activationHash:newHash,activationExpires:now+86400000};
+  db.businesses.push(b);audit(b.id,'registered');return response(201,{business:view(b),code:newToken},true);
+ }
+ const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(restart|revoke|activation|events)$/);
+ if(!m)return fail(404,'Ruta no disponible');
+ const b=db.businesses.find(x=>x.id===m[1]);if(!b)return fail(404,'Negocio no encontrado');
+ const op=m[2],jobs=db.jobs.filter(j=>j.business===b.id);
+ if(op==='events'&&method==='GET')return response(200,{events:db.audit.filter(x=>x.business===b.id).slice(-50),jobs:jobs.slice(-20)});
+ if(method!=='POST'||op==='events')return fail(405,'Método inválido');
+ if(op==='activation'){
+  if(b.revoked||b.agentHash)return fail(409,'Negocio vinculado o revocado');
+  b.activationHash=newHash;b.activationExpires=now+86400000;audit(b.id,'activation_rotated');return response(200,{code:newToken},true);
+ }
+ if(op==='revoke'){
+  b.revoked=true;delete b.agentHash;delete b.activationHash;delete b.activationExpires;
+  for(const j of jobs)if(j.state==='queued')j.state='denied';
+  audit(b.id,'revoked');return response(200,{ok:true},true);
+ }
+ if(b.revoked||!b.agentHash||!online(b)||!b.health?.remoteRestart)return fail(409,'Requiere agente en línea y permiso local');
+ // Expired leased jobs are uncertain, and may not be reissued blindly.
+ expire(jobs);
+ if(jobs.some(j=>['queued','leased','uncertain'].includes(j.state)))return response(409,{error:'Operación pendiente o incierta; revisar localmente'},true);
+ db.jobs=db.jobs.filter(j=>!['done','failed','denied','expired'].includes(j.state)||now-j.created<604800000);
+ if(db.jobs.length>=500)return fail(409,'Límite de operaciones alcanzado');
+ const j={id:newId,business:b.id,action:'restart',state:'queued',created:now,expires:now+120000};
+ db.jobs.push(j);audit(b.id,'restart_requested');return response(202,{job:j},true);
+}

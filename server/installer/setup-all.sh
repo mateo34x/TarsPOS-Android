@@ -100,3 +100,16 @@ else
 fi
 echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
 echo 'El bot está desactivado hasta que lo habilites. Valida impresora y WhatsApp antes de pedidos reales.'
+
+step 'Activación TARS Central (opcional)'
+if [[ -f "$HOME/.tars-central-agent/config.json" ]];then
+ bash "$here/../../central/install-agent.sh" 9>&- || { echo 'Agente pendiente; POS local conservado.';exit 1; }
+else
+ read -r -p '¿Vincular este negocio a TARS Central? [s/N] ' central
+ if [[ "$central" == s || "$central" == S ]];then
+  while ! bash "$here/../../central/install-agent.sh" 9>&-;do
+   read -r -p 'Activación incompleta. ¿Reintentar ahora? [S/n] ' retry
+   [[ "$retry" != n && "$retry" != N ]] || exit 1
+  done
+ fi
+fi

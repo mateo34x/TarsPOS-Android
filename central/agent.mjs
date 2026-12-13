@@ -1,0 +1,45 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+const exec=promisify(execFile);
+const home=os.homedir(),dir=path.join(home,'.tars-central-agent'),file=path.join(dir,'config.json'),root=path.join(home,'.tars-pos-installer');
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const secureOrigin=v=>{const u=new URL(v);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Se requiere origen HTTPS sin ruta.');return u.origin;};
+const write=(p,v)=>{const temp=p+'.tmp';fs.writeFileSync(temp,JSON.stringify(v),{mode:0o600});fs.chmodSync(temp,0o600);fs.renameSync(temp,p);};
+async function post(origin,route,data,key){const r=await fetch(origin+route,{method:'POST',headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify(data),signal:AbortSignal.timeout(10000),redirect:'error'});if(!r.ok)throw Error('Central HTTP '+r.status);return r.json();}
+fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);
+if(process.argv[2]==='enroll'){
+ if(fs.existsSync(file))throw Error('Agente ya vinculado; no se sobrescribe.');
+ const origin=secureOrigin(process.argv[3]);
+ let code='';for await(const c of process.stdin)code+=c;
+ const r=await post(origin,'/v1/enroll',{code:code.trim()});if(!/^[a-f0-9]{64}$/.test(r.key))throw Error('Respuesta inválida');
+ write(file,{origin,id:r.id,key:r.key});console.log('Agente vinculado. Permiso de reinicio desactivado por defecto.');process.exit(0);
+}
+const cfg=JSON.parse(fs.readFileSync(file)),origin=secureOrigin(cfg.origin);
+const support=()=>fs.existsSync(path.join(dir,'allow-restart'));
+const localKey=()=>fs.readFileSync(path.join(root,'.setup-android-key'),'utf8');
+async function local(method='GET'){
+ const r=await fetch('http://127.0.0.1:8766/api/server-control',{method,headers:{Authorization:'Bearer '+localKey(),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({action:'restart'})}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('Supervisor no disponible');return r.json();
+}
+async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.3'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.3'};}}
+const journal=path.join(dir,'last-job.json');
+async function runJob(j){
+ if(!j||j.action!=='restart'||!/^[a-f0-9-]{36}$/.test(j.id))return;
+ let last;try{last=JSON.parse(fs.readFileSync(journal));}catch{}
+ let state='uncertain';
+ if(last?.id===j.id){state=last.state==='started'?'uncertain':last.state;}
+ else{
+  write(journal,{id:j.id,state:'started'});
+  if(!support())state='denied';
+  else try{
+   const before=await local();if(before.job?.state==='running')state='denied';
+   else if(!support())state='denied';
+   else{await local('POST');for(let i=0;i<50;i++){await pause(2000);const s=await local();if(s.job?.action==='restart'&&s.job.state==='done'){state=s.api?'done':'uncertain';break;}if(s.job?.action==='restart'&&s.job.state==='error'){state='failed';break;}}}
+  }catch{state='uncertain';}
+  write(journal,{id:j.id,state});
+ }
+ await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
+}
+for(;;){try{const r=await post(origin,'/v1/agent/poll',await health(),cfg.key);if(r.job)await runJob(r.job);}catch{console.error('Central no disponible; se conserva el POS local.');}await pause(60000+Math.floor(Math.random()*5000));}

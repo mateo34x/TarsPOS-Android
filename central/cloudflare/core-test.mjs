@@ -1,0 +1,28 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {initial,transition} from './core.mjs';
+test('free backend activation, tenant isolation, throttling and consent',()=>{
+ const db=initial(),adminHash='a'.repeat(64),one='b'.repeat(64),two='c'.repeat(64),a='d'.repeat(64),b='e'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const x=req('/v1/businesses',adminHash,{name:'Uno'},{newHash:one,newToken:one}).data;
+ const y=req('/v1/businesses',adminHash,{name:'Dos'},{newHash:two,newToken:two}).data;
+ const enroll=(codeHash,newHash)=>req('/v1/enroll',null,{}, {codeHash,newHash,newToken:newHash});
+ assert.equal(enroll(one,a).status,200);assert.equal(enroll(one,a).status,401);assert.equal(enroll(two,b).status,200);
+ assert.equal(req('/v1/businesses',a,{}, {method:'GET'}).status,401);
+ const route='/v1/businesses/'+x.business.id;
+ assert.equal(req('/v1/agent/poll',a,{api:true,remoteRestart:false,private:'secret'}).status,200);
+ assert.equal(req(route+'/restart',adminHash).status,409);
+ assert.equal(req('/v1/agent/poll',a,{remoteRestart:true}).status,429);
+ now+=61000;req('/v1/agent/poll',a,{remoteRestart:true});
+ assert.equal(req(route+'/restart',adminHash).status,202);
+ assert.equal(req('/v1/agent/poll',b,{remoteRestart:true}).data.job,null);
+ now+=61000;const job=req('/v1/agent/poll',a,{remoteRestart:true}).data.job;
+ assert.ok(job);assert.equal(req('/v1/agent/result',b,{id:job.id,state:'done'}).status,409);
+ assert.equal(req('/v1/agent/result',a,{id:job.id,state:'done'}).status,200);
+ assert.ok(!JSON.stringify(db).includes('secret'));
+ assert.equal(req(route+'/revoke',adminHash).status,200);
+ now+=61000;assert.equal(req('/v1/agent/poll',a,{}).status,401);
+ assert.equal(req('/v1/agent/poll',b,{}).status,200);
+ assert.equal(req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses.length,2);
+});
