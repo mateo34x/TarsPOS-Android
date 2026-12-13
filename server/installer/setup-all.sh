@@ -6,6 +6,7 @@ root="$HOME/.tars-pos-installer"
 prefix="${PREFIX:?Termux requerido}"
 export SVDIR="$prefix/var/service"
 name=tars-installer-pos
+source "$here/supervisor-ready.sh"
 step(){ printf '\n=== %s ===\n' "$*"; }
 run(){ bash "$here/install.sh" "$@"; }
 [[ -t 0 ]] || { echo 'Abre una terminal interactiva de Termux.';exit 1; }
@@ -54,10 +55,8 @@ if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi
 if [[ ! -f "$root/control.cjs" ]];then echo 'Instalación R2 existente: ejecuta install.sh upgrade para conservar todo.';exit 1;fi
 run control 9>&-
-# Source in a child shell without inherited nounset/errexit; runit may already be up.
-bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 9>&- || true
-for i in $(seq 1 25);do if sv status "$name" >/dev/null 2>&1;then break;fi;sleep 1;done
-run start
+termux-wake-lock
+tars_start_service "$name" || { echo 'Inicio POS no confirmado; instalación incompleta.' >&2;exit 1; }
 step '5/6 Clave Android y comprobación'
 # Keep local bootstrap key private for resumable setup; never send to external services.
 keyfile="$root/.setup-android-key"
@@ -72,19 +71,32 @@ if ! node "$here/wait-ready.cjs" "$root";then
  exit 1
 fi
 if [[ ! -f "$HOME/.termux/boot/tars-installer" ]];then run boot;fi
+[[ -x "$HOME/.termux/boot/tars-installer" ]] || { echo "Hook Termux:Boot inválido." >&2;exit 1; }
+tars_enable_service "$name" || { echo "Arranque POS no confirmado." >&2;exit 1; }
+tars_enable_service tars-installer-control || { echo "Arranque supervisor no confirmado." >&2;exit 1; }
 echo 'En la APK: IP 127.0.0.1 y clave individual (no compartir):'
 cat "$keyfile";printf '\n'
 read -r -p '¿Deseas copiar la clave al portapapeles local? [s/N] ' copy
 if [[ "$copy" == s || "$copy" == S ]];then termux-clipboard-set < "$keyfile" || echo 'No se pudo copiar; usa la clave mostrada.';fi
-step '6/6 Configuración de iPhone'
+step '6/6 Acceso privado y verificación final'
 iphone=s
 if [[ ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
- read -r -p '¿Configurar iPhone ahora? [S/n] ' iphone
+ read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
 fi
 if [[ "$iphone" != n && "$iphone" != N ]];then
- bash "$here/setup-remote.sh"
+ while ! bash "$here/setup-remote.sh" --remote;do
+  echo 'Acceso remoto INCOMPLETO. Se conservan POS, WhatsApp, certificado y claves.'
+  echo 'Revisa Wi-Fi, Internet y que el túnel del negocio esté autorizado.'
+  read -r -p '¿Reintentar ahora sin salir del instalador? [S/n] ' retry
+  if [[ "$retry" == n || "$retry" == N ]];then
+   echo 'Instalación local operativa; acceso remoto pendiente.' >&2
+   exit 1
+  fi
+ done
+ echo 'RESULTADO: POS, HTTPS autenticado y Cloudflare conectado al borde.'
+ echo 'Falta verificar WARP desde otra red y arranque tras reinicio físico.'
 else
- echo 'Instalación Android solamente. Para añadir iPhone ejecuta setup-remote.sh.'
+ echo 'RESULTADO: Android local; acceso remoto omitido expresamente.'
 fi
-echo 'TARS POS preparado y servidor iniciado. Completa Ajustes > Configuración del negocio y crea el catálogo en Productos. El bot está desactivado hasta que lo habilites.'
-echo 'Prueba impresora, recepción de WhatsApp y reinicio antes de usar pedidos reales. Para reanudar ejecuta el mismo comando all.'
+echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
+echo 'El bot está desactivado hasta que lo habilites. Valida impresora y WhatsApp antes de pedidos reales.'

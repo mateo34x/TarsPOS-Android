@@ -22,22 +22,9 @@ wait_code(){
  done
  return 1
 }
-# runsvdir discovers newly installed links asynchronously; wait before sv start.
-start_supervised(){
- local name="$1"
- if ! sv status "$name" >/dev/null 2>&1; then
-  # Do not let the service manager inherit installer locks.
-  bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 8>&- 9>&- || true
- fi
- for i in $(seq 1 40); do
-  if [[ -p "$SVDIR/$name/supervise/ok" ]] && sv status "$name" >/dev/null 2>&1; then
-   sv -w 20 start "$name" || fail "No se confirmó el inicio de $name; reanuda sin borrar datos."
-   return 0
-  fi
-  sleep 1
- done
- fail "Supervisor no detectó $name; abre una sesión nueva de Termux y repite la configuración remota."
-}
+source "$here/supervisor-ready.sh"
+mode="${1:---remote}"
+[[ "$mode" == --remote || "$mode" == --local ]] || fail "Modo inválido."
 echo 'Acceso iPhone: TLS, autenticación y conector privado. No se publican puertos WAN.'
 ip="$(node -e 'const a=(require("os").networkInterfaces().wlan0||[]).filter(x=>x.family==="IPv4"&&!x.internal);if(a.length===1)console.log(a[0].address)' 2>/dev/null || true)"
 if [[ -z "$ip" ]]; then
@@ -52,7 +39,7 @@ fi
 openssl x509 -in "$state/cert.pem" -noout -checkip "$ip" || fail 'La IP cambió: actualiza la ruta y rota el certificado de forma controlada; no se modifica la instalación.'
 openssl x509 -in "$state/cert.pem" -noout -checkend 86400 || fail 'Certificado vencido o próximo a vencer; requiere rotación.'
 cmp <(openssl x509 -in "$state/cert.pem" -pubkey -noout) <(openssl pkey -in "$state/key.pem" -pubout) || fail 'El certificado no coincide con su clave.'
-start_supervised tars-private-tls
+tars_start_service tars-private-tls || fail 'No se confirmó TLS.'
 url="https://$ip:8766"
 endpoint="$url/api/dashboard?mode=test"
 wait_code 401 --cacert "$state/cert.pem" "$endpoint" || fail 'TLS local no validado: se conservan los datos y la sesión.'
@@ -65,15 +52,9 @@ fi
 [[ "$(stat -c %a "$keyfile")" == 600 ]] || fail 'Permisos inseguros de la clave local.'
 pin="$(node "$here/remote-ready.cjs" "$root" "$state/cert.pem" "$ip")" || fail 'No se confirmó el dashboard comercial autenticado.'
 [[ "$pin" =~ ^[a-f0-9]{64}$ && "$pin" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] || fail 'Huella inválida.'
-sv-enable tars-private-tls
+tars_enable_service tars-private-tls || fail 'Arranque persistente TLS no confirmado.'
 echo 'HTTPS y autenticación TEST comprobados. TLS habilitado al arrancar Termux.'
-remote=s
-if [[ -s "$tokenfile" || -e "$SVDIR/tars-private-tunnel" || -L "$SVDIR/tars-private-tunnel" ]]; then
- remote=s
-else
- read -r -p '¿Habilitar acceso remoto privado? [S/n; n = solo Wi-Fi local] ' remote
-fi
-if [[ "$remote" != n && "$remote" != N ]]; then
+if [[ "$mode" == --remote ]]; then
  command -v cloudflared >/dev/null || fail 'Falta cloudflared; ejecuta el instalador completo.'
  mkdir -p -m 700 "$HOME/.tars-tunnel"
  if [[ ! -s "$tokenfile" ]]; then
@@ -87,10 +68,13 @@ if [[ "$remote" != n && "$remote" != N ]]; then
  fi
  [[ "$(stat -c %a "$tokenfile")" == 600 ]] || fail 'Permisos inseguros del token.'
  if [[ ! -e "$SVDIR/tars-private-tunnel" && ! -L "$SVDIR/tars-private-tunnel" ]]; then run tunnel; fi
- start_supervised tars-private-tunnel
+ tars_start_service tars-private-tunnel || fail 'No se confirmó el conector.'
  wait_code 200 http://127.0.0.1:20246/ready || { sv status tars-private-tunnel || true; fail 'Cloudflared no confirmó conexión al borde. Revisa el túnel y repite la instalación; no se regenera la clave ni se borra la sesión.'; }
- sv-enable tars-private-tunnel
+ tars_enable_service tars-private-tunnel || fail 'Arranque persistente del túnel no confirmado.'
  echo 'Conector conectado al borde y habilitado al arrancar Termux.'
+ wait_code 200 http://127.0.0.1:20246/ready || fail 'Se perdió el borde Cloudflare.'
+ checked_pin="$(node "$here/remote-ready.cjs" "$root" "$state/cert.pem" "$ip")" || fail 'Se perdió HTTPS autenticado.'
+ [[ "$checked_pin" == "$pin" ]] || fail 'El certificado cambió.'
  remote_status=EDGE_READY
  echo 'PENDIENTE: verificar identidad WARP, ruta privada y acceso real desde el iPhone usando datos móviles.'
 else

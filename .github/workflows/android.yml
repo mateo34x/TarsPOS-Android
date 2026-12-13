@@ -17,6 +17,9 @@ jobs:
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
           bash -n server/installer/setup-remote.sh
+          bash -n server/installer/supervisor-ready.sh
+          bash -n server/termux/install-private.sh
+          bash server/installer/supervisor-ready-test.sh
           node --test server/installer/remote-ready-test.cjs
           bash -n server/installer/delivery-setup.sh
           node --check server/installer/runtime.cjs

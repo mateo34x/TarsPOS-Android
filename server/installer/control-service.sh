@@ -24,7 +24,6 @@ if [[ ! -e "$SVDIR/$name" && ! -L "$SVDIR/$name" ]];then
  ln -sT "$dest" "$SVDIR/$name"
  fi
 fi
-bash -c 'source "$PREFIX/etc/profile.d/start-services.sh"' 9>&- || true
-for i in $(seq 1 25);do if sv status "$name" >/dev/null 2>&1;then break;fi;sleep 1;done
-sv-enable "$name"
-sv -w 15 start "$name"
+here="$(cd "$(dirname "$0")" && pwd -P)"
+source "$here/supervisor-ready.sh"
+tars_enable_service "$name"

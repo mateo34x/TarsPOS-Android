@@ -60,6 +60,7 @@ ln -sT "$dest" "$svc/$name"
 echo "Supervisor instalado y detenido: $name"
 if [[ "$mode" == tls ]]; then
   printf 'URL: https://%s:8766\n' "$ip"
-  printf 'Huella SHA-256 (copia directamente al iPhone): '
-  openssl x509 -in "$state/cert.pem" -outform DER | sha256sum | cut -d' ' -f1
+  pin="$(node -e 'const fs=require("node:fs"),{X509Certificate,createHash}=require("node:crypto");const cert=new X509Certificate(fs.readFileSync(process.argv[1]));if(!cert.checkIP(process.argv[2]))process.exit(1);console.log(createHash("sha256").update(cert.raw).digest("hex"))' "$state/cert.pem" "$ip")"
+  [[ "$pin" =~ ^[a-f0-9]{64}$ && "$pin" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] || { echo 'Huella TLS inválida.' >&2;exit 1; }
+  printf 'Huella SHA-256 (copia directamente al iPhone): %s\n' "$pin"
 fi
