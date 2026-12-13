@@ -41,7 +41,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  func endpoint(_ base:String,_ route:String)throws->URL { guard let c=URLComponents(string:base),c.scheme=="https",c.host != nil,c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,["","/"].contains(c.path),let u=URL(string:base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+route) else{throw CentralError.invalid};return u }
  func request<T:Decodable>(_ route:String,body:[String:String]?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
   let k=secret ?? key;guard k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
-  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
+  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=route.hasSuffix("/provision") ? 60:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }

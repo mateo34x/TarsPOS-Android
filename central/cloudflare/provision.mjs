@@ -58,6 +58,12 @@ export async function connectorToken(r,api,ip){
  if(r?.state!=='ready'||ip!==r.ip||!uuid(r.tunnelId)||!uuid(r.routeId))throw new Error('Ruta privada pendiente');
  const route=await api('GET','/teamnet/routes/'+r.routeId);
  if(route.deleted_at||route.network!==r.ip+'/32'||route.virtual_network_id!==r.vnetId||route.tunnel_id!==r.tunnelId)throw new Error('Ruta ya no válida');
+ // Recheck both policies before handing a connector credential to the agent.
+ for(const allow of [false,true]){
+  const id=allow?r.allowId:r.denyId;
+  if(!uuid(id))throw new Error('Política faltante');
+  verifyApp(await api('GET','/access/apps/'+id),await api('GET','/access/apps/'+id+'/policies'),r,allow);
+ }
  const token=await api('GET','/cfd_tunnel/'+r.tunnelId+'/token');
  if(typeof token!=='string'||!/^eyJ[A-Za-z0-9+/=_-]{30,2048}$/.test(token))throw new Error('Token inválido');
  return token;

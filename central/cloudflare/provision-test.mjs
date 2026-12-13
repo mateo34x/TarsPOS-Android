@@ -29,10 +29,19 @@ test('route is last, non-default network and exact deny/allow verified',async()=
  assert.equal(r.routeId,id(6));assert.equal(calls.at(-1)[2].network,'192.168.1.2/32');assert.equal(calls.at(-1)[2].virtual_network_id,id(3));
 });
 test('token only for own prepared route and exact IP',async()=>{
- const r={state:'ready',ip:'10.1.2.3',tunnelId:id(2),routeId:id(3),vnetId:id(4)};
- let calls=0;const api=async(m,p)=>{calls++;return p.endsWith('/token')?'eyJ'+'a'.repeat(60):{network:r.ip+'/32',tunnel_id:r.tunnelId,virtual_network_id:r.vnetId}};
+ const r={state:'ready',ip:'10.1.2.3',email:'owner@example.com',networkName:'tars-pos-'+id(1),tunnelId:id(2),routeId:id(3),vnetId:id(4),denyId:id(5),allowId:id(6)};
+ let calls=0,unsafe=false;
+ const api=async(m,p)=>{
+  calls++;
+  if(p.endsWith('/token'))return 'eyJ'+'a'.repeat(60);
+  if(p.startsWith('/teamnet/routes/'))return{network:r.ip+'/32',tunnel_id:r.tunnelId,virtual_network_id:r.vnetId};
+  const allow=p.includes(r.allowId);
+  if(p.endsWith('/policies'))return[{decision:allow?'allow':'deny',include:allow&&!unsafe?[{email:{email:r.email}}]:[{everyone:{}}]}];
+  return{name:r.networkName+(allow?'-pos':'-deny'),type:'self_hosted',allow_authenticate_via_warp:true,destinations:[{type:'private',cidr:r.ip+'/32',vnet_id:r.vnetId,...(allow?{port_range:'8766',l4_protocol:'tcp'}:{})}]};
+ };
  await assert.rejects(connectorToken(r,api,'10.1.2.4'));assert.equal(calls,0);
- assert.match(await connectorToken(r,api,r.ip),/^eyJ/);assert.equal(calls,2);
+ assert.match(await connectorToken(r,api,r.ip),/^eyJ/);assert.equal(calls,6);
+ unsafe=true;await assert.rejects(connectorToken(r,api,r.ip));
  await assert.rejects(connectorToken({...r,state:'disabled'},api,r.ip));
 });
 test('provider secret is sent only to exact Cloudflare origin and redirects prohibited',async()=>{
