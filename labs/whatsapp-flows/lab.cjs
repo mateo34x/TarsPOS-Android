@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 const readline=require('node:readline/promises');
-const {validNumber,validFlow,makeProbe,nodes,normalizeJid,parseReply}=require('./protocol.cjs');
+const {validNumber,validFlow,makeProbe,nodes,normalizeJid,parseReply,diagnostic}=require('./protocol.cjs');
 process.umask(0o077);
 const rl=readline.createInterface({input:process.stdin,output:process.stdout});
 const ask=async text=>(await rl.question(text)).trim();
@@ -32,7 +32,8 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const {state,saveCreds}=await lib.useMultiFileAuthState(dir);
  const logger=pino({level:'silent'});
- let pairing=false,dispatched=false,allowed=[],reconnects=0;
+ let pairing=false,dispatched=false,allowed=[],reconnects=0,diagnostics=0;
+ rl.close();
  async function connect(){
   const current=lib.default({auth:{creds:state.creds,keys:lib.makeCacheableSignalKeyStore(state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,syncFullHistory:false,markOnlineOnConnect:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,getMessage:async()=>undefined});
   sock=current;
@@ -55,9 +56,13 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
    const jid=normalizeJid(target.jid);
    if(jid!==(recipient+'@s.whatsapp.net')&&!jid.endsWith('@lid'))return finish(1,'Destino inesperado; no se envió nada.');
    allowed=[jid,recipient+'@s.whatsapp.net',normalizeJid(target.lid)].filter(Boolean);
+   // Resolve the known recipient's LID through the library's own mapping, if available.
+   try{const lid=await current.signalRepository?.lidMapping?.getLIDForPN?.(recipient+'@s.whatsapp.net');if(typeof lid==='string'&&lid.endsWith('@lid'))allowed.push(normalizeJid(lid));}catch{}
+   allowed=[...new Set(allowed)];
    if(allowed.includes(own)||allowed.includes(normalizeJid(current.user?.lid)))return finish(1,'Emisor y receptor deben ser distintos.');
    dispatched=true;
    const packet=lib.generateWAMessageFromContent(jid,probe.message,{userJid:current.user.id});
+   probe.messageId=packet.key.id;
    await current.relayMessage(jid,packet.message,{messageId:packet.key.id,additionalNodes:nodes(probe.kind)});
    console.log('Paquete enviado al receptor de prueba. Esto NO confirma que el formulario o botón se haya mostrado.');
    console.log('Abre WhatsApp móvil en el receptor y pulsa el botón. Usa dirección y barrio ficticios si aparece el formulario.');
@@ -66,9 +71,13 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
   current.ev.on('messages.upsert',({type,messages})=>{
    if(done||!dispatched||type!=='notify'||sock!==current)return;
    for(const m of messages||[]){
+    if(m?.key?.fromMe)continue;
+    const info=diagnostic(m,probe,allowed);
+    if((info.recipient||info.tokenMatched||info.quotedCurrent)&&diagnostics++<12)console.log('DIAGNÓSTICO (sin números ni contenido): '+JSON.stringify(info));
     const answer=parseReply(m,probe,allowed);
     if(!answer)continue;
-    if(answer.kind==='buttons')return finish(0,'ÉXITO: respuesta nativa del botón recibida.');
+    if(answer.kind==='quoted-text')return finish(0,'ÉXITO PARCIAL: texto citado recibido y asociado a esta prueba. No se confirmó un token interactivo nativo.');
+    if(answer.kind==='buttons')return finish(0,'ÉXITO: respuesta nativa del botón recibida'+(answer.format?' (formato alternativo)':'')+'.');
     return finish(0,'ÉXITO: respuesta de formulario recibida con dirección y barrio válidos (datos no guardados ni impresos).');
    }
   });

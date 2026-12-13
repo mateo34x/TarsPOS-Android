@@ -22,9 +22,14 @@ function extract(content){
  }
  return m;
 }
+function isRecipient(m,allowed){return !!m?.key&&!m.key.fromMe&&allowed.some(j=>[m.key.remoteJid,m.key.remoteJidAlt].map(normalizeJid).includes(j));}
 function parseReply(m,probe,allowed){
- if(!m?.key||m.key.fromMe||!allowed.some(j=>[m.key.remoteJid,m.key.remoteJidAlt].map(normalizeJid).includes(j)))return null;
+ if(!isRecipient(m,allowed))return null;
  const c=extract(m.message);
+ if(probe.kind==='buttons'){
+  if(c.buttonsResponseMessage?.selectedButtonId===probe.token||c.templateButtonReplyMessage?.selectedId===probe.token||c.listResponseMessage?.singleSelectReply?.selectedRowId===probe.token)return {kind:'buttons',format:'legacy'};
+  if(probe.messageId&&c.extendedTextMessage?.contextInfo?.stanzaId===probe.messageId&&c.extendedTextMessage.text?.trim()==='Probar botón')return {kind:'quoted-text'};
+ }
  const response=c.interactiveResponseMessage;
  let data;
  const raw=response?.nativeFlowResponseMessage?.paramsJson;
@@ -34,4 +39,7 @@ function parseReply(m,probe,allowed){
  if(data.flow_token!==probe.token||!safeText(data.address,5,240)||!safeText(data.neighborhood,2,100))return null;
  return {kind:'flow',address:data.address.trim(),neighborhood:data.neighborhood.trim()};
 }
-module.exports={validNumber,validFlow,makeProbe,nodes,normalizeJid,parseReply};
+function diagnostic(m,probe,allowed){const c=extract(m?.message);const r=c.interactiveResponseMessage;let obj;try{const raw=r?.nativeFlowResponseMessage?.paramsJson;if(typeof raw==='string'&&raw.length<=4096)obj=JSON.parse(raw);}catch{}
+ const types=['interactiveResponseMessage','buttonsResponseMessage','templateButtonReplyMessage','listResponseMessage','extendedTextMessage','conversation'].filter(k=>c[k]!=null);
+ return {types,recipient:isRecipient(m,allowed),addressing:[m?.key?.remoteJid,m?.key?.remoteJidAlt].filter(Boolean).map(x=>x.split('@').at(-1)),fromMe:!!m?.key?.fromMe,tokenMatched:obj?.id===probe.token||obj?.flow_token===probe.token,quotedCurrent:!!probe.messageId&&[r?.contextInfo?.stanzaId,c.extendedTextMessage?.contextInfo?.stanzaId,c.buttonsResponseMessage?.contextInfo?.stanzaId].includes(probe.messageId),parameterFields:['id','flow_token','address','neighborhood'].filter(k=>obj&&Object.hasOwn(obj,k))};}
+module.exports={validNumber,validFlow,makeProbe,nodes,normalizeJid,parseReply,diagnostic};

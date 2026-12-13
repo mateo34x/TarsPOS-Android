@@ -19,3 +19,15 @@ test('formulario: exige Flow propio, token y dos campos válidos',()=>{
  const m=response(valid);m.key.fromMe=true;a.equal(p.parseReply(m,probe,[jid]),null);
  const schema=require('./address-flow.json');a.equal(schema.screens[0].id,'DELIVERY');a.equal(schema.screens[0].terminal,true);
 });
+
+test('respuestas alternativas y cita vinculada a la prueba',()=>{
+ const probe=p.makeProbe('buttons');probe.messageId='test-message';
+ const msg={key:{remoteJid:'999@lid',remoteJidAlt:jid,fromMe:false},message:{buttonsResponseMessage:{selectedButtonId:probe.token}}};
+ a.deepEqual(p.parseReply(msg,probe,[jid]),{kind:'buttons',format:'legacy'});
+ msg.message={extendedTextMessage:{text:'Probar botón',contextInfo:{stanzaId:'test-message'}}};
+ a.deepEqual(p.parseReply(msg,probe,[jid]),{kind:'quoted-text'});
+ a.equal(p.diagnostic(msg,probe,[jid]).quotedCurrent,true);
+ msg.message.extendedTextMessage.contextInfo.stanzaId='old';a.equal(p.parseReply(msg,probe,[jid]),null);
+ msg.message={conversation:'Probar botón'};a.equal(p.parseReply(msg,probe,[jid]),null);
+ msg.message={extendedTextMessage:{text:'Probar botón',contextInfo:{stanzaId:'test-message'}}};delete msg.key.remoteJidAlt;a.equal(p.parseReply(msg,probe,[jid]),null);
+});
