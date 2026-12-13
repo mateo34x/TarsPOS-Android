@@ -59,3 +59,19 @@ test('ubicación fija: valida destinatario, coordenadas y cita; no devuelve dato
  delete m.message.locationMessage.contextInfo;m.message.locationMessage.degreesLatitude=91;a.equal(p.parseReply(m,probe,[jid]),null);
  m.message={liveLocationMessage:{degreesLatitude:4.4,degreesLongitude:-75.2}};a.equal(p.parseReply(m,probe,[jid]),null);
 });
+
+test('V5 traditional list and minimal location, structured text clearly separate from Flow',()=>{
+ const list=p.makeProbe('list_legacy');list.messageId='old-list';
+ a.equal(list.message.listMessage.listType,1);a.deepEqual(p.nodes('list_legacy'),[]);
+ a.equal(list.message.listMessage.sections[0].rows[1].rowId,list.choices[1].id);
+ const m={key:{remoteJid:jid,fromMe:false},message:{listResponseMessage:{singleSelectReply:{selectedRowId:list.choices[1].id},contextInfo:{stanzaId:list.messageId}}}};
+ a.equal(p.parseReply(m,list,[jid]).value,'nails');
+ m.message.listResponseMessage.contextInfo.stanzaId='stale';a.equal(p.parseReply(m,list,[jid]),null);
+ const loc=p.makeProbe('location_minimal');a.deepEqual(JSON.parse(loc.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson),{});
+ a.equal(p.parseReply({key:{remoteJid:jid,fromMe:false},message:{locationMessage:{degreesLatitude:1,degreesLongitude:2}}},loc,[jid]).kind,'location');
+ const address=p.makeProbe('address_text');address.messageId='address';
+ const text={key:{remoteJid:jid,fromMe:false},message:{conversation:'Dirección: Calle ficticia 5\nBarrio: Centro ficticio'}};
+ a.deepEqual(p.parseReply(text,address,[jid]),{kind:'address-text'});
+ a.equal(p.parseReply({...text,message:{conversation:'Dirección: Calle ficticia 5'}},address,[jid]),null);
+ a.equal(p.parseReply(text,p.makeProbe('flow','1234567890'),[jid]),null);
+});

@@ -45,3 +45,20 @@ test('V4 acuses solo de mensaje propio vigente y destinatario autorizado; estado
  a.equal(seq.receive(msg({locationMessage:{degreesLatitude:4.4,degreesLongitude:-75.2}}),[jid]).result.status,'ok');
  p=arm(seq);a.equal(seq.receive(msg(choice(p)),[jid]).result.status,'ok');a.equal(seq.next(),null);
 });
+
+test('V5 compares variants, separates alternative text from native Flow and retains no customer data',()=>{
+ const {V5_STAGES}=require('./sequence.cjs');
+ const seq=createSequence({stages:[...V5_STAGES,'flow'],flowId:'1234567890',clock:()=>now});
+ a.equal(seq.total,9);
+ for(const kind of V5_STAGES){
+  const p=arm(seq);a.equal(p.kind,kind);
+  if(kind==='address_text'){
+   const res=seq.receive(msg({conversation:'Dirección: Calle ficticia 5\nBarrio: Centro ficticio'}),[jid]);
+   a.equal(res.result.status,'ok');a.match(res.result.detail,/no es un Flow/);
+  }else seq.complete('omitted','Prueba no visible');
+ }
+ const flow=arm(seq);a.equal(flow.kind,'flow');
+ const r=seq.receive(msg({interactiveResponseMessage:{nativeFlowResponseMessage:{paramsJson:JSON.stringify({flow_token:flow.token,address:'Calle ficticia 5',neighborhood:'Centro ficticio'})}}}),[jid]);
+ a.equal(r.result.status,'ok');a.equal(seq.next(),null);
+ a.ok(!JSON.stringify(seq.results()).includes('Calle ficticia'));
+});

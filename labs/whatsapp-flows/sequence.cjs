@@ -2,7 +2,8 @@
 const {makeProbe,parseReply,diagnostic,normalizeJid,validFlow}=require('./protocol.cjs');
 const DEFAULT_STAGES=['delivery','list','location','payment','confirmation'];
 const V4_STAGES=['list','list_buttons','location','location_text','confirmation'];
-const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_text:'Ubicación mediante adjunto',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
+const V5_STAGES=['list','list_legacy','list_buttons','location','location_minimal','location_text','address_text','confirmation'];
+const names={buttons:'Botón simple',delivery:'Recogida o domicilio',list:'Lista desplegable original',list_legacy:'Lista tradicional listMessage',list_buttons:'Productos con tres botones',location:'Solicitar ubicación nativa',location_minimal:'Ubicación nativa con parámetros mínimos',location_text:'Ubicación mediante adjunto',address_text:'Dirección y barrio por texto (alternativa)',payment:'Forma de pago',confirmation:'Confirmar o rechazar cambio',flow:'Formulario Meta'};
 function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
  if(!Array.isArray(stages)||!stages.length||stages.length>9||stages.some(k=>!Object.hasOwn(names,k))||new Set(stages).size!==stages.length)throw Error('Secuencia inválida');
  if(stages.includes('flow')&&!validFlow(flowId))throw Error('Se necesita un Flow propio publicado');
@@ -33,7 +34,8 @@ function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
    if(plain.trim().toUpperCase()==='DETENER')return {info,stop:true};
   }
   if(!answer)return {info};
-  if(answer.kind==='quoted-text'||answer.kind==='quoted-choice')return {info,result:complete('partial','Texto citado; no confirma token nativo'+(answer.label?' · '+answer.label:''))};
+  if(answer.kind==='quoted-text'||answer.kind==='quoted-choice'){active.delivery='response';return {info,result:complete('partial','Texto citado; no confirma token nativo'+(answer.label?' · '+answer.label:''))};}
+  if(answer.kind==='address-text'){active.delivery='response';return {info,result:complete('ok','Dos campos válidos por texto; no es un Flow nativo. No se guardaron datos')};}
   if(answer.kind==='location'){active.delivery='response';return {info,result:complete(p.kind==='location_text'?'ok':'partial',p.kind==='location_text'?'Punto fijo recibido por alternativa manual':'Punto fijo recibido; '+(answer.correlated?'cita vinculada, ':'sin cita, ')+'comprueba visualmente si abrió el selector nativo')};}
   active.delivery='response';return {info,result:complete('ok',answer.label|| (answer.kind==='flow'?'Formulario recibido (sin guardar datos)':'Botón recibido'))};
  }
@@ -45,4 +47,4 @@ function createSequence({stages=DEFAULT_STAGES,flowId='',clock=Date.now}={}){
  }
  return {next,arm,receive,complete,acknowledge,results:()=>results.slice(),current:()=>active,remaining:()=>stages.length-index,total:stages.length};
 }
-module.exports={createSequence,DEFAULT_STAGES,V4_STAGES,names};
+module.exports={createSequence,DEFAULT_STAGES,V4_STAGES,V5_STAGES,names};
