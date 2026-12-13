@@ -570,6 +570,7 @@ async function captureDeliveryIncoming(s,chat,m,body,matches,h){
  }
  if(p.state==='waiting_location'){
   const loc=content.locationMessage; // A fixed snapshot of the current location, not continuous live tracking.
+  if(content.liveLocationMessage&&!loc){await locationMessage(s,chat,h,'Por privacidad necesitamos solo un punto fijo del lugar de entrega. Elige Enviar mi ubicación actual, no ubicación en tiempo real.');return true;}
   if(!loc&&!/^(?:sin ubicacion|no puedo enviar (?:la )?ubicacion)$/.test(phrase(body)))return false;
   if(loc){
    const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
@@ -657,7 +658,8 @@ async function assistedAction(s,a,test,actor,chat,h){
   if(orderChange.captureActive(o)){
    if(capture.state!=='ready'||capture.quoteState==='calculating'||capture.id!==a.captureId||capture.token!==h.token||capture.revision!==(o.stateRevision||0))throw Error('Espera los datos de ubicación o descarta la solicitud antes de proponer');
    if(next.delivery!=='delivery')throw Error('Descarta la solicitud de domicilio antes de cambiar a recogida');
-   if(JSON.stringify(next.coords)!==JSON.stringify(capture.coords??null))throw Error('La ubicación recibida cambió. Actualiza el formulario o descarta la solicitud.');
+   if(JSON.stringify(a.details?.coords??null)!==JSON.stringify(capture.coords??null))throw Error('La ubicación recibida cambió. Actualiza el formulario o descarta la solicitud.');
+   next.coords=capture.coords?{...capture.coords}:null;
   }else if(a.captureId)throw Error('La solicitud de ubicación venció; solicita otra o continúa manualmente');
   if(next.delivery!==previous.delivery&&profile()[next.delivery]===false)throw Error('La modalidad de entrega no está disponible');
   if(a.details?.autoQuote===true){

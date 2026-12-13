@@ -51,3 +51,6 @@ En ambas apps configura `https://IP-privada:8766`, la clave individual y la huel
 
 ## R5: verificación de arranque en instalación limpia
 El paso 5 espera el dashboard autenticado con catálogo válido; HTTP 401 sin credenciales solo prueba que el supervisor escucha, no que el POS esté listo. Reintenta errores transitorios y diferencia rechazo de clave de incompatibilidad. Si se agotan los intentos, conserva datos, clave y vínculo; muestra estado de servicios y permite reanudar con `all`. No rota claves automáticamente.
+
+## R6: solicitar ubicación desde Modificar pedido
+Desde Inbox, toma atención y abre Modificar pedido → Domicilio → Solicitar ubicación al cliente. WhatsApp solicita un punto fijo de ubicación actual, luego dirección y barrio con etiquetas. Ambos se rellenan automáticamente; la solicitud no modifica el pedido. Si Geoapify automático responde, se sugiere tarifa y distancia; si falla o está en manual, abre Maps y confirma la tarifa manual. La ubicación fija no es rastreo continuo. Se puede descartar o dejar vencer a los 30 minutos sin cancelar el pedido original. Envía la propuesta completa para aprobación con el mismo consecutivo. Las modificaciones de pago conservan las protecciones R5. Android/iOS R6 requieren actualizar servidor mediante upgrade. Mantener R5 si las pruebas R6 no terminan exitosamente.

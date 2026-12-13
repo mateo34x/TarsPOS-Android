@@ -312,3 +312,55 @@ test('R5 app API synchronizes profile and rates between two individual app keys'
   assert.equal((await req(ios,'delivery-settings')).status,401);
  }finally{if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('delivery capture: customer location then address, auto quote, fallback, same order and cancel',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-capture-'));
+ try{
+  const config={name:'Negocio QA',address:'Calle 1 prueba',phone:'573000000000'};
+  cfg.create(root,config);cfg.apply(config);
+  const file=path.join(root,'data-pos','orders.json'),db=JSON.parse(fs.readFileSync(file));
+  const jid='10000000001@lid',owner='10000000003@s.whatsapp.net',id='0005',token='qa-capture-token';
+  db.catalog={revision:1,slots:[{name:'Baño',price:30000,active:true}]};db.next=6;db.enabled=true;
+  db.orders[id]={id,chat:jid,test:false,source:'whatsapp',stage:'confirmed',fulfillment:'preparing',payment:'cash',delivery:'pickup',deliveryFee:0,recipientName:'Maria',recipientPhone:'3001234567',items:[{i:0,q:1}],createdAt:Date.now(),confirmedAt:Date.now(),printStatus:'disabled'};
+  db.humanChats={[jid]:{token,order:id,by:'app:qa',createdAt:Date.now(),at:Date.now(),messages:[]}};
+  fs.writeFileSync(file,JSON.stringify(db));
+  const messages=[],crypto=require('node:crypto');
+  const socket={user:{id:owner},sendMessage:async(j,p)=>{messages.push({j,...p});return {key:{id:crypto.randomUUID()}};}};
+  let quoted=0,available=true;
+  const pos=require('../commercial/commercial').createPOS({dir:path.dirname(file),print:async()=>{},quote:async point=>{quoted++;return available?{fee:5500,km:4,provider:'geoapify'}:null;}});
+  await pos.updateDelivery({revision:0,key:'fake-geoapify-test-key',mode:'auto',lat:4.4,lng:-75.1,max:10,base:3500,per:1000,included:2},()=>{});
+  const act=(a,actor='qa')=>pos.inboxAction(socket,{id:token,orderId:id,revision:0,...a},false,actor);
+  const recv=(body,message={conversation:body},remoteJid=jid)=>pos.handle({key:{remoteJid,fromMe:false,id:crypto.randomUUID()},message,messageTimestamp:Math.floor(Date.now()/1000)},socket,body);
+  const read=()=>JSON.parse(fs.readFileSync(file)).orders[id];
+  const capture=()=>read().deliveryCapture;
+  const request={action:'requestDeliveryCapture'};
+  await assert.rejects(act(request,'other'));
+  await act(request);const cid=capture().id;assert.equal(capture().state,'waiting_location');
+  const count=messages.length;await act(request);assert.equal(messages.length,count);assert.equal(capture().id,cid);
+  await assert.rejects(pos.appAction(socket,{action:'state',id,expected:'preparing',revision:0,value:'dispatched'},false,'qa'),/solicitud de ubicación/);
+  await recv('nada');assert.equal(capture().state,'cancelled');assert.equal(read().delivery,'pickup');
+  await act(request);await recv('',{locationMessage:{degreesLatitude:4.41,degreesLongitude:-75.2}},'10000000099@lid');assert.equal(capture().state,'waiting_location');
+  await recv('',{locationMessage:{degreesLatitude:4.41,degreesLongitude:-75.2}});
+  assert.equal(capture().state,'waiting_address');assert.equal(quoted,0);
+  await recv('Dirección: Calle 15 casa 20');assert.equal(capture().state,'waiting_address');assert.equal(capture().address,'Calle 15 casa 20');
+  await recv('Barrio: Ceiba Norte');assert.equal(capture().state,'ready');assert.equal(capture().neighborhood,'Ceiba Norte');assert.equal(capture().suggestedFee,5500);assert.equal(quoted,1);
+  const view=pos.inboxList(false).find(c=>c.id===token).activeOrder.deliveryCapture;
+  assert.equal(view.coords.lat,4.41);assert.equal(view.suggestedFee,5500);assert.equal(view.quoteState,'automatic');assert.equal(read().delivery,'pickup');
+  await act({action:'discardDeliveryCapture',captureId:capture().id});
+  available=false;await act(request);await recv('',{locationMessage:{degreesLatitude:4.42,degreesLongitude:-75.22}});
+  await recv('Dirección: Carrera 8 casa 11\nBarrio: Centro');assert.equal(capture().quoteState,'unavailable');assert.equal(capture().suggestedFee,undefined);assert.equal(quoted,2);
+  await act({action:'discardDeliveryCapture',captureId:capture().id});
+  const settings=pos.deliverySettings();await pos.updateDelivery({revision:settings.revision,mode:'manual'},()=>{});
+  await act(request);await recv('',{locationMessage:{degreesLatitude:4.43,degreesLongitude:-75.23}});
+  await recv('Dirección: Calle 20 casa 5, Barrio: Centro');
+  assert.equal(capture().quoteState,'manual');assert.equal(quoted,2);
+  const details={name:'Maria',phone:'3001234567',delivery:'delivery',address:capture().address,neighborhood:capture().neighborhood,coords:capture().coords,fee:6000,payment:'cash'};
+  const proposal={action:'proposeChange',requestId:crypto.randomUUID(),items:[{i:0,q:1}],kitchenConfirmed:true,cashUncollected:true,deliveryConfirmed:true,received:0,details};
+  await assert.rejects(act(proposal),/Espera los datos/);
+  await act({...proposal,captureId:capture().id});assert.equal(read().delivery,'pickup');assert.equal(capture().state,'used');
+  const p=read().assistedChange;await recv('CONFIRMO CAMBIO '+p.code);
+  await act({action:'applyChange',code:p.code,kitchenConfirmed:true,cashUncollected:true});
+  assert.equal(read().delivery,'delivery');assert.equal(read().address,'Calle 20 casa 5');assert.equal(read().neighborhood,'Centro');assert.deepEqual(read().coords,{lat:4.43,lng:-75.23});assert.equal(read().deliveryFee,6000);
+  const result=JSON.parse(fs.readFileSync(file));assert.equal(result.next,6);assert.equal(Object.keys(result.orders).length,1);assert.equal(pos.appSnapshot(false,true).sales,36000);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

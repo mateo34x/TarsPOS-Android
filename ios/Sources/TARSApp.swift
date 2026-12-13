@@ -541,7 +541,7 @@ struct ProductChange: View {
                 ConfirmAction(title:"Descartar propuesta",path:"inbox",payload:payload("discardChange",["paymentCleared":true]),
                     message:"Conserva el pedido original y comprueba primero si quedó algún abono del cambio por conciliar.")
             } else { editor }
-        }.onAppear { populate(); syncCapture() }.onChange(of:captureStamp){_,_ in syncCapture()}
+        }.onAppear { populate(); lastCapture=""; syncCapture() }.onChange(of:captureStamp){_ in syncCapture()}
     }
 
     private var editor: some View {
@@ -552,8 +552,8 @@ struct ProductChange: View {
             }
             TextField("Nombre del destinatario",text:$name)
             TextField("Teléfono",text:$phone).keyboardType(.phonePad)
-            Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }.onChange(of:delivery){_,v in if v=="delivery" && order.str("delivery")=="pickup" && !capturePending{fee=""}}
-            if delivery=="delivery" {
+            Picker("Entrega",selection:$delivery) { Text("Recoger").tag("pickup"); Text("Domicilio").tag("delivery") }.onChange(of:delivery){v in if v=="delivery" && order.str("delivery")=="pickup" && !capturePending{fee=""}}
+            if delivery=="delivery" || capturePending {
                 TextField("Dirección",text:$address)
                 TextField("Barrio",text:$neighborhood)
                 if order.flag("deliveryCaptureSupported") {
@@ -592,7 +592,7 @@ struct ProductChange: View {
             ConfirmAction(title:"Enviar propuesta completa",path:"inbox",payload:proposal,
                 message:"Verifica disponibilidad, cobertura y dinero ya recibido antes de solicitar aprobación.")
                 .disabled(modified.isEmpty || q.allSatisfy{$0==0} || name.count<2 || phone.isEmpty || Int(received)==nil || (capturePending && (captureState != "ready" || capture.str("quoteState")=="calculating" || delivery != "delivery")) ||
-                    (delivery=="delivery" && (address.count<5 || (!autoQuote && Int(fee)==nil) ||
+                    (delivery=="delivery" && (address.count<5 || (capturePending && neighborhood.trimmingCharacters(in:.whitespacesAndNewlines).count<2) || (!autoQuote && (Int(fee)==nil || (Int(fee) ?? -1)<0)) ||
                     ((!latitude.isEmpty || !longitude.isEmpty || autoQuote) && coordinates==nil))))
         }
     }
