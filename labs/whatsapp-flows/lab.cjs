@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 const readline=require('node:readline/promises');
 const {validNumber,validFlow,nodes,normalizeJid}=require('./protocol.cjs');
-const {createSequence,V71_STAGES,names}=require('./sequence.cjs');
+const {createSequence,V71_STAGES,V81_STAGES,names}=require('./sequence.cjs');
 const {createRetryCache}=require('./retry-cache.cjs');
 process.umask(0o077);
 const rl=readline.createInterface({input:process.stdin,output:process.stdout});
@@ -24,8 +24,8 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  let version='no disponible';try{version=JSON.parse(fs.readFileSync(packagePath,'utf8')).version;}catch{}
  console.log('Baileys instalado: '+version+' · Node '+process.versions.node);
  const proto=lib.proto?.Message;
- for(const field of ['locationRequestMessage','requestLocationMessage']){let supported=false;try{const m=proto?.fromObject?.({[field]:{}});supported=!!(m&&proto.decode(proto.encode(m).finish())[field]);}catch{}console.log('PROTO · '+field+': '+(supported?'campo conservado (no implica envío compatible)':'no disponible'));}
- console.log('Cloud API oficial: consulta labs/whatsapp-flows/META-V7.md para ubicación y formulario.');
+ for(const field of ['locationRequestMessage','requestLocationMessage','requestAddressMessage','addressRequestMessage','addressMessage']){let supported=false;try{const m=proto?.fromObject?.({[field]:{}});supported=!!(m&&proto.decode(proto.encode(m).finish())[field]);}catch{}console.log('PROTO · '+field+': '+(supported?'campo conservado (no implica envío compatible)':'no disponible'));}
+ console.log('V8.1 · sin Cloud API, sin tokens ni Flow ID en opción 0. Solo WhatsApp mediante Baileys.');
  for(const k of ['default','useMultiFileAuthState','generateWAMessageFromContent','makeCacheableSignalKeyStore'])if(typeof lib[k]!=='function')throw Error('La biblioteca instalada no expone '+k);
  const home=path.join(os.homedir(),'.tars-whatsapp-flow-lab'),configFile=path.join(home,'local-config.json');
  fs.mkdirSync(home,{recursive:true,mode:0o700});
@@ -40,15 +40,15 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
  const businessFile=path.join(root,'business.json');
  if(fs.existsSync(businessFile)){const business=JSON.parse(fs.readFileSync(businessFile,'utf8'));if(String(business.phone).replace(/\D/g,'')===sender){console.log('AVISO: el emisor coincide con la cuenta del POS. Pausa el bot principal antes de continuar para evitar respuestas o pedidos de prueba en el negocio. La sesión del laboratorio es independiente.');}}
  console.log('Emisor configurado: ***'+sender.slice(-4)+' · Receptor: ***'+recipient.slice(-4));
- console.log('0. V8: únicamente formulario nativo de dirección y barrio\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado\n16. Ubicación con cabecera y contexto\n17. Solicitud directa requestLocationMessage\n18. Secuencia de ubicación V7.1');
+ console.log('0. V8.1 sin Meta Business: selector experimental + captura + confirmación\n1. Botón simple\n2. Formulario Meta propio publicado\n3. Recogida o domicilio\n4. Lista de productos\n5. Solicitar ubicación\n6. Efectivo o transferencia\n7. Confirmar o rechazar cambio\n8. Lista tradicional\n9. Ubicación nativa mínima\n10. Dirección/barrio por texto\n11. Lista con nodo de lista\n12. Ubicación con contexto\n13. Dirección separada\n14. Barrio separado\n15. Ubicación con nodo de chat privado\n16. Ubicación con cabecera y contexto\n17. Solicitud directa requestLocationMessage\n18. Secuencia de ubicación V7.1\n19. Selector de dirección sin Flow\n20. Captura flexible de ambos campos');
  const kind=(await ask('Selecciona una prueba [0]: '))||'0';
- const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation','8':'list_legacy','9':'location_minimal','10':'address_text','11':'list_biz','12':'location_wrapped','13':'address_field','14':'neighborhood_field','15':'location_private','16':'location_header','17':'location_proto'};
+ const kinds={'1':'buttons','2':'flow','3':'delivery','4':'list','5':'location','6':'payment','7':'confirmation','8':'list_legacy','9':'location_minimal','10':'address_text','11':'list_biz','12':'location_wrapped','13':'address_field','14':'neighborhood_field','15':'location_private','16':'location_header','17':'location_proto','19':'address_native','20':'address_capture'};
  if(!['0','18'].includes(kind)&&!Object.hasOwn(kinds,kind))throw Error('Opción inválida.');
- const wantsFlow=['0','2'].includes(kind);
+ const wantsFlow=kind==='2';
  const flowId=wantsFlow?(process.env.TARS_LAB_FLOW_ID||config.flowId||await ask('ID del Flow propio publicado (Enter para ver configuración): ')):'';
  if(wantsFlow&&!flowId)return finish(0,'BLOQUEADO · Falta Flow propio publicado. Sin vincular ni enviar nada. Consulta META-V8.md o ejecuta node ~/TARS-Flow-Lab/labs/whatsapp-flows/flow-setup.cjs guide');
  if(wantsFlow&&!validFlow(flowId))throw Error('Se requiere un Flow propio publicado.');
- const stages=wantsFlow?['flow']:kind==='18'?[...V71_STAGES]:[kinds[kind]];
+ const stages=wantsFlow?['flow']:kind==='0'?[...V81_STAGES]:kind==='18'?[...V71_STAGES]:[kinds[kind]];
  sequence=createSequence({stages,flowId});
  if(await ask('Escribe PRUEBA para autorizar hasta '+stages.length+' mensajes de laboratorio, uno por respuesta, al receptor indicado: ')!=='PRUEBA')return finish(0,'Cancelado sin envío.');
  fs.writeFileSync(configFile,JSON.stringify({sender,recipient,...(flowId?{flowId}:config.flowId?{flowId:config.flowId}:{})},null,2),{mode:0o600});fs.chmodSync(configFile,0o600);
@@ -69,6 +69,7 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
   if(lib.proto?.Message?.fromObject&&lib.proto.Message.encode&&lib.proto.Message.decode){
    const codec=lib.proto.Message;const decoded=codec.decode(codec.encode(codec.fromObject(probe.message)).finish());
    const type=Object.keys(probe.message).find(k=>k!=='messageContextInfo');if(!type||decoded[type]==null){sequence.complete('unsupported','El protobuf instalado no conserva el tipo de mensaje');console.log('TIPO NO DISPONIBLE · '+type);return sendNext(current);}
+   if(probe.kind==='address_native'&&decoded.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name!=='address_message'){sequence.complete('unsupported','El protocolo instalado no conserva address_message');return sendNext(current);}
    if(probe.kind==='flow'&&decoded.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name!=='galaxy_message'){sequence.complete('unsupported','El protocolo instalado no conserva galaxy_message');return sendNext(current);}
    if(probe.kind==='location_header'&&(!decoded.interactiveMessage?.nativeFlowMessage?.buttons?.length||decoded.interactiveMessage?.header?.hasMediaAttachment!==false||!decoded.messageContextInfo)){sequence.complete('unsupported','El protobuf instalado no conserva la estructura completa');return sendNext(current);}
    if(probe.kind==='location_wrapped'&&!decoded.viewOnceMessage?.message?.interactiveMessage?.nativeFlowMessage?.buttons?.length){sequence.complete('unsupported','El protobuf instalado no conserva el botón de ubicación');return sendNext(current);}
@@ -134,7 +135,8 @@ process.on('SIGINT',()=>finish(0,'Laboratorio cerrado. TARS POS no se modificó.
      const reply=sequence.receive(m,allowed);if(!reply)continue;
      if(diagnostics++<12)console.log('DIAGNÓSTICO (sin números ni contenido): '+JSON.stringify(reply.info));
      if(reply.stop)return finish(0,'Secuencia detenida por el receptor.');
-     if(!reply.result){if(['address_field','neighborhood_field'].includes(sequence.current()?.probe.kind))console.log('Dato no reconocido · usa el ejemplo ficticio o escribe OMITIR.');continue;}
+     if(reply.progress){console.log('CAPTURA · '+reply.progress);continue;}
+     if(!reply.result){if(['address_field','neighborhood_field','address_capture'].includes(sequence.current()?.probe.kind))console.log('Dato no reconocido · usa el ejemplo ficticio o escribe OMITIR.');continue;}
      clearTimeout(deadline);clearTimeout(deliveryTimer);console.log(reply.result.status.toUpperCase()+' · '+reply.result.detail+' · entrega: '+reply.result.delivery);
      await sendNext(current);
     }

@@ -82,3 +82,14 @@ test('V7.1 separates native location attempts from validated manual fallback',()
  a.equal(arm(seq).kind,'location_text');a.equal(seq.receive(msg(loc),[jid]).result.status,'ok');
  a.equal(seq.next(),null);
 });
+
+test('V8.1 confirms only completed conversation, without retaining field values',()=>{
+ const {V81_STAGES}=require('./sequence.cjs');const seq=createSequence({stages:V81_STAGES,clock:()=>now});
+ a.equal(arm(seq).kind,'address_native');seq.complete('omitted','No llegó');
+ a.equal(arm(seq).kind,'address_capture');
+ a.match(seq.receive(msg({conversation:'Mz 3 casa 1'}),[jid]).progress,/falta barrio/);
+ a.equal(seq.receive(msg({conversation:'Centro ficticio'}),[jid]).result.status,'ok');
+ const p=arm(seq);a.equal(p.kind,'address_confirm');a.equal(seq.receive(msg(choice(p)),[jid]).result.status,'ok');
+ a.equal(seq.next(),null);a.ok(!JSON.stringify(seq.results()).includes('Mz 3'));
+ const skip=createSequence({stages:V81_STAGES,clock:()=>now});arm(skip);skip.complete('omitted','No llegó');arm(skip);skip.complete('omitted','No completado');a.equal(skip.next(),null);a.equal(skip.results()[2].status,'skipped');
+});

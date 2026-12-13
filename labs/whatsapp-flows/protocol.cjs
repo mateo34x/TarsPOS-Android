@@ -6,9 +6,11 @@ const safeText=(s,min,max)=>typeof s==='string'&&s.trim().length>=min&&s.trim().
 function makeProbe(kind,flowId=''){
  const token='tars-lab-'+randomUUID();
  if(kind==='flow'&&!validFlow(flowId))throw Error('Se requiere ID de un Flow propio publicado.');
- if(!['flow','buttons','delivery','list','list_legacy','list_biz','list_buttons','location','location_minimal','location_wrapped','location_private','location_header','location_proto','location_text','address_text','address_field','neighborhood_field','payment','confirmation'].includes(kind))throw Error('Modo inválido');
- const scenarios={delivery:{text:'PRUEBA TARS · ¿Cómo deseas recibir tu pedido?',choices:[['pickup','Recoger en el punto'],['delivery','A domicilio']]},payment:{text:'PRUEBA TARS · Selecciona tu forma de pago. No se realizará ningún cobro.',choices:[['cash','Efectivo'],['transfer','Transferencia']]},confirmation:{text:'PRUEBA TARS · ¿Confirmas el cambio ficticio de tu pedido? Total de ejemplo: $38.000. No se modifica ningún pedido.',choices:[['confirm','Confirmar cambio'],['reject','Rechazar cambio']]},list:{text:'PRUEBA TARS · Selecciona un producto ficticio del menú.',choices:[['bath','Baño'],['nails','Corte de uñas'],['both','Baño y uñas']]}};
+ if(!['flow','buttons','delivery','list','list_legacy','list_biz','list_buttons','location','location_minimal','location_wrapped','location_private','location_header','location_proto','location_text','address_text','address_field','neighborhood_field','address_native','address_capture','address_confirm','payment','confirmation'].includes(kind))throw Error('Modo inválido');
+ const scenarios={address_confirm:{text:'PRUEBA TARS · Recibimos los dos campos ficticios. ¿Confirmas que están correctos? No se genera pedido.',choices:[['confirm','Confirmar datos'],['reject','Corregir datos']]},delivery:{text:'PRUEBA TARS · ¿Cómo deseas recibir tu pedido?',choices:[['pickup','Recoger en el punto'],['delivery','A domicilio']]},payment:{text:'PRUEBA TARS · Selecciona tu forma de pago. No se realizará ningún cobro.',choices:[['cash','Efectivo'],['transfer','Transferencia']]},confirmation:{text:'PRUEBA TARS · ¿Confirmas el cambio ficticio de tu pedido? Total de ejemplo: $38.000. No se modifica ningún pedido.',choices:[['confirm','Confirmar cambio'],['reject','Rechazar cambio']]},list:{text:'PRUEBA TARS · Selecciona un producto ficticio del menú.',choices:[['bath','Baño'],['nails','Corte de uñas'],['both','Baño y uñas']]}};
  if(kind==='location_text')return {kind,token,message:{conversation:'PRUEBA TARS · Alternativa de ubicación: adjunta voluntariamente un punto fijo público o ficticio desde WhatsApp. No se guardan coordenadas. Escribe OMITIR si no deseas compartirlo.'}};
+ if(kind==='address_native')return {kind,token,message:{interactiveMessage:{body:{text:'PRUEBA TARS · Si aparece el selector, introduce solo datos ficticios; no uses una dirección guardada real. Si no aparece, escribe OMITIR.'},footer:{text:'Laboratorio sin ventas'},nativeFlowMessage:{buttons:[{name:'address_message',buttonParamsJson:JSON.stringify({display_text:'Añadir dirección'})}],messageVersion:1,messageParamsJson:'{}'}}}};
+ if(kind==='address_capture')return {kind,token,message:{conversation:'PRUEBA TARS · Envía una dirección y un barrio ficticios, juntos (Dirección: Mz 3 casa 1; Barrio: Centro ficticio) o en dos mensajes: primero Mz 3 casa 1 y después Centro ficticio. No necesitas etiquetas si los envías separados. OMITIR para saltar.'}};
  if(kind==='address_text')return {kind,token,message:{conversation:'PRUEBA TARS · Alternativa por texto, NO es un formulario nativo. Envía datos ficticios en dos líneas:\nDirección: Calle ficticia 15\nBarrio: Barrio ficticio'}};
  if(kind==='address_field'||kind==='neighborhood_field')return {kind,token,message:{conversation:kind==='address_field'?'PRUEBA TARS · Escribe solo una dirección ficticia, por ejemplo Mz 3 casa 1. No necesitas escribir Dirección:':'PRUEBA TARS · Escribe solo el barrio ficticio, por ejemplo Jordán octava etapa. No necesitas escribir Barrio:'}};
  if(scenarios[kind]||['list_buttons','list_legacy','list_biz'].includes(kind)){
@@ -28,12 +30,12 @@ function makeProbe(kind,flowId=''){
  return {kind,token,message:{interactiveMessage:{body:{text:kind==='flow'?'PRUEBA TARS · Completa los campos con datos ficticios. No se registra ningún pedido.':'PRUEBA TARS · Pulsa el botón para comprobar si WhatsApp admite mensajes interactivos.'},footer:{text:'Laboratorio sin ventas'},nativeFlowMessage:{buttons:[button],messageVersion:1,messageParamsJson:'{}'}}}};
 }
 function nodes(kind){
- if(['location_text','address_text','address_field','neighborhood_field','list_legacy'].includes(kind))return [];
+ if(['location_text','address_text','address_field','neighborhood_field','address_capture','list_legacy'].includes(kind))return [];
  if(kind==='location_private')return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:'send_location'}}]}]},{tag:'bot',attrs:{biz_bot:'1'}}];
  if(kind==='location_proto')return [];
  if(kind==='location_header')return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:'send_location'}}]}]}];
  if(kind==='list_biz')return [{tag:'biz',attrs:{},content:[{tag:'list',attrs:{type:'product_list',v:'2'}}]}];
- return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:kind==='flow'?'galaxy_message':['location','location_minimal','location_wrapped'].includes(kind)?'send_location':'mixed'}}]}]}];
+ return [{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'2',name:kind==='flow'?'galaxy_message':kind==='address_native'?'address_message':['location','location_minimal','location_wrapped'].includes(kind)?'send_location':'mixed'}}]}]}];
 }
 function normalizeJid(s){return typeof s==='string'?s.replace(/:\d+@/,'@'):'';}
 function extract(content){
@@ -48,6 +50,32 @@ function isRecipient(m,allowed){return !!m?.key&&!m.key.fromMe&&allowed.some(j=>
 function parseReply(m,probe,allowed){
  if(!isRecipient(m,allowed))return null;
  const c=extract(m.message);
+ if(probe.kind==='address_native'){
+  const r=c.interactiveResponseMessage,n=r?.nativeFlowResponseMessage,raw=n?.paramsJson;
+  if(typeof raw!=='string'||raw.length>4096)return null;
+  let data;try{data=JSON.parse(raw);}catch{return null;}
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const quote=r.contextInfo?.stanzaId;
+  if(quote&&quote!==probe.messageId)return null;
+  if(!quote||quote!==probe.messageId)return null;
+  if(n.name&&n.name!=='address_message')return null;
+  const values=data.values&&typeof data.values==='object'&&!Array.isArray(data.values)?data.values:data;
+  const address=[values.address,values.address_line1,values.address_line_1,values.street_address].find(v=>safeText(v,5,240));
+  const barrio=[values.neighborhood,values.barrio].find(v=>safeText(v,2,100));
+  if(!address)return null;
+  return {kind:'address-native',hasNeighborhood:!!barrio};
+ }
+ if(probe.kind==='address_capture'){
+  const raw=c.conversation??c.extendedTextMessage?.text,quote=c.extendedTextMessage?.contextInfo?.stanzaId;
+  if(quote&&quote!==probe.messageId||typeof raw!=='string'||raw.length>400)return null;
+  const combined=raw.trim().match(/^(?:direcci[oó]n\s*:\s*)?([^\r\n;]+?)(?:\r?\n|;|,\s*)\s*barrio\s*:\s*([^\r\n;]+)$/i);
+  const single=(kind,value)=>parseReply({key:m.key,message:{conversation:value}},{...probe,kind},allowed);
+  if(combined&&single('address_field',combined[1])&&single('neighborhood_field',combined[2]))return {kind:'address-capture',fields:['address','neighborhood']};
+  const labeledBarrio=/^\s*barrio\s*:/i.test(raw),labeledAddress=/^\s*(?:direcci[oó]n|dir)\s*:/i.test(raw);
+  if(!labeledBarrio&&single('address_field',raw))return {kind:'address-capture',fields:['address']};
+  if(!labeledAddress&&(probe.capturedAddress||labeledBarrio)&&single('neighborhood_field',raw))return {kind:'address-capture',fields:['neighborhood']};
+  return null;
+ }
  if(['address_field','neighborhood_field'].includes(probe.kind)){
   const raw=c.conversation??c.extendedTextMessage?.text,quote=c.extendedTextMessage?.contextInfo?.stanzaId;
   if(quote&&quote!==probe.messageId||typeof raw!=='string'||raw.length>240||/[?¿\r\n]/.test(raw))return null;
@@ -100,5 +128,5 @@ function parseReply(m,probe,allowed){
 }
 function diagnostic(m,probe,allowed){const c=extract(m?.message);const r=c.interactiveResponseMessage;let obj;try{const raw=r?.nativeFlowResponseMessage?.paramsJson;if(typeof raw==='string'&&raw.length<=4096)obj=JSON.parse(raw);}catch{}
  const types=['interactiveResponseMessage','buttonsResponseMessage','templateButtonReplyMessage','listResponseMessage','locationMessage','liveLocationMessage','extendedTextMessage','conversation'].filter(k=>c[k]!=null);
- return {types,recipient:isRecipient(m,allowed),addressing:[m?.key?.remoteJid,m?.key?.remoteJidAlt].filter(Boolean).map(x=>x.split('@').at(-1)),fromMe:!!m?.key?.fromMe,tokenMatched:obj?.id===probe.token||obj?.flow_token===probe.token||!!probe.choices?.some(x=>x.id===(obj?.id??c.buttonsResponseMessage?.selectedButtonId??c.listResponseMessage?.singleSelectReply?.selectedRowId)),quotedCurrent:!!probe.messageId&&[r?.contextInfo?.stanzaId,c.extendedTextMessage?.contextInfo?.stanzaId,c.buttonsResponseMessage?.contextInfo?.stanzaId].includes(probe.messageId),parameterFields:['id','flow_token','address','neighborhood'].filter(k=>obj&&Object.hasOwn(obj,k))};}
+ return {types,recipient:isRecipient(m,allowed),addressing:[m?.key?.remoteJid,m?.key?.remoteJidAlt].filter(Boolean).map(x=>x.split('@').at(-1)),fromMe:!!m?.key?.fromMe,tokenMatched:obj?.id===probe.token||obj?.flow_token===probe.token||!!probe.choices?.some(x=>x.id===(obj?.id??c.buttonsResponseMessage?.selectedButtonId??c.listResponseMessage?.singleSelectReply?.selectedRowId)),quotedCurrent:!!probe.messageId&&[r?.contextInfo?.stanzaId,c.extendedTextMessage?.contextInfo?.stanzaId,c.buttonsResponseMessage?.contextInfo?.stanzaId,c.listResponseMessage?.contextInfo?.stanzaId,c.locationMessage?.contextInfo?.stanzaId].includes(probe.messageId),parameterFields:['id','flow_token','address','neighborhood'].filter(k=>obj&&Object.hasOwn(obj,k))};}
 module.exports={validNumber,validFlow,makeProbe,nodes,normalizeJid,parseReply,diagnostic};

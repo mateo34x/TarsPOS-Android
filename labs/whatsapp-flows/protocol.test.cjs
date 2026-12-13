@@ -114,3 +114,22 @@ test('V7.1 distinct location payloads with no bot marker and no flow version in 
   a.deepEqual(p.parseReply(m,probe,[jid]),{kind:'location',correlated:false});
  }
 });
+
+test('V8.1 address button without Flow ID or regional spoofing, correlated native reply only',()=>{
+ const probe=p.makeProbe('address_native');probe.messageId='address-current';
+ const b=probe.message.interactiveMessage.nativeFlowMessage.buttons[0];
+ a.equal(b.name,'address_message');a.deepEqual(JSON.parse(b.buttonParamsJson),{display_text:'Añadir dirección'});
+ const m={key:{remoteJid:jid,fromMe:false},message:{interactiveResponseMessage:{contextInfo:{stanzaId:probe.messageId},nativeFlowResponseMessage:{name:'address_message',paramsJson:JSON.stringify({values:{address:'Calle ficticia 5',neighborhood:'Centro ficticio'}})}}}};
+ a.deepEqual(p.parseReply(m,probe,[jid]),{kind:'address-native',hasNeighborhood:true});
+ m.message.interactiveResponseMessage.contextInfo.stanzaId='stale';a.equal(p.parseReply(m,probe,[jid]),null);
+ m.message.interactiveResponseMessage.contextInfo.stanzaId=probe.messageId;m.key.fromMe=true;a.equal(p.parseReply(m,probe,[jid]),null);
+});
+test('V8.1 conversational capture accepts together and separately, rejects unrelated commands',()=>{
+ const probe=p.makeProbe('address_capture');const m=t=>({key:{remoteJid:jid,fromMe:false},message:{conversation:t}});
+ a.deepEqual(p.parseReply(m('Dirección: Mz 3 casa 1; Barrio: Centro ficticio'),probe,[jid]),{kind:'address-capture',fields:['address','neighborhood']});
+ a.deepEqual(p.parseReply(m('Mz 3 casa 1'),probe,[jid]),{kind:'address-capture',fields:['address']});
+ a.equal(p.parseReply(m('Centro ficticio'),probe,[jid]),null);
+ probe.capturedAddress=true;
+ a.deepEqual(p.parseReply(m('Centro ficticio'),probe,[jid]),{kind:'address-capture',fields:['neighborhood']});
+ for(const t of ['OMITIR','DETENER','Hola','Gracias'])a.equal(p.parseReply(m(t),probe,[jid]),null);
+});
