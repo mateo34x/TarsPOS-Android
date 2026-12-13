@@ -658,8 +658,10 @@ async function assistedAction(s,a,test,actor,chat,h){
   if(orderChange.captureActive(o)){
    if(capture.state!=='ready'||capture.quoteState==='calculating'||capture.id!==a.captureId||capture.token!==h.token||capture.revision!==(o.stateRevision||0))throw Error('Espera los datos de ubicación o descarta la solicitud antes de proponer');
    if(next.delivery!=='delivery')throw Error('Descarta la solicitud de domicilio antes de cambiar a recogida');
-   if(JSON.stringify(a.details?.coords??null)!==JSON.stringify(capture.coords??null))throw Error('La ubicación recibida cambió. Actualiza el formulario o descarta la solicitud.');
-   next.coords=capture.coords?{...capture.coords}:null;
+   const submitted=a.details?.coords??null,received=capture.coords??null;
+   if((submitted===null)!==(received===null)||(received&&(submitted.lat!==received.lat||submitted.lng!==received.lng)))throw Error('La ubicación recibida cambió. Actualiza el formulario o descarta la solicitud.');
+   if(!next.neighborhood||next.neighborhood.length<2)throw Error('Confirma el barrio del lugar de entrega');
+   next.coords=received?{...received}:null;
   }else if(a.captureId)throw Error('La solicitud de ubicación venció; solicita otra o continúa manualmente');
   if(next.delivery!==previous.delivery&&profile()[next.delivery]===false)throw Error('La modalidad de entrega no está disponible');
   if(a.details?.autoQuote===true){

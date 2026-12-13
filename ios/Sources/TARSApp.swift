@@ -585,9 +585,9 @@ struct ProductChange: View {
             TextField("Observaciones",text:$notes,axis:.vertical)
             LabeledContent("Total anterior",value:money(order.num("total")))
             LabeledContent("Nuevo subtotal",value:money(subtotal))
-            LabeledContent("Domicilio",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(deliveryFee))
-            LabeledContent("Nuevo total",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(total))
-            LabeledContent("Diferencia",value:autoQuote && delivery=="delivery" ? "Por recalcular":money(total-order.num("total")))
+            LabeledContent("Domicilio",value:delivery=="delivery" && (autoQuote || Int(fee)==nil) ? "Pendiente de cotizar":money(deliveryFee))
+            LabeledContent("Nuevo total",value:delivery=="delivery" && (autoQuote || Int(fee)==nil) ? "Pendiente":money(total))
+            LabeledContent("Diferencia",value:delivery=="delivery" && (autoQuote || Int(fee)==nil) ? "Pendiente":money(total-order.num("total")))
             Text("Campos modificados: "+(modified.isEmpty ? "Ninguno":modified.joined(separator:", "))).font(.footnote)
             ConfirmAction(title:"Enviar propuesta completa",path:"inbox",payload:proposal,
                 message:"Verifica disponibilidad, cobertura y dinero ya recibido antes de solicitar aprobación.")
