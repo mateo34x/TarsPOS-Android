@@ -40,6 +40,7 @@ final class PetAgendaPage extends InstallerPage {
         filterLabel=activity.text("Todas las citas",14,activity.MUTED,true);body.addView(filterLabel);
         activity.button(body,"Filtrar por estado",()->new MaterialAlertDialogBuilder(activity).setTitle("Estado de citas").setItems(labels,(d,i)->{filter=states[i];filterLabel.setText(labels[i]);load();}).show());
         activity.button(body,"Horarios y bot",this::settings);
+        activity.button(body,"Servicios y duración",this::services);
         activity.button(body,"Actualizar agenda",this::load);
         body.addView(status);
         rows=activity.vertical();body.addView(rows);
@@ -114,6 +115,16 @@ final class PetAgendaPage extends InstallerPage {
         EditText weekdays=field(panel,"Días separados por coma",days.toString(),false);
         AlertDialog d=new MaterialAlertDialogBuilder(activity).setTitle("Horarios y recordatorios").setView(panel).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).create();d.show();
         d.getButton(-1).setOnClickListener(v->{try{JSONObject next=new JSONObject(s.toString());next.put("enabled",enabled.isChecked());next.put("open",open.getText().toString());next.put("close",close.getText().toString());next.put("reminder",reminder.getText().toString());JSONArray a=new JSONArray();for(String x:weekdays.getText().toString().split(",")){int day=Integer.parseInt(x.trim());if(day<1||day>7)throw new IllegalArgumentException();a.put(day%7);}next.put("weekdays",a);if(pending)return;d.dismiss();mutate(activity.obj("action","settings","settings",next));}catch(Exception e){weekdays.setError("Revisa los días");}});
+    }
+    private void services(){
+        JSONObject s=latest==null?null:latest.optJSONObject("settings");if(s==null)return;
+        LinearLayout panel=activity.vertical();panel.setPadding(activity.dp(20),activity.dp(8),activity.dp(20),activity.dp(8));
+        panel.addView(activity.text("Un servicio por línea: nombre | minutos. Ejemplo: Baño | 60. Los precios se definen tras valorar cada mascota.",14,activity.MUTED,false));
+        EditText editor=new TextInputEditText(activity);editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);editor.setMinLines(4);
+        StringBuilder lines=new StringBuilder();JSONArray list=s.optJSONArray("services");if(list!=null)for(int i=0;i<list.length();i++){JSONObject x=list.optJSONObject(i);if(x!=null){if(lines.length()>0)lines.append('\n');lines.append(x.optString("name")).append(" | ").append(x.optInt("minutes"));}}
+        editor.setText(lines.toString());panel.addView(activity.field("Servicios",editor));
+        AlertDialog d=new MaterialAlertDialogBuilder(activity).setTitle("Servicios de la peluquería").setView(panel).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).create();d.show();
+        d.getButton(-1).setOnClickListener(v->{try{JSONArray services=new JSONArray();Set<String> names=new HashSet<>();for(String line:editor.getText().toString().split("\n")){if(line.trim().isEmpty())continue;String[] parts=line.split("\\|",-1);if(parts.length!=2)throw new IllegalArgumentException();String name=parts[0].trim();int minutes=Integer.parseInt(parts[1].trim());if(name.length()<2||name.length()>60||minutes<15||minutes>360||!names.add(name.toLowerCase(Locale.ROOT)))throw new IllegalArgumentException();services.put(activity.obj("name",name,"minutes",minutes));}if(services.length()<1||services.length()>20)throw new IllegalArgumentException();if(pending)return;JSONObject updated=new JSONObject(s.toString());updated.put("services",services);d.dismiss();mutate(activity.obj("action","settings","settings",updated));}catch(Exception e){editor.setError("Revisa nombres y duración (15–360 min)");}});
     }
     private void mutate(JSONObject body){
         if(pending){status.setText("Espera la consulta en curso");return;}

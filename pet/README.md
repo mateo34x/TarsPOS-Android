@@ -5,3 +5,6 @@ Prueba API local: node pet/lab.cjs
 Siguientes fases: instalador y servicios propios, prueba real de WhatsApp, gestión de capacidad múltiple, retención/eliminación de fotos y datos, validación de identidad de clientes, pruebas de reinicio y fallos en dispositivos, Central y acceso remoto.
 
 Apps de laboratorio con IDs propios com.tars.pet y com.tars.pet.ios. Pantalla de agenda por día/estado, detalle, foto, cotización, cancelación, progreso del servicio y ajustes de horario/bot. El instalador POS heredado no permite prepare/all/upgrade en esta rama. Las aplicaciones rechazan dashboards sin petAvailable. No hay despliegue comercial ni integración Central nueva aún.
+
+## 0.0.2 local
+Instalador exclusivo pet/install.sh (no ejecutar server/installer/install.sh). Directorio ~/.tars-pet, servicios tars-pet-runtime/control/tls, puertos 8866/8868, claves distintas y TLS LAN opcional. No utiliza POS/Central/Cloudflare ni su impresora. Usar cuenta WhatsApp distinta; los cambios de cuenta no se hacen automáticamente. No hay migración automática entre versiones aún: reanuda misma versión, rechaza diferencias de código. Apps con puerto 8866 y edición de servicios/duración. Requiere validación real Termux, Wi-Fi y WhatsApp antes de producción.

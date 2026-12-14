@@ -112,12 +112,28 @@ struct PetHoursView:View{
     @State private var close=""
     @State private var reminder=""
     @State private var days:Set<Int>=[]
+    @State private var services=""
+    @State private var invalid=""
     var body:some View{
         NavigationStack{Form{
             Toggle("Bot activo",isOn:$enabled)
             Section("Horario"){TextField("Apertura HH:MM",text:$open);TextField("Cierre HH:MM",text:$close);TextField("Recordatorio HH:MM",text:$reminder)}
             Section("Días activos"){ForEach([1,2,3,4,5,6,0],id:\.self){day in Toggle(["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"][day],isOn:Binding(get:{days.contains(day)},set:{if $0{days.insert(day)}else{days.remove(day)}}))}}
-            Button("Guardar"){var next=settings;next["enabled"]=enabled;next["open"]=open;next["close"]=close;next["reminder"]=reminder;next["weekdays"]=days.sorted();save(next)}
-        }.navigationTitle("Disponibilidad").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{enabled=settings.flag("enabled");open=settings.str("open");close=settings.str("close");reminder=settings.str("reminder");days=Set(settings["weekdays"] as? [Int] ?? [])}}
+            Section("Servicios y duración"){
+                Text("Un servicio por línea: nombre | minutos. El precio se define después de valorar cada mascota.").font(.footnote)
+                TextEditor(text:$services).frame(minHeight:120)
+            }
+            if !invalid.isEmpty{Text(invalid).foregroundStyle(.orange)}
+            Button("Guardar"){
+                var rows:[JSON]=[],names=Set<String>()
+                for line in services.components(separatedBy:.newlines) where !line.trimmingCharacters(in:.whitespaces).isEmpty {
+                    let parts=line.components(separatedBy:"|").map{$0.trimmingCharacters(in:.whitespaces)}
+                    guard parts.count==2,(2...60).contains(parts[0].count),let minutes=Int(parts[1]),(15...360).contains(minutes),names.insert(parts[0].lowercased()).inserted else{invalid="Revisa nombres y duración (15–360 min).";return}
+                    rows.append(["name":parts[0],"minutes":minutes])
+                }
+                guard (1...20).contains(rows.count) else{invalid="Configura entre 1 y 20 servicios.";return}
+                var next=settings;next["enabled"]=enabled;next["open"]=open;next["close"]=close;next["reminder"]=reminder;next["weekdays"]=days.sorted();next["services"]=rows;save(next)
+            }
+        }.navigationTitle("Disponibilidad").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}.onAppear{enabled=settings.flag("enabled");open=settings.str("open");close=settings.str("close");reminder=settings.str("reminder");days=Set(settings["weekdays"] as? [Int] ?? []);services=settings.rows("services").map{$0.str("name")+" | "+String($0.num("minutes"))}.joined(separator:"\n")}}
     }
 }
