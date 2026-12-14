@@ -7,9 +7,22 @@ export const privateIP=v=>{
 };
 export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
 export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
-export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverTunnel(r)}:null;
+export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverRemote(r)}:null;
 export class ProviderError extends Error{
- constructor(status,codes=[]){super('Cloudflare HTTP '+status);this.status=status;this.codes=codes.filter(x=>Number.isSafeInteger(x)&&x>=0&&x<=999999999).slice(0,5);}
+ constructor(status,codes=[],hint=null){super('Cloudflare HTTP '+status);this.status=status;this.codes=codes.filter(x=>Number.isSafeInteger(x)&&x>=0&&x<=999999999).slice(0,5);this.hint=hint;}
+}
+// Extract only fixed, non-sensitive diagnostic categories from provider messages.
+export function providerHint(errors){
+ const messages=errors.filter(x=>typeof x?.message==='string').map(x=>x.message.slice(0,500).toLowerCase());
+ const text=messages.join(' ');
+ if(/already exists|duplicate|already in use|already taken|not unique/.test(text))return 'Cloudflare indica que el recurso o nombre ya existe.';
+ if(/name/.test(text)&&/length|too long|characters|maximum|max length|shorter/.test(text))return 'Cloudflare indica una restricción de longitud o caracteres del nombre.';
+ if(/name/.test(text)&&/invalid|not valid|not allowed|must|cannot|required/.test(text))return 'Cloudflare indica una restricción del nombre de la red.';
+ if(/default/.test(text))return 'Cloudflare indica un problema con la red predeterminada.';
+ if(/quota|entitlement|subscription|plan|limit reached|maximum number/.test(text))return 'Cloudflare indica un límite o restricción de la cuenta.';
+ if(/permission|unauthorized|not authorized|forbidden|authentication/.test(text))return 'Cloudflare indica un problema de permisos o autenticación.';
+ if(/invalid|malformed|required|missing|unknown field|unrecognized|unsupported/.test(text))return 'Cloudflare indica un campo inválido, incompatible o faltante.';
+ return null;
 }
 export class SetupError extends Error{constructor(kind){super(kind);this.kind=kind;}}
 export function diagnostic(e,stage){
@@ -17,15 +30,37 @@ export function diagnostic(e,stage){
  let kind='unconfirmed',message='Respuesta o recurso no confirmado. Se detuvo la preparación.';
  if(e instanceof ProviderError){
   kind='provider';message=status===401||status===403?'Cloudflare rechazó la autorización. Comprueba token, cuenta y permisos.':status===429?'Cloudflare limitó las solicitudes. Comprueba los límites antes de reintentar.':status===400||status===422?'Cloudflare rechazó los parámetros. Revisa los códigos de la API.':status===409?'Cloudflare detectó un conflicto de recursos.':'Cloudflare no confirmó la operación.';
+  if(e.hint)message+=' '+e.hint;
  }else if(e instanceof SetupError){
   kind=e.kind;
-  message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
+  message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',existing_network:'Ya existe una red virtual con el nombre del negocio. No se modificará ni se duplicará.',tunnel_mismatch:'El túnel registrado no coincide con el negocio o fue eliminado. Revisión manual necesaria.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
  }
  return {stage:stages.includes(stage)?stage:'tunnel',kind,status,codes,message,at:Date.now()};
 }
 export function canRecoverTunnel(r){
  return !!r && ['uncertain','creating'].includes(r.state)&&r.stage==='tunnel'&&
  !['tunnelId','networkId','vnetId','denyId','allowId','routeId'].some(k=>r[k]);
+}
+export function canRecoverNetwork(r){
+ return !!r && ['uncertain','creating'].includes(r.state)&&r.stage==='network'&&uuid(r.tunnelId)&&
+ !['networkId','vnetId','denyId','allowId','routeId'].some(k=>r[k]);
+}
+export function canRecoverRemote(r){return canRecoverTunnel(r)||canRecoverNetwork(r);}
+export async function checkNetworkAbsent(r,api){
+ if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName)||!uuid(r.tunnelId))throw new SetupError('missing_stage');
+ const tunnel=await api('GET','/cfd_tunnel/'+r.tunnelId);
+ if(tunnel?.id!==r.tunnelId||tunnel.name!==r.networkName||tunnel.config_src!=='cloudflare'||tunnel.deleted_at)throw new SetupError('tunnel_mismatch');
+ const page=await api('GET','/teamnet/virtual_networks?name='+encodeURIComponent(r.networkName)+'&is_deleted=false&page=1&per_page=100',undefined,true);
+ if(!Array.isArray(page?.result)||page.result.some(t=>typeof t?.name!=='string'))throw new SetupError('lookup_incomplete');
+ if(page.result.some(t=>t.name===r.networkName))throw new SetupError('existing_network');
+ const info=page.info;
+ if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=100)throw new SetupError('lookup_incomplete');
+ return true;
+}
+export async function checkRecoveryAbsent(r,api){
+ if(canRecoverTunnel(r))return checkTunnelAbsent(r,api);
+ if(canRecoverNetwork(r))return checkNetworkAbsent(r,api);
+ throw new SetupError('missing_stage');
 }
 export async function checkTunnelAbsent(r,api){
  if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName))throw new SetupError('missing_stage');
@@ -45,7 +80,7 @@ export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options
   // Manual mode never follows a redirect; reject all 3xx before reading response content.
   if(r.status>=300&&r.status<400)throw new SetupError('redirect');
   let j;try{j=await r.json();}catch{if(!r.ok)throw new ProviderError(r.status);throw new SetupError('invalid_response');}
-  if(!r.ok||j?.success!==true)throw new ProviderError(r.status,Array.isArray(j?.errors)?j.errors.map(x=>x?.code):[]);
+  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];throw new ProviderError(r.status,errors.map(x=>x?.code),providerHint(errors));}
   return withInfo?{result:j.result,info:j.result_info}:j.result;
  };
 }
@@ -69,7 +104,9 @@ export async function provisionStep(r,api){
   return {tunnelId:resource(t)};
  }
  if(stage==='network'){
-  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName,is_default_network:false});
+  await checkNetworkAbsent(r,api);
+  // Official API defaults to non-default when only name is supplied.
+  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName});
   if(n.name!==r.networkName||n.is_default_network!==false)throw new Error('Red no aislada');
   return {networkId:resource(n),vnetId:n.id};
  }

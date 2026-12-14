@@ -1,6 +1,6 @@
 import {DurableObject} from 'cloudflare:workers';
 import {hex64,initial,transition} from './core.mjs';
-import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverTunnel,checkTunnelAbsent} from './provision.mjs';
+import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverRemote,checkRecoveryAbsent} from './provision.mjs';
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const token=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -40,15 +40,15 @@ export class CentralStore extends DurableObject {
   this.provisioning.add(id);
   try{
    if(m[2]==='recover-remote'){
-    if(!canRecoverTunnel(b.remote))return json({error:'Solo se recupera automáticamente la primera etapa sin recursos registrados'},409);
+    if(!canRecoverRemote(b.remote))return json({error:'Solo se recuperan automáticamente túnel o red virtual sin recursos posteriores registrados'},409);
     try{
-     await checkTunnelAbsent(b.remote,api());
+     await checkRecoveryAbsent(b.remote,api());
      return json({remote:this.change(id,x=>{
-      if(!canRecoverTunnel(x.remote))throw Error('Estado cambiado');
+      if(!canRecoverRemote(x.remote)||x.remote.stage!==b.remote.stage)throw Error('Estado cambiado');
       x.remote.state='pending';delete x.remote.diagnostic;return remoteView(x.remote);
      })});
     }catch(e){
-     const d=diagnostic(e,'tunnel');
+     const d=diagnostic(e,b.remote.stage);
      this.change(id,x=>{x.remote.state='uncertain';x.remote.diagnostic=d;});
      return json({error:d.message,diagnostic:d},503);
     }
@@ -103,7 +103,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.7',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.8',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(p!=='/v1/enroll'&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);

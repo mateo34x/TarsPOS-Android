@@ -30,3 +30,6 @@ Diagnóstico persistente por etapa: estado HTTP y códigos numéricos del provee
 
 ## Backend 0.0.7
 Compatibilidad Workers 2026-12-01: fetch usa redirect manual y rechaza respuestas 3xx sin seguirlas ni leer su cuerpo. No cambia credenciales ni políticas. Timeout 10s; errores de transporte, tipo de solicitud, timeout y redirección diferenciados con mensajes propios. Compatible con IPA 0.0.8 ya instalada. Verificar despliegue /health y usar Comprobar y recuperar; no reintentar si existen recursos o consulta incompleta.
+
+## Backend 0.0.8
+Recuperación de red virtual: valida túnel previamente registrado y ausencia de red con nombre exacto mediante lectura completa. No adopta ni duplica redes. Crea con cuerpo mínimo documentado {name}, exige is_default_network=false antes de persistir y conserva políticas y ruta final. Clasifica mensajes de proveedor en categorías fijas sin exponer texto crudo. Código 1030 no identifica por sí solo el motivo. Compatible con IPA 0.0.8; su texto de recuperación menciona túnel aunque también permite red virtual. Pruebas físicas y aislamiento pendientes.

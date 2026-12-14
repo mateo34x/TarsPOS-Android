@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI,checkTunnelAbsent,canRecoverTunnel,diagnostic,ProviderError} from './provision.mjs';
+import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI,checkTunnelAbsent,canRecoverTunnel,canRecoverNetwork,checkRecoveryAbsent,providerHint,diagnostic,ProviderError} from './provision.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 test('only canonical RFC1918 host and single explicit email',()=>{
  for(const ip of ['127.0.0.1','8.8.8.8','192.168.1.0','192.168.1.255','192.168.01.2','192.168.1.2/24','100.64.1.2'])assert.equal(privateIP(ip),false);
@@ -14,7 +14,9 @@ test('route is last, non-default network and exact deny/allow verified',async()=
   calls.push([method,p,body]);
   if(p.startsWith('/cfd_tunnel?'))return {result:[],info:{page:1,total_count:0}};
   if(p==='/cfd_tunnel')return{id:id(2),name:body.name,config_src:'cloudflare'};
-  if(p==='/teamnet/virtual_networks')return{id:id(3),name:body.name,is_default_network:false};
+  if(p==='/cfd_tunnel/'+id(2))return{id:id(2),name:r.networkName,config_src:'cloudflare'};
+  if(p.startsWith('/teamnet/virtual_networks?'))return{result:[],info:{page:1,total_count:0}};
+  if(p==='/teamnet/virtual_networks'){assert.deepEqual(body,{name:r.networkName});return{id:id(3),name:body.name,is_default_network:false};}
   if(p==='/access/apps'){const x={...body,id:body.name.endsWith('-deny')?id(4):id(5)};apps[x.id]=x;return x;}
   if(p.endsWith('/policies'))return apps[p.split('/')[3]].policies;
   if(p.startsWith('/access/apps/'))return apps[p.split('/')[3]];
@@ -90,4 +92,29 @@ test('transport errors are classified without reflecting exception messages',asy
   const api=cloudAPI(env,async()=>{throw error});
   try{await api('GET','/cfd_tunnel');assert.fail('expected failure')}catch(e){const d=diagnostic(e,'tunnel');assert.equal(d.kind,kind);assert.equal(JSON.stringify(d).includes('hidden token'),false);}
  }
+});
+
+test('network recovery verifies recorded tunnel and complete absence without mutating resources',async()=>{
+ const r={state:'uncertain',stage:'network',networkName:'tars-pos-'+id(1),tunnelId:id(2),ip:'10.0.0.2',email:'owner@example.com'};
+ assert.equal(canRecoverNetwork(r),true);
+ assert.equal(canRecoverNetwork({...r,networkId:id(3)}),false);
+ assert.equal(canRecoverNetwork({...r,tunnelId:null}),false);
+ const calls=[];
+ const api=async(m,p,b)=>{
+  calls.push([m,p]);if(p==='/cfd_tunnel/'+id(2))return {id:id(2),name:r.networkName,config_src:'cloudflare'};
+  if(m==='GET')return {result:[],info:{page:1,total_count:0}};
+  assert.deepEqual(b,{name:r.networkName});return {id:id(3),name:r.networkName,is_default_network:false};
+ };
+ assert.equal(await checkRecoveryAbsent(r,api),true);assert.equal(calls.length,2);assert.ok(calls.every(x=>x[0]==='GET'));
+ const got=await provisionStep(r,api);assert.equal(got.vnetId,id(3));assert.equal(calls.filter(x=>x[0]==='POST').length,1);
+ let posts=0;
+ const duplicate=async(m,p)=>{if(m==='POST')posts++;if(p.startsWith('/cfd_tunnel/'))return{id:id(2),name:r.networkName,config_src:'cloudflare'};return{result:[{name:r.networkName}],info:{page:1,total_count:1}}};
+ await assert.rejects(provisionStep(r,duplicate),/existing_network/);assert.equal(posts,0);
+ await assert.rejects(checkRecoveryAbsent(r,async()=>({id:id(2),name:'other-business',config_src:'cloudflare'})),/tunnel_mismatch/);
+ await assert.rejects(checkRecoveryAbsent(r,async(m,p)=>p.startsWith('/cfd_tunnel/')?{id:id(2),name:r.networkName,config_src:'cloudflare'}:{result:[],info:{page:1,total_count:1}}),/lookup_incomplete/);
+});
+test('never expose arbitrary provider messages when classifying a rejected network name',()=>{
+ const hint=providerHint([{message:'Invalid name length, maximum 32 characters: SECRET_TOKEN'}]);
+ assert.match(hint,/longitud/);assert.equal(hint.includes('SECRET_TOKEN'),false);
+ assert.equal(providerHint([{message:'arbitrary opaque secret'}]),null);
 });
