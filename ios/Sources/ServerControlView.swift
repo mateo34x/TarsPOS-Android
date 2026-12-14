@@ -51,12 +51,8 @@ struct ServerControlView: View {
                     tile("Crear respaldo","externaldrive.badge.plus",neutral,light,disabled:disabled){selected="backup"}
                     tile("Ver registros","terminal",neutral,light,disabled:false){showingLogs=true}
                     tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){pairPhone="+57 ";pairError="";showingPair=true}
-                    tile("Comprobar impresora","printer",neutral,light,disabled:disabled){selected="printer"}
+                    
                 }
-                Button { selected="printerTest" } label: {
-                    Label("Imprimir prueba USB",systemImage:"printer").frame(maxWidth:.infinity,alignment:.leading).padding(14)
-                        .background(cardColor,in:RoundedRectangle(cornerRadius:16))
-                }.buttonStyle(.plain).disabled(disabled || !running)
                 VStack(alignment:.leading,spacing:4) {
                     Toggle(isOn:Binding(get:{state.flag("auto")},set:{ value in Task{await execute(value ? "autoOn":"autoOff")} })) {
                         Label("Arranque automático",systemImage:"iphone").font(.headline)
@@ -134,14 +130,7 @@ struct ServerControlView: View {
                 if !state.str("linkedPhone").isEmpty {Text("Número vinculado: "+state.str("linkedPhone")).font(.footnote).foregroundStyle(.secondary)}
                 indicator("Base de datos",state.flag("database"),"disponible","no disponible")
                 indicator("Servidor API",state.flag("api"),"activo","no disponible")
-                indicator("Impresora",usb.flag("detected"),"USB detectada","por comprobar")
-                if !usb.isEmpty {
-                    let permission=usb.str("permission")
-                    let print=usb.str("lastPrint")
-                    Text((permission=="granted" ? "Permiso concedido" : permission=="denied" ? "Permiso sin confirmar":"Permiso por verificar") +
-                         (print=="sent" ? " · Prueba enviada" : print=="uncertain" ? " · Prueba no confirmada":""))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(16)
             .background(cardColor,in:RoundedRectangle(cornerRadius:16))

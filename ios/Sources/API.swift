@@ -262,7 +262,7 @@ enum Vault {
         UserDefaults.standard.set(origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     private func privateProfile(_ host: String,_ key: String,_ fingerprint: String,_ certificate: String) throws -> AccessProfile {
-        guard let origin=AccessProfile.privateOrigin(host) else{throw APIError(message:"Usa https://IP-privada:8766")}
+        guard let origin=AccessProfile.privateOrigin(host) else{throw APIError(message:"Usa https://IP-privada:8866")}
         var pin=fingerprint.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().replacingOccurrences(of:":",with:"")
         let pem=certificate.trimmingCharacters(in:.whitespacesAndNewlines)
         if !pem.isEmpty {
@@ -318,7 +318,7 @@ enum Vault {
         } else if secureCommercial || privateCommercial {
             guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales del perfil HTTPS")}
             url=parts
-        } else {url.scheme="http";url.host=host;url.port=8766}
+        } else {url.scheme="http";url.host=host;url.port=8866}
         if webSocket { url.scheme = url.scheme == "https" ? "wss" : "ws" }
         url.path="/api/"+path;url.queryItems=[URLQueryItem(name:"mode",value:currentMode)]+extra
         guard let endpoint=url.url else{throw APIError(message:"Dirección inválida")}

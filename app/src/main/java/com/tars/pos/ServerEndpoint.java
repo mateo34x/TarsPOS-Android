@@ -33,9 +33,9 @@ final class ServerEndpoint {
     static ServerEndpoint parse(String input,String fingerprint) {
         if(input==null)return null;
         String origin=input.trim(), pin=normalizePin(fingerprint);
-        if(MainActivity.validHost(origin))return new ServerEndpoint("http://"+origin+":8766",origin,"");
+        if(MainActivity.validHost(origin))return new ServerEndpoint("http://"+origin+":8866",origin,"");
         if(origin.endsWith("/"))origin=origin.substring(0,origin.length()-1);
-        if(!origin.matches("https://[0-9.]{7,15}:8766")||!pin.matches("[a-f0-9]{64}"))return null;
+        if(!origin.matches("https://[0-9.]{7,15}:8866")||!pin.matches("[a-f0-9]{64}"))return null;
         String host=origin.substring(8,origin.length()-5);
         String[] octets=host.split("\\.",-1);
         if(octets.length!=4)return null;

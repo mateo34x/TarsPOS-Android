@@ -18,7 +18,7 @@ final class PrivateConnectionPage extends InstallerPage {
         android.widget.LinearLayout.LayoutParams cardPosition=new android.widget.LinearLayout.LayoutParams(-1,-2);cardPosition.topMargin=activity.dp(12);cardPosition.bottomMargin=activity.dp(12);
         android.widget.LinearLayout form=activity.cardInto(body,activity.PANEL,cardPosition,null);
         form.addView(activity.text("Datos de conexión",18,activity.INK,true));
-        origin=activity.assistedInput(form,"URL privada · https://IP:8766",session.host.startsWith("https://")?session.host:"",
+        origin=activity.assistedInput(form,"URL privada · https://IP:8866",session.host.startsWith("https://")?session.host:"",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         fingerprint=activity.assistedInput(form,"Huella SHA-256 del Android servidor",session.pin,InputType.TYPE_CLASS_TEXT);
         password=activity.assistedInput(form,"Clave individual de acceso","",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);

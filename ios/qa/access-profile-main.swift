@@ -8,10 +8,10 @@ precondition(AccessProfile(origin:"https://pos.example.com",apiKey:key,clientID:
 precondition(!AccessProfile(origin:"https://pos.example.com",apiKey:key,clientID:"a\nb",clientSecret:"secret").valid)
 print("Access profile tests passed")
 
-let privateURL="https://192.168.1.2:8766"
+let privateURL="https://192.168.1.2:8866"
 precondition(AccessProfile.privateOrigin(privateURL)==privateURL)
-precondition(AccessProfile.privateOrigin("https://10.1.2.3:8766/")=="https://10.1.2.3:8766")
-for x in ["http://192.168.1.2:8766","https://192.168.1.2","https://192.168.1.2:443","https://192.168.1.2:8766/a","https://127.0.0.1:8766","https://100.64.1.2:8766","https://8.8.8.8:8766","https://192.168.01.2:8766","https://u@192.168.1.2:8766"]{precondition(AccessProfile.privateOrigin(x)==nil,x)}
+precondition(AccessProfile.privateOrigin("https://10.1.2.3:8866/")=="https://10.1.2.3:8866")
+for x in ["http://192.168.1.2:8866","https://192.168.1.2","https://192.168.1.2:443","https://192.168.1.2:8866/a","https://127.0.0.1:8866","https://100.64.1.2:8866","https://8.8.8.8:8866","https://192.168.01.2:8866","https://u@192.168.1.2:8866"]{precondition(AccessProfile.privateOrigin(x)==nil,x)}
 precondition(AccessProfile(origin:privateURL,apiKey:key,clientID:"private-tls-v1",clientSecret:key).valid)
 precondition(!AccessProfile(origin:privateURL,apiKey:key,clientID:"private-tls-v1",clientSecret:"invalid").valid)
 precondition(!AccessProfile(origin:privateURL,apiKey:key,clientID:"access",clientSecret:key).valid)

@@ -791,12 +791,12 @@ struct Settings:View{
     var body:some View{Form{
         Section("Instalador"){
             if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
-            Text("Laboratorio TARS Pet. No instalar sobre un negocio POS. Despliegue independiente pendiente.").font(.footnote)
+            Text("TARS Pet utiliza su propio servidor Android y claves. Acceso HTTPS local por Wi-Fi; Central y acceso por Internet pendientes.").font(.footnote)
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
         Section("TARS AutoConnect / servidor privado"){
-            Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("Cloudflare Private").tag("private")}.disabled(pos.busy)
-            TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("HTTPS privado").tag("private")}.disabled(pos.busy)
+            TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8866":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             if connectionKind=="private"{
                 TextField("Huella SHA-256 del certificado",text:$fingerprint).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -821,7 +821,7 @@ struct Settings:View{
         }
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if pos.commercialAvailable || pos.mode=="real"{Text("Real").tag("real")}}.disabled(pos.busy)}
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
-        Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "Cloudflare Private: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
+        Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "HTTPS privado: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
     }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
     private func connectPrivate(save: Bool) async {
         probing=true

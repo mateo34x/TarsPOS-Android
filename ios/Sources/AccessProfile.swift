@@ -23,9 +23,9 @@ struct AccessProfile: Codable {
     static func privateOrigin(_ value:String) -> String? {
         let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
         let trimmed=clean.hasSuffix("/") ? String(clean.dropLast()) : clean
-        guard let u=URLComponents(string:trimmed),u.scheme=="https",let h=u.host,u.port==8766,
+        guard let u=URLComponents(string:trimmed),u.scheme=="https",let h=u.host,u.port==8866,
               u.user==nil,u.password==nil,u.path.isEmpty,u.query==nil,u.fragment==nil,
-              trimmed=="https://"+h+":8766" else{return nil}
+              trimmed=="https://"+h+":8866" else{return nil}
         let parts=h.split(separator:".",omittingEmptySubsequences:false)
         let v=parts.compactMap{Int($0)}
         guard parts.count==4,v.count==4,v.allSatisfy({(0...255).contains($0)}),
