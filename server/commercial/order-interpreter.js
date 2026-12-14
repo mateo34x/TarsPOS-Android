@@ -30,7 +30,7 @@ const words = ['','uno','dos','tres','cuatro','cinco','seis','siete','ocho','nue
 const quantities = new Map(words.slice(1).map((word,i)=>[word,i+1]));
 for (const word of ['un','una','otro','otra']) quantities.set(word,1);
 const paymentRE = /\b(?:efectivo|efetivo|efec|efect|cash|contra\s*entrega|tra(?:ns|s)ferencia|transf|transfer|nequi|neky|daviplata|bancolombia)\b/g;
-const paymentOnly=/^(?:(?:pago|pagare|voy a pagar)\s+(?:en|por|con)\s+|(?:en|por|con)\s+)?(?:efectivo|efetivo|efec|efect|cash|contra\s*entrega|tra(?:ns|s)ferencia|transf|transfer|nequi|neky|daviplata|bancolombia)(?: por favor)?$/i;
+const paymentOnly=/^(?:mixto|pago mixto|efectivo y transferencia|transferencia y efectivo)$|^(?:(?:pago|pagare|voy a pagar)\s+(?:en|por|con)\s+|(?:en|por|con)\s+)?(?:efectivo|efetivo|efec|efect|cash|contra\s*entrega|tra(?:ns|s)ferencia|transf|transfer|nequi|neky|daviplata|bancolombia)(?: por favor)?$/i;
 const clean = text => String(text ?? '').trim().replace(/^[\s:;,.–-]+|[\s;,.–-]+$/g,'').trim();
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 
@@ -51,7 +51,7 @@ function telephone(text) {
 
 function paymentMethod(text) {
   const methods=[...normalize(text).matchAll(paymentRE)].map(([value])=>/^(?:efe|cash|contra)/.test(value)?'cash':'transfer');
-  return new Set(methods).size===1?methods[0]:null;
+  return /\bmixto\b/.test(normalize(text))||new Set(methods).size===2?'mixed':new Set(methods).size===1?methods[0]:null;
 }
 
 function recipient(text) {

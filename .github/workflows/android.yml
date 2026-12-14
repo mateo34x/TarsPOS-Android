@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [installer-v100, installer-remote-onboarding, central-cloud-free]
+    branches: [installer-v100, installer-remote-onboarding, central-cloud-free, pos-design-mixed-v101]
   workflow_dispatch:
 jobs:
   apk:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --prefix server && npm test --prefix server
+      - run: npm ci --prefix server && npm test --prefix server && node --test server/qa/mixed-payment-test.js
       - name: Verify fresh installer
         run: |
           bash -n server/installer/install.sh

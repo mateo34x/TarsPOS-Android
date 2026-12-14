@@ -1,5 +1,6 @@
 'use strict';
 
+const {hasTransfer}=require('./payment');
 const {reconciliationPending}=require('./order-change');
 
 const {randomUUID} = require('node:crypto');
@@ -52,7 +53,7 @@ function createSmartOrders({db, save, project, serial}) {
   function activeOrders(chat,test,alias) {
     if (test || !individualJid(chat)) return [];
     return Object.values(db.orders).filter(o => o.stage === 'confirmed' &&
-      o.fulfillment !== 'delivered' && (o.payment !== 'transfer' || o.verified) && linked(o,chat,alias));
+      o.fulfillment !== 'delivered' && (!hasTransfer(o) || o.verified) && linked(o,chat,alias));
   }
 
   function card(order) {
@@ -78,10 +79,10 @@ function createSmartOrders({db, save, project, serial}) {
     if(['dispatched','cancelled'].includes(value)&&['address','waiting','received','quoted','accepted','extra_proof','extra_review','refund'].includes(order.locationChange?.state))throw Error('Resuelve el cambio de ubicación antes de despachar');
     if (value === 'cancelled') {
       if (['cancelled','delivered'].includes(current) || (!test && (current === 'dispatched' || order.source === 'pos')) ||
-          order.proof || (order.payment === 'transfer' && (order.verified || order.stage === 'confirmed'))) {
+          order.proof || (hasTransfer(order) && (order.verified || order.stage === 'confirmed'))) {
         throw Error('No se puede cancelar automáticamente: revisa pago o estado');
       }
-    } else if (order.stage !== 'confirmed' || (order.payment === 'transfer' && !order.verified) ||
+    } else if (order.stage !== 'confirmed' || (hasTransfer(order) && !order.verified) ||
       !(nextStates[current] || []).includes(value)) {
       throw Error('Transición no permitida');
     }
@@ -93,6 +94,7 @@ function createSmartOrders({db, save, project, serial}) {
       delete order.cancelRequested;
     } else {
       order.fulfillment = value;
+      if(value==='delivered'&&order.payment==='mixed')order.cashCollectedAt=at;
       order[value + 'By'] = actor;
       order[value + 'At'] = at;
     }

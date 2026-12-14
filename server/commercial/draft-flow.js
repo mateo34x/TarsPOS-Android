@@ -5,10 +5,10 @@ const {analyzeOrder, intentPhrase, deliveryType, cashAmount, cancelsEdit}=requir
 const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
 const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
 const keys={items:'items',address:'address',phone:'recipientPhone',payment:'payment',name:'recipientName'};
-const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash']);
+const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash','mixed_amount']);
 const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
 const edit=/^(?:2|modificar(?: informacion| mi pedido)?|cambiar(?: informacion| mi pedido)?|quiero modificar mi pedido)$/;
-const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','unresolved'];
+const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','transferAmount','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','unresolved'];
 const manualLocation=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/;
 const explicitEdit={
   phone:/^(?:(?:mi|el) )?(?:telefono|numero|celular) es otro$|^(?:cambia(?:r)?|corrige) (?:mi |el )?(?:telefono|numero|celular)$/,
@@ -50,7 +50,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    const cash=Number.isSafeInteger(draft.cash)?'\nPagas con: '+cop(draft.cash)+'\nCambio: '+cop(draft.cash-total(draft)):'';
    return '📋 CONFIRMACIÓN DE TU PEDIDO\n\nProductos:\n'+products+delivery+route+'\n\nTotal: '+cop(total(draft))+
      '\n\nNombre: '+draft.recipientName+'\nTeléfono: '+draft.recipientPhone+address+'\nEntrega: '+deliveryLabel(draft)+
-     '\nForma de pago: '+(draft.payment==='cash'?'Efectivo':'Transferencia')+cash+
+     '\nForma de pago: '+(draft.payment==='mixed'?'Mixto (efectivo y transferencia)':draft.payment==='cash'?'Efectivo':'Transferencia')+cash+
      '\n\n¿La información es correcta?\n\n1️⃣ Confirmar pedido.\n2️⃣ Modificar información.\n3️⃣ Cancelar solicitud.';
  }
  async function offer(socket,draft){
@@ -152,6 +152,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    switch(draft.stage){
      case 'location':return LOCATION_PROMPT;
      case 'quote':return 'La tarifa del domicilio está pendiente de cotización.';
+     case 'mixed_amount':return '¿Cuánto transferirás?';
      case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir «exacto» o el monto.';
      case 'proof':return 'Envía una foto o PDF del comprobante.';
      case 'verify_transfer':return 'Estamos verificando tu transferencia.';
@@ -204,6 +205,12 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      return true;
    }
    if(draft.stage==='verify_transfer'){await reply(socket,draft,prompt(draft));return true;}
+   if(draft.stage==='mixed_amount'){
+     const value=cashAmount(p,total(draft));
+     if(!Number.isSafeInteger(value)||value<=0||value>=total(draft)){await reply(socket,draft,'Indica un monto de transferencia mayor a cero y menor al total.');return true;}
+     draft.transferAmount=value;change(draft,'proof',false);
+     await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
+   }
    if(!intakeStates.has(draft.stage))return false;
    if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p))){
      const loc=content.locationMessage;
@@ -234,7 +241,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text)){
      if(!draft.reviewReady){await offer(socket,draft);return true;}
      draft.customerAcceptedAt=Date.now();
-     if(draft.payment==='transfer'){
+     if(draft.payment==='mixed'){
+       change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');
+     }else if(draft.payment==='transfer'){
        change(draft,'proof',false);
        await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
      }else if(draft.delivery==='delivery'&&draft.cash==null){
