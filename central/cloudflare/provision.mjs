@@ -6,8 +6,8 @@ export const privateIP=v=>{
  return a[0]===10||(a[0]===172&&a[1]>=16&&a[1]<=31)||(a[0]===192&&a[1]===168);
 };
 export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
-export const remoteProduct=r=>{const m=/^tars-(pos|pet)-([a-f0-9-]{36})$/.exec(r?.networkName||'');if(!m||!uuid(m[2]))throw Error('Red inválida');return m[1];};
-export const remotePort=r=>remoteProduct(r)==='pet'?'8866':'8766';
+export const remoteProduct=r=>{const m=/^tars-([a-z][a-z0-9]{1,15})-([a-f0-9-]{36})$/.exec(r?.networkName||'');if(!m||!uuid(m[2]))throw Error('Red inválida');return m[1];};
+export const remotePort=r=>{const p=remoteProduct(r);if(p==='pos')return '8766';if(p==='pet')return '8866';if(!Number.isInteger(r.port)||r.port<1024||r.port>65535)throw Error('Puerto no autorizado');return String(r.port);};
 export const remoteNameValid=r=>{try{remoteProduct(r);return true;}catch{return false;}};
 export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
 export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverRemote(r),cleanup:r.cleanup??null}:null;
