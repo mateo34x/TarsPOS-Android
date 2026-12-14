@@ -24,6 +24,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
  let db;
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
+ db.owners??={};db.pets??={};
  let broken=false,busyTick=false,chain=Promise.resolve();
  function save(){if(broken)throw Error('Persistencia no disponible');try{atomic(file,JSON.stringify(db));}catch(e){broken=true;throw e;}}
  function write(fn){if(broken)throw Error('Persistencia no disponible');const before=structuredClone(db);try{const result=fn();save();return result;}catch(e){db=before;throw e;}}
@@ -50,7 +51,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   if(!svc||!d.photo||!d.owner||!phoneRE.test(d.phone)||!d.pet||!d.size||!d.date||!available(d.date,svc.minutes,'',false,jid).includes(d.hour))throw Error('Datos incompletos o turno ya ocupado');
   const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase(),start=instant(d.date,d.hour);
   const a={id,jid,owner:d.owner,phone:d.phone,pet:d.pet,size:d.size,service:svc.name,observations:d.observations,photo:d.photo,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
-  write(()=>{db.appointments[id]=a;delete db.drafts[jid];});return a;
+  write(()=>{
+   let owner=Object.values(db.owners).find(x=>x.jid===jid);
+   if(!owner){owner={uid:'CLI-'+crypto.randomUUID(),jid,name:d.owner,phone:d.phone,created:now()};db.owners[owner.uid]=owner;}
+   let pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:d.pet,size:d.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
+   db.pets[pet.uid]=pet;a.ownerUid=owner.uid;a.petUid=pet.uid;
+   db.appointments[id]=a;delete db.drafts[jid];});return a;
  }
  function queue(a,type,body){
   const id=a.id+':'+type;
@@ -77,6 +83,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
    if(typeof body.enabled!=='boolean')throw Error('Estado inválido');
    write(()=>{db.settings.enabled=body.enabled;});return {message:body.enabled?'Bot habilitado':'Bot pausado'};
   }
+  if(body.action==='owners')return {owners:Object.values(db.owners).map(({jid,...x})=>x)};
+  if(body.action==='pets')return {pets:Object.values(db.pets).filter(x=>!body.ownerUid||x.ownerUid===body.ownerUid)};
+  if(body.action==='petProfile'){
+   const pet=db.pets[body.petUid];if(!pet)throw Error('Mascota no encontrada');
+   if(!['unclassified','calm','nervous','aggressive'].includes(body.temperament)||typeof body.notes!=='string')throw Error('Clasificación inválida');
+   write(()=>{pet.temperament=body.temperament;pet.notes=clean(body.notes,2000);});return {message:'Perfil actualizado'};
+  }
   const a=db.appointments[body.id];if(!a)throw Error('Cita no encontrada');
   if(body.action==='photo'){
    if(!/^[a-f0-9-]{36}\.jpg$/.test(a.photo))throw Error('Foto no disponible');
@@ -92,7 +105,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   if(body.action==='state'){
    const next={confirmed:'in_service',in_service:'completed'}[a.status];
    if(body.status!==next)throw Error('Transición no permitida');
-   write(()=>{a.status=next;a.updated=now();});return {message:'Estado actualizado'};
+   write(()=>{a.status=next;a.updated=now();if(next==='completed'&&db.pets[a.petUid])db.pets[a.petUid].lastVisit=now();});return {message:'Estado actualizado'};
   }
   throw Error('Acción no permitida');
  }
