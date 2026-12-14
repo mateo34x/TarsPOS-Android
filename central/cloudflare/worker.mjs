@@ -24,7 +24,7 @@ export class CentralStore extends DurableObject {
   if(route==='/v1/agent/tunnel'){
    const b=db.businesses.find(x=>!x.revoked&&hex64(authHash)&&x.agentHash===authHash);
    if(!b||method!=='POST')return json({error:'No autorizado'},401);
-   if(!remoteEnabled(this.env,productOf(b)))return json({error:'Acceso remoto del producto aún no habilitado'},409);
+   if(!remoteEnabled(this.env,productOf(b)))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
    if(b.remote?.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
    if(!configured(this.env))return json({error:'Aprovisionamiento no habilitado'},503);
    if(!privateIP(body.ip)||b.remote?.state!=='ready'||b.remote.ip!==body.ip)return json({error:'Prepara acceso privado del negocio en Central con esta IP'},409);
@@ -40,7 +40,7 @@ export class CentralStore extends DurableObject {
   if(!configured(this.env))return json({error:'Configura autorización Cloudflare en el Worker'},503);
   const id=m[1],b=db.businesses.find(x=>x.id===id&&(m[2]==='cleanup-remote'||!x.revoked));
   if(!b||!uuid(id))return json({error:'Negocio no encontrado'},404);
-  if(!remoteEnabled(this.env,productOf(b))&&['provision','recover-remote'].includes(m[2]))return json({error:'Acceso remoto del producto aún no habilitado'},409);
+  if(!remoteEnabled(this.env,productOf(b))&&['provision','recover-remote'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
   if(b.remote&&b.remote.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
   this.provisioning.add(id);
