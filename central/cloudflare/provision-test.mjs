@@ -47,7 +47,7 @@ test('token only for own prepared route and exact IP',async()=>{
 });
 test('provider secret is sent only to exact Cloudflare origin and redirects prohibited',async()=>{
  const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
- const api=cloudAPI(env,async(url,req)=>{assert.equal(new URL(url).origin,'https://api.cloudflare.com');assert.equal(req.redirect,'error');assert.equal(req.headers.Authorization,'Bearer '+env.TARS_CF_API_TOKEN);return {ok:true,json:async()=>({success:true,result:{id:id(1)}})}});
+ const api=cloudAPI(env,async(url,req)=>{assert.equal(new URL(url).origin,'https://api.cloudflare.com');assert.equal(req.redirect,'manual');assert.equal(req.headers.Authorization,'Bearer '+env.TARS_CF_API_TOKEN);return {ok:true,json:async()=>({success:true,result:{id:id(1)}})}});
  assert.equal((await api('POST','/cfd_tunnel',{name:'test'})).id,id(1));
 });
 
@@ -70,5 +70,24 @@ test('provider error retains numeric codes but never exposes raw message or secr
  try{await api('GET','/cfd_tunnel');assert.fail('expected rejection')}catch(e){
   assert.ok(e instanceof ProviderError);
   const d=diagnostic(e,'tunnel');assert.equal(d.status,403);assert.deepEqual(d.codes,[10000]);assert.equal(d.stage,'tunnel');assert.equal(JSON.stringify(d).includes('DO_NOT_EXPOSE_TOKEN'),false);assert.equal(JSON.stringify(d).includes('SECRET'),false);
+ }
+});
+
+test('manual redirect mode supports existing Workers compatibility date; redirect is blocked before body and no credential forwarding',async()=>{
+ const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
+ for(const status of [301,302,303,307,308]){
+  let calls=0,reads=0;
+  const api=cloudAPI(env,async(url,req)=>{
+   calls++;assert.equal(new URL(url).origin,'https://api.cloudflare.com');assert.equal(req.redirect,'manual');
+   return {status,ok:false,headers:new Headers({location:'https://untrusted.example'}),json:async()=>{reads++;throw Error('must not read')}};
+  });
+  await assert.rejects(api('GET','/cfd_tunnel'),/redirect/);assert.equal(calls,1);assert.equal(reads,0);
+ }
+});
+test('transport errors are classified without reflecting exception messages',async()=>{
+ const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
+ for(const [error,kind] of [[new TypeError('hidden token'), 'request_type'],[new DOMException('hidden token','TimeoutError'),'timeout'],[new Error('hidden token'),'transport']]){
+  const api=cloudAPI(env,async()=>{throw error});
+  try{await api('GET','/cfd_tunnel');assert.fail('expected failure')}catch(e){const d=diagnostic(e,'tunnel');assert.equal(d.kind,kind);assert.equal(JSON.stringify(d).includes('hidden token'),false);}
  }
 });

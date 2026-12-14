@@ -27,3 +27,6 @@ Tarjeta de IPv4 privada Wi-Fi antes de conectar, en Inicio y configuración téc
 
 ## Central 0.0.8 / backend 0.0.6
 Diagnóstico persistente por etapa: estado HTTP y códigos numéricos del proveedor, mensajes propios sin respuesta cruda ni credenciales. Recuperación solo de primera etapa incierta sin IDs registrados: consulta exacta de túnel activo con paginación confirmada; si existe o lectura incompleta, se mantiene bloqueo. Si está ausente, vuelve a pendiente sin crear nada; continuar hace una segunda consulta antes de crear. No adopta ni elimina recursos ajenos ni permite recuperar otras etapas automáticamente. keep_vars conserva interruptor de aprovisionamiento administrado en dashboard, no fija true en código. Probar con negocio de laboratorio y verificar identidad y aislamiento antes de uso real.
+
+## Backend 0.0.7
+Compatibilidad Workers 2026-12-01: fetch usa redirect manual y rechaza respuestas 3xx sin seguirlas ni leer su cuerpo. No cambia credenciales ni políticas. Timeout 10s; errores de transporte, tipo de solicitud, timeout y redirección diferenciados con mensajes propios. Compatible con IPA 0.0.8 ya instalada. Verificar despliegue /health y usar Comprobar y recuperar; no reintentar si existen recursos o consulta incompleta.

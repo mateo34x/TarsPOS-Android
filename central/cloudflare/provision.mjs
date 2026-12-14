@@ -19,7 +19,7 @@ export function diagnostic(e,stage){
   kind='provider';message=status===401||status===403?'Cloudflare rechazó la autorización. Comprueba token, cuenta y permisos.':status===429?'Cloudflare limitó las solicitudes. Comprueba los límites antes de reintentar.':status===400||status===422?'Cloudflare rechazó los parámetros. Revisa los códigos de la API.':status===409?'Cloudflare detectó un conflicto de recursos.':'Cloudflare no confirmó la operación.';
  }else if(e instanceof SetupError){
   kind=e.kind;
-  message=({transport:'No se confirmó la comunicación con la API de Cloudflare.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
+  message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
  }
  return {stage:stages.includes(stage)?stage:'tunnel',kind,status,codes,message,at:Date.now()};
 }
@@ -37,10 +37,13 @@ export async function checkTunnelAbsent(r,api){
  if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=100)throw new SetupError('lookup_incomplete');
  return true;
 }
-export function cloudAPI(env,fetcher=fetch){
+export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options)){
  if(!configured(env))throw new Error('Cloudflare no autorizado');
  return async (method,path,body,withInfo=false)=>{
-  let r;try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(7000)});}catch{throw new SetupError('transport');}
+  let r;try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(10000)});}catch(e){throw new SetupError(e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':e?.name==='TypeError'?'request_type':'transport');}
+  // Workers with compatibility dates before 2026-12-22 require opt-in for redirect:error.
+  // Manual mode never follows a redirect; reject all 3xx before reading response content.
+  if(r.status>=300&&r.status<400)throw new SetupError('redirect');
   let j;try{j=await r.json();}catch{if(!r.ok)throw new ProviderError(r.status);throw new SetupError('invalid_response');}
   if(!r.ok||j?.success!==true)throw new ProviderError(r.status,Array.isArray(j?.errors)?j.errors.map(x=>x?.code):[]);
   return withInfo?{result:j.result,info:j.result_info}:j.result;
