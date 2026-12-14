@@ -9,7 +9,7 @@ const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
 const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b)});
 export const productOf=b=>b.product==='pet'?'pet':'pos';
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
-export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now}){
+export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now,petRemoteReady=false}){
  const response=(status,data,changed=false)=>({status,data,changed});
  const fail=(status,error)=>response(status,{error});
  const admin=equal(authHash,adminHash);
@@ -45,7 +45,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   j.state=body.state;audit(agent.id,'restart_'+j.state);return response(200,{ok:true},true);
  }
  if(!admin)return fail(401,'Acceso no autorizado');
- if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view),products:['pos','pet']});
+ if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view),products:['pos','pet'],petRemoteReady:petRemoteReady===true});
  if(route==='/v1/businesses'&&method==='POST'){
   const name=typeof body.name==='string'?body.name.trim():'';
   const product=body.product===undefined?'pos':body.product;

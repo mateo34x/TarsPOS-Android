@@ -6,6 +6,9 @@ export const privateIP=v=>{
  return a[0]===10||(a[0]===172&&a[1]>=16&&a[1]<=31)||(a[0]===192&&a[1]===168);
 };
 export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
+export const remoteProduct=r=>{const m=/^tars-(pos|pet)-([a-f0-9-]{36})$/.exec(r?.networkName||'');if(!m||!uuid(m[2]))throw Error('Red inválida');return m[1];};
+export const remotePort=r=>remoteProduct(r)==='pet'?'8866':'8766';
+export const remoteNameValid=r=>{try{remoteProduct(r);return true;}catch{return false;}};
 export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
 export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverRemote(r),cleanup:r.cleanup??null}:null;
 export class ProviderError extends Error{
@@ -113,7 +116,7 @@ async function checkAccessAbsent(r,api,stage){
  return true;
 }
 export async function checkNetworkAbsent(r,api){
- if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName)||!uuid(r.tunnelId))throw new SetupError('missing_stage');
+ if(!remoteNameValid(r)||!uuid(r.tunnelId))throw new SetupError('missing_stage');
  const tunnel=await api('GET','/cfd_tunnel/'+r.tunnelId);
  if(tunnel?.id!==r.tunnelId||tunnel.name!==r.networkName||tunnel.config_src!=='cloudflare'||tunnel.deleted_at)throw new SetupError('tunnel_mismatch');
  // Use documented unfiltered list; compare exact names locally, never rely on filter support.
@@ -131,7 +134,7 @@ export async function checkRecoveryAbsent(r,api){
  throw new SetupError('missing_stage');
 }
 export async function checkTunnelAbsent(r,api){
- if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName))throw new SetupError('missing_stage');
+ if(!remoteNameValid(r))throw new SetupError('missing_stage');
  const page=await api('GET','/cfd_tunnel?name='+encodeURIComponent(r.networkName)+'&is_deleted=false&page=1&per_page=100',undefined,true);
  if(!Array.isArray(page?.result)||page.result.some(t=>typeof t?.name!=='string'))throw new SetupError('lookup_incomplete');
  if(page.result.some(t=>t.name===r.networkName))throw new SetupError('existing_tunnel');
@@ -154,8 +157,8 @@ export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options
  };
 }
 const resource=(r)=>{if(!uuid(r?.id))throw new Error('Identificador inválido');return r.id};
-const dest=(r,port)=>({type:'private',cidr:r.ip+'/32',vnet_id:r.vnetId,...(port?{port_range:'8766',l4_protocol:'tcp'}:{})});
-const appName=(r,allow)=>r.networkName+(allow?'-pos':'-deny');
+const dest=(r,port)=>({type:'private',cidr:r.ip+'/32',vnet_id:r.vnetId,...(port?{port_range:remotePort(r),l4_protocol:'tcp'}:{})});
+const appName=(r,allow)=>r.networkName+(allow?'-'+remoteProduct(r):'-deny');
 const appBody=(r,allow)=>({name:appName(r,allow),type:'self_hosted',destinations:[dest(r,allow)],allow_authenticate_via_warp:true,app_launcher_visible:false,session_duration:'24h',policies:[{name:allow?'Propietario autorizado':'Bloquear otros puertos',decision:allow?'allow':'deny',include:allow?[{email:{email:r.email}}]:[{everyone:{}}],precedence:1}]});
 function verifyApp(app,policies,r,allow){
  const expected=dest(r,allow),d=app?.destinations?.[0],p=policies?.[0],rule=p?.include?.[0];
@@ -163,7 +166,7 @@ function verifyApp(app,policies,r,allow){
 }
 export const stages=['tunnel','network','deny','allow','route'];
 export async function provisionStep(r,api){
- if(!privateIP(r.ip)||!emailOK(r.email)||!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName))throw new Error('Configuración inválida');
+ if(!privateIP(r.ip)||!emailOK(r.email)||!remoteNameValid(r))throw new Error('Configuración inválida');
  const stage=stages.find(x=>!r[x+'Id']);
  if(!stage)throw new Error('Ya preparado');
  if(stage==='tunnel'){
@@ -175,7 +178,7 @@ export async function provisionStep(r,api){
  if(stage==='network'){
   await checkNetworkAbsent(r,api);
   // Legacy documented request form; explicitly prevent changing the default network.
-  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName,comment:'TARS POS private network',is_default:false});
+  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName,comment:'TARS '+remoteProduct(r).toUpperCase()+' private network',is_default:false});
   if(n.name!==r.networkName||n.is_default_network!==false)throw new Error('Red no aislada');
   return {networkId:resource(n),vnetId:n.id};
  }
@@ -195,7 +198,7 @@ export async function provisionStep(r,api){
  return {routeId:resource(rt)};
 }
 export async function connectorToken(r,api,ip){
- if(r?.state!=='ready'||ip!==r.ip||!uuid(r.tunnelId)||!uuid(r.routeId))throw new Error('Ruta privada pendiente');
+ if(!remoteNameValid(r)||r?.state!=='ready'||ip!==r.ip||!uuid(r.tunnelId)||!uuid(r.routeId))throw new Error('Ruta privada pendiente');
  const route=await api('GET','/teamnet/routes/'+r.routeId);
  if(route.deleted_at||route.network!==r.ip+'/32'||route.virtual_network_id!==r.vnetId||route.tunnel_id!==r.tunnelId)throw new Error('Ruta ya no válida');
  // Recheck both policies before handing a connector credential to the agent.

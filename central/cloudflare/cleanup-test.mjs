@@ -49,3 +49,11 @@ test('missing or malformed configuration and public service remain blocked',()=>
  const i=id(2);
  for(const c of [null,{}, {tunnel_id:i},{tunnel_id:id(3),config:{}},{tunnel_id:i,source:'local',config:{}},{tunnel_id:i,config:[]},{tunnel_id:i,config:{ingress:null}},{tunnel_id:i,config:{ingress:{}}},{tunnel_id:i,config:{ingress:[null]}},{tunnel_id:i,config:{ingress:[{hostname:'example.com',service:'http_status:404'}]}},{tunnel_id:i,config:{ingress:[{service:'http://localhost:8766'}]}}])assert.throws(()=>verifyPrivateTunnelConfig(c,i));
 });
+
+test('Pet cleanup verifies product and distinct port',async()=>{
+ const f=fixture();f.b.product='pet';const r=f.b.remote,old=r.networkName;r.networkName='tars-pet-'+f.b.id;
+ f.state.tunnels[0].name=r.networkName;f.state.networks[0].name=r.networkName;
+ for(const a of f.state.apps){a.name=a.name.replace(old,r.networkName);if(a.id===r.allowId){a.name=r.networkName+'-pet';a.destinations[0].port_range='8866';}}
+ f.state.apps[0].destinations[0].port_range='8766';await assert.rejects(cleanupStep(f.b,[f.b],f.api));assert.equal(f.deletes.length,0);
+ f.state.apps[0].destinations[0].port_range='8866';assert.deepEqual(await cleanupStep(f.b,[f.b],f.api),['tunnel']);
+});

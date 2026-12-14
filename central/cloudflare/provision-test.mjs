@@ -172,3 +172,27 @@ test('Access recovery checks exact tunnel and isolated network, never adopts exi
  await assert.rejects(checkRecoveryAbsent(r,async(m,p)=>p.startsWith('/teamnet/virtual_networks/')?{id:id(3),name:r.networkName,is_default_network:true}:api(m,p)),/network_mismatch/);
  assert.match(diagnostic(new ProviderError(400,[12130]),'deny').message,/duración de sesión/);
 });
+
+test('Pet route only allows port 8866 and its own vnet; wrong POS port blocks token and route',async()=>{
+ const r={networkName:'tars-pet-'+id(11),ip:'192.168.1.2',email:'pet@example.com',tunnelId:id(12),networkId:id(13),vnetId:id(13)};
+ const apps={},calls=[];
+ const api=async(m,p,b)=>{
+ calls.push([m,p,b]);
+ if(p==='/access/apps?page=1&per_page=1000')return {result:Object.values(apps),info:{page:1,total_count:Object.keys(apps).length}};
+ if(p==='/teamnet/virtual_networks/'+id(13))return{id:id(13),name:r.networkName,is_default_network:false};
+ if(p==='/cfd_tunnel/'+id(12))return{id:id(12),name:r.networkName,config_src:'cloudflare'};
+ if(p==='/access/apps'){const x={...b,id:b.name.endsWith('-deny')?id(14):id(15)};apps[x.id]=x;return x;}
+ if(p.endsWith('/policies'))return apps[p.split('/')[3]].policies;
+ if(p.startsWith('/access/apps/'))return apps[p.split('/')[3]];
+ if(p==='/teamnet/routes')return{id:id(16),...b};
+ if(p==='/teamnet/routes/'+id(16))return{network:r.ip+'/32',tunnel_id:r.tunnelId,virtual_network_id:r.vnetId};
+ if(p.endsWith('/token'))return 'eyJ'+'a'.repeat(60);
+ throw Error(p);
+ };
+ for(let i=0;i<2;i++)Object.assign(r,await provisionStep(r,api));
+ const allow=apps[r.allowId];assert.equal(allow.name,r.networkName+'-pet');assert.equal(allow.destinations[0].port_range,'8866');
+ allow.destinations[0].port_range='8766';await assert.rejects(provisionStep(r,api));assert.ok(!calls.some(x=>x[1]==='/teamnet/routes'));
+ allow.destinations[0].port_range='8866';Object.assign(r,await provisionStep(r,api));r.state='ready';
+ assert.match(await connectorToken(r,api,r.ip),/^eyJ/);
+ allow.destinations[0].vnet_id=id(99);await assert.rejects(connectorToken(r,api,r.ip));
+});
