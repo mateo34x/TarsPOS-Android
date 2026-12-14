@@ -20,6 +20,8 @@ struct Business: Codable,Identifiable { let id:String; let name:String; let onli
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? (health?.server == "stopped" ? "Servidor apagado" : health?.api == true ? "Operativo" : "Agente en línea · API no disponible") : "Sin señal" }
  var statusColor:Color { revoked ? .red : isPaused ? .orange : online ? (health?.api == true && health?.server != "stopped" ? .green : .orange) : .secondary }
 }
+struct ProductDefinition: Codable,Identifiable { let id:String; let name:String; let port:Int }
+struct ProductListing: Codable { let products:[ProductDefinition] }
 struct Listing: Codable { let businesses:[Business]; let products:[String]?; let petRemoteReady:Bool? }
 struct Activation: Codable { let code:String }
 struct AuditEvent: Codable { let business:String; let event:String; let at:Double }
@@ -99,10 +101,10 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   }
  }
  func endpoint(_ base:String,_ route:String)throws->URL { guard let c=URLComponents(string:base),c.scheme=="https",c.host != nil,c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,["","/"].contains(c.path),let u=URL(string:base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+route) else{throw CentralError.invalid};return u }
- func request<T:Decodable>(_ route:String,body:[String:String]?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
+ func request<T:Decodable>(_ route:String,body:[String:String]?=nil,jsonBody:Data?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
   let k=secret ?? key;guard k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
   var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=(route.hasSuffix("/provision") || route.hasSuffix("/recover-remote") || route.hasSuffix("/cleanup-remote")) ? 120:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
-  if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
+  if let jsonBody {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=jsonBody} else if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
  func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);availableProducts=result.products ?? ["pos"];supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;lastVerified=Date();probeResult="";refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
@@ -236,6 +238,7 @@ struct Root:View {
  @State private var secret=""
  @State private var search=""
  @State private var register=false
+ @State private var manageProducts=false
  @State private var showRevoked=false
  @State private var productFilter="all"
  @Environment(\.scenePhase) private var phase
@@ -283,6 +286,7 @@ struct Root:View {
        Text("\(m.businesses.filter{$0.enrolled && !$0.online && !$0.isPaused && !$0.revoked}.count) sin señal").font(.caption).foregroundStyle(.secondary)
        }else{Text("No se puede confirmar el estado actual de los negocios.").font(.caption).foregroundStyle(.orange)}
        Button{register=true}label:{Label("Registrar negocio",systemImage:"plus")}.buttonStyle(PrimaryButton())
+       Button{manageProducts=true}label:{Label("Administrar productos",systemImage:"square.grid.2x2")}.disabled(!m.snapshotFresh)
       }
       Panel{
        HStack{Text("Uso estimado diario").font(.subheadline.weight(.semibold));Spacer();Text("\(estimate.formatted()) / 100.000").font(.caption.monospacedDigit())}
@@ -322,10 +326,47 @@ struct Root:View {
     .onChange(of:phase){value in if value == .active{Task{await m.refresh()}}}
     .task{host=m.origin;await m.refresh();while !Task.isCancelled{try? await Task.sleep(nanoseconds:5_000_000_000);if !Task.isCancelled && phase == .active{await m.refresh()}}}
     .sheet(isPresented:$register){RegisterBusinessView().environmentObject(m)}
+    .sheet(isPresented:$manageProducts){ManageProductsView().environmentObject(m)}
   }
  }
  func metric(_ title:String,_ count:Int,_ color:Color)->some View{
   VStack(alignment:.leading,spacing:5){Text(String(count)).font(.system(size:28,weight:.bold,design:.rounded)).foregroundStyle(color);Text(title).font(.caption).foregroundStyle(.secondary)}.frame(maxWidth:.infinity,alignment:.leading)
+ }
+}
+struct ManageProductsView:View{
+ @EnvironmentObject var m:Model
+ @Environment(\.dismiss) private var dismiss
+ @State private var products:[ProductDefinition]=[]
+ @State private var id="",name="",port="",error=""
+ @State private var busy=false
+ var body:some View{
+  NavigationStack{
+   Form{
+    Section("Productos autorizados"){ForEach(products){p in VStack(alignment:.leading){Text(p.name);Text(p.id+" · TCP "+String(p.port)).font(.caption).foregroundStyle(.secondary)}}}
+    Section("Nuevo producto"){
+     TextField("Identificador (ej. gym)",text:$id).textInputAutocapitalization(.never).autocorrectionDisabled()
+     TextField("Nombre comercial",text:$name)
+     TextField("Puerto TCP",text:$port).keyboardType(.numberPad)
+     Button("Registrar producto"){Task{await create()}}.disabled(busy || !m.connected || id.range(of:"^[a-z][a-z0-9]{1,15}$",options:.regularExpression)==nil || name.trimmingCharacters(in:.whitespacesAndNewlines).count<2 || !(1024...65535).contains(Int(port) ?? 0))
+     Text("El acceso remoto de productos nuevos permanece bloqueado hasta su validación.").font(.caption)
+    }
+    if busy{ProgressView()}
+    if !error.isEmpty{Text(error).foregroundStyle(.orange)}
+   }.navigationTitle("Productos TARS").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}}
+   .task{await load()}
+  }
+ }
+ func load()async{
+  guard !busy else{return};busy=true;defer{busy=false}
+  do{let r:ProductListing=try await m.request("/v1/products");products=r.products;error=""}catch{self.error="Catálogo no disponible. Comprueba que Central esté actualizado."}
+ }
+ func create()async{
+  guard !busy,let p=Int(port) else{return};busy=true;defer{busy=false}
+  do{
+   let body=try JSONEncoder().encode(ProductDefinition(id:id,name:name.trimmingCharacters(in:.whitespacesAndNewlines),port:p))
+   let r:ProductListing=try await m.request("/v1/products",jsonBody:body)
+   products=r.products;id="";name="";port="";error="";await m.refresh()
+  }catch{self.error="No se confirmó el registro. Comprueba el identificador, puerto y conexión."}
  }
 }
 struct RegisterBusinessView:View{
