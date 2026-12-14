@@ -10,7 +10,15 @@ test ! -L "$dir"
 mkdir -p -m 700 "$dir"
 exec 9>"$dir/setup.lock";flock -n 9
 export SVDIR="$PREFIX/var/service"
-source "$here/../server/installer/supervisor-ready.sh"
+if [[ -r "$here/supervisor-ready.sh" ]];then source "$here/supervisor-ready.sh";else source "$here/../server/installer/supervisor-ready.sh";fi
+noninteractive=false
+if [[ "${1:-}" == "--app" ]];then
+ noninteractive=true
+ [[ $# == 2 ]] || exit 1
+ origin="$2"
+ read -r code
+ [[ "$code" =~ ^[a-f0-9]{64}$ ]] || exit 1
+fi
 name=tars-pet-central-agent
 svc="$SVDIR/$name"
 dest="$dir/service"
@@ -19,13 +27,19 @@ if [[ -e "$svc" || -L "$svc" ]];then
 fi
 if [[ ! -f "$dir/config.json" ]];then
  echo 'Usa únicamente un negocio registrado como TARS Pet en un Central compatible.'
- read -r -p 'URL HTTPS de Central (entorno validado): ' origin
- read -r -s -p 'Código de activación Pet: ' code;echo
+ if [[ "$noninteractive" == false ]];then
+  read -r -p 'URL HTTPS de Central (entorno validado): ' origin
+  read -r -s -p 'Código de activación Pet: ' code;echo
+ fi
  printf '%s' "$code" | node "$here/central-agent.mjs" enroll "$origin"
+ unset code
+elif [[ "$noninteractive" == true ]];then
+ node -e 'const c=require(process.argv[1]);const u=new URL(process.argv[2]);if(c.product!=="pet"||c.origin!==u.origin||u.protocol!=="https:"||u.username||u.password||u.pathname!=="/"||u.search||u.hash)process.exit(1)' "$dir/config.json" "$origin"
  unset code
 fi
 if [[ ! -f "$dir/consent-set" ]];then
- read -r -p '¿Autoriza reiniciar solo TARS Pet desde Central? [s/N] ' answer
+ answer=N
+ if [[ "$noninteractive" == false ]];then read -r -p '¿Autoriza reiniciar solo TARS Pet desde Central? [s/N] ' answer;fi
  if [[ "$answer" == s || "$answer" == S ]];then touch "$dir/allow-restart";fi
  touch "$dir/consent-set"
 fi
