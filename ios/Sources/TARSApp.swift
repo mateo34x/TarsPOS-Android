@@ -774,6 +774,33 @@ struct Cashier:View {
         if await pos.resumeSale(){q=Array(repeating:0,count:512);cash="";transferAmount="";bytes=nil;photo=nil;verified=false}
     }
 }
+struct ProofZoomImage:UIViewRepresentable {
+    let image:UIImage
+    func makeCoordinator()->Coordinator{Coordinator()}
+    func makeUIView(context:Context)->UIScrollView{
+        let scroll=UIScrollView()
+        scroll.backgroundColor = .black
+        scroll.minimumZoomScale=1
+        scroll.maximumZoomScale=5
+        scroll.delegate=context.coordinator
+        let view=UIImageView(image:image)
+        view.contentMode = .scaleAspectFit
+        view.translatesAutoresizingMaskIntoConstraints=false
+        scroll.addSubview(view)
+        NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo:scroll.contentLayoutGuide.leadingAnchor),view.trailingAnchor.constraint(equalTo:scroll.contentLayoutGuide.trailingAnchor),view.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor),view.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor),view.widthAnchor.constraint(equalTo:scroll.frameLayoutGuide.widthAnchor),view.heightAnchor.constraint(equalTo:scroll.frameLayoutGuide.heightAnchor)])
+        context.coordinator.imageView=view
+        let tap=UITapGestureRecognizer(target:context.coordinator,action:#selector(Coordinator.reset(_:)))
+        tap.numberOfTapsRequired=2
+        scroll.addGestureRecognizer(tap)
+        return scroll
+    }
+    func updateUIView(_ scroll:UIScrollView,context:Context){}
+    final class Coordinator:NSObject,UIScrollViewDelegate{
+        weak var imageView:UIImageView?
+        func viewForZooming(in scrollView:UIScrollView)->UIView?{imageView}
+        @objc func reset(_ gesture:UITapGestureRecognizer){(gesture.view as? UIScrollView)?.setZoomScale(1,animated:true)}
+    }
+}
 struct Proof:View{
     @EnvironmentObject var pos:POS
     @Environment(\.dismiss) var dismiss
@@ -782,7 +809,7 @@ struct Proof:View{
     @State private var data:Data?=nil
     @State private var mime=""
     @State private var failure=""
-    var body:some View{NavigationStack{Group{if let data=data{if mime=="application/pdf"{PDFPreview(data:data)}else if let image=UIImage(data:data){ScrollView([.horizontal,.vertical]){Image(uiImage:image).resizable().scaledToFit().frame(width:650)}}}else if !failure.isEmpty{Text(failure)}else{ProgressView()}}.navigationTitle("Comprobante").toolbar{Button("Cerrar"){dismiss()}}.task{do{let r:JSON;if physical{r=try await pos.request("action",["action":"photo","id":id])}else{r=try await pos.request("payment-proof",nil,[.init(name:"id",value:id)])};mime=physical ? "image/jpeg":r.str("mime");data=Data(base64Encoded:r.str(physical ? "message":"data"));if data==nil{failure="Archivo no disponible"}}catch{failure=error.localizedDescription}}}}
+    var body:some View{NavigationStack{Group{if let data=data{if mime=="application/pdf"{PDFPreview(data:data)}else if let image=UIImage(data:data){ProofZoomImage(image:image).ignoresSafeArea(edges:.bottom)}}else if !failure.isEmpty{Text(failure)}else{ProgressView()}}.navigationTitle("Comprobante").toolbar{Button("Cerrar"){dismiss()}}.task{do{let r:JSON;if physical{r=try await pos.request("action",["action":"photo","id":id])}else{r=try await pos.request("payment-proof",nil,[.init(name:"id",value:id)])};mime=physical ? "image/jpeg":r.str("mime");data=Data(base64Encoded:r.str(physical ? "message":"data"));if data==nil{failure="Archivo no disponible"}}catch{failure=error.localizedDescription}}}}
 }
 struct PDFPreview:UIViewRepresentable{let data:Data;func makeUIView(context:Context)->PDFView{let v=PDFView();v.autoScales=true;v.document=PDFDocument(data:data);return v};func updateUIView(_ v:PDFView,context:Context){}}
 struct Settings:View{
