@@ -1,11 +1,11 @@
-import {uuid,privateIP,ProviderError} from './provision.mjs';
+import {uuid,privateIP,ProviderError,remotePort,remoteProduct} from './provision.mjs';
 export const cleanupStages=['tunnel','allow','deny','network'];
 export class CleanupError extends Error{}
 const stop=m=>{throw new CleanupError(m)};
 const ids=['tunnelId','networkId','denyId','allowId','routeId'];
 export function validateCleanup(b,all){
  const r=b?.remote;
- if(!b?.revoked||!uuid(b.id)||r?.state!=='disabled'||r.networkName!=='tars-pos-'+b.id||!privateIP(r.ip)||r.vnetId!==r.networkId||!ids.every(k=>uuid(r[k]))||new Set(ids.map(k=>r[k])).size!==ids.length)stop('Solo se limpian negocios revocados con ruta deshabilitada e identificadores completos.');
+ if(!b?.revoked||!uuid(b.id)||r?.state!=='disabled'||r.networkName!=='tars-'+(b.product??'pos')+'-'+b.id||!privateIP(r.ip)||r.vnetId!==r.networkId||!ids.every(k=>uuid(r[k]))||new Set(ids.map(k=>r[k])).size!==ids.length)stop('Solo se limpian negocios revocados con ruta deshabilitada e identificadores completos.');
  if(!Array.isArray(all)||all.some(x=>x.id!==b.id&&x.remote&&ids.some(k=>ids.some(j=>x.remote[j]===r[k]||x.remote.vnetId===r[k]))))stop('Identificador compartido con otro negocio. Revisión manual.');
  const done=r.cleanup?.done??[];
  if(!Array.isArray(done)||done.length>cleanupStages.length||done.some((s,i)=>s!==cleanupStages[i]))stop('Registro de limpieza inconsistente.');
@@ -29,7 +29,7 @@ function exact(a,id,name){
 function appMatches(a,r,allow){
  const d=a?.destinations?.[0];
  return a?.type==='self_hosted'&&a.destinations?.length===1&&d?.type==='private'&&d.cidr===r.ip+'/32'&&d.vnet_id===r.vnetId&&
- (allow?d.port_range==='8766'&&d.l4_protocol==='tcp':!d.port_range&&!d.l4_protocol);
+ (allow?d.port_range===remotePort(r)&&d.l4_protocol==='tcp':!d.port_range&&!d.l4_protocol);
 }
 async function apps(r,api){
  const a=await complete(api,'/access/apps?page=1&per_page=1000');
@@ -37,7 +37,7 @@ async function apps(r,api){
   if(x.id===r.allowId||x.id===r.denyId)continue;
   if(x.destinations?.some(d=>d.vnet_id===r.vnetId))stop('Otra aplicación Access utiliza esta red. Revisión manual.');
  }
- const allow=exact(a,r.allowId,r.networkName+'-pos'),deny=exact(a,r.denyId,r.networkName+'-deny');
+ const allow=exact(a,r.allowId,r.networkName+'-'+remoteProduct(r)),deny=exact(a,r.denyId,r.networkName+'-deny');
  if((allow&&!appMatches(allow,r,true))||(deny&&!appMatches(deny,r,false)))stop('Una aplicación registrada fue modificada o tiene otros destinos.');
  return {allow,deny};
 }

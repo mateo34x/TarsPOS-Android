@@ -55,6 +55,78 @@ test('per-business policy, pause suppresses diagnostics and queued restart, resu
  assert.equal(req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0].online,true);
 });
 
+test('product-specific activation, legacy POS default and Pet agent isolation',()=>{
+ const db=initial(),adminHash='a'.repeat(64),posCode='b'.repeat(64),petCode='c'.repeat(64),posKey='d'.repeat(64),petKey='e'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const create=(name,product,code)=>req('/v1/businesses',adminHash,{name,...(product?{product}:{})},{newHash:code,newToken:code});
+ assert.equal(create('Viejo',undefined,posCode).data.business.product,'pos');
+ delete db.businesses[0].product; // existing durable records lack the field
+ const pet=create('Peluquería','pet',petCode).data.business;
+ assert.equal(pet.product,'pet');assert.equal(create('Otro','unknown','f'.repeat(64)).status,400);
+ const enroll=(route,codeHash,newHash)=>req(route,null,{}, {codeHash,newHash,newToken:newHash});
+ assert.equal(enroll('/v1/enroll',petCode,petKey).status,401);
+ assert.equal(enroll('/v1/enroll/pet',posCode,posKey).status,401);
+ assert.equal(enroll('/v1/enroll/pet',petCode,petKey).data.product,'pet');
+ assert.equal(enroll('/v1/enroll',posCode,posKey).status,200);
+ assert.equal(req('/v1/agent/poll',petKey,{api:true}).status,409);
+ assert.equal(req('/v1/agent/poll',posKey,{product:'pet'}).status,409);
+ assert.equal(req('/v1/agent/poll',petKey,{product:'pet',api:true,remoteRestart:true,owner:'PRIVATE',photo:'PRIVATE'}).status,200);
+ assert.equal(req('/v1/agent/poll',posKey,{api:true}).status,200);
+ assert.ok(!JSON.stringify(db).includes('PRIVATE'));
+ const list=req('/v1/businesses',adminHash,{}, {method:'GET'}).data;
+ assert.deepEqual(list.products,['pos','pet']);assert.deepEqual(list.businesses.map(b=>b.product),['pos','pet']);
+ assert.equal(req('/v1/businesses/'+pet.id+'/restart',adminHash).status,202);
+ now+=61000;
+ assert.equal(req('/v1/agent/poll',posKey,{api:true}).data.job,null);
+ const job=req('/v1/agent/poll',petKey,{product:'pet',api:true,remoteRestart:true}).data.job;
+ assert.ok(job);assert.equal(req('/v1/agent/result',posKey,{id:job.id,state:'done'}).status,409);
+ assert.equal(req('/v1/agent/result',petKey,{id:job.id,state:'done'}).status,200);
+});
+
+test('POS health events update diagnostics without replacing heartbeat; pause and product isolation',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const b=req('/v1/businesses',adminHash,{name:'POS'},{newHash:code,newToken:code}).data.business;
+ req('/v1/enroll',null,{}, {codeHash:code,newHash:key,newToken:key});
+ const list=()=>req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0];
+ assert.equal(req('/v1/agent/poll',key,{server:'running',api:true,remoteRestart:true}).data.healthEvents,true);
+ const seen=list().lastSeen;
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped',api:false}).status,200);
+ assert.equal(list().health.server,'stopped');assert.equal(list().health.api,false);assert.equal(list().lastSeen,seen);assert.equal(list().healthAt,now);assert.equal(list().online,true);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true}).status,429);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',api:true}).status,409);
+ assert.equal(req('/v1/agent/health','f'.repeat(64),{product:'pos',server:'running'}).status,401);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true,remoteRestart:true}).status,200);
+ assert.equal(list().health.api,true);
+ req('/v1/businesses/'+b.id+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).data.reported,false);
+ assert.equal(list().health.server,'running');
+});
+
+test('registered future product: admin only, unique port, isolated enrollment and health',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const product={id:'gym',name:'TARS Gym',port:8966};
+ assert.equal(req('/v1/products',key,product).status,401);
+ assert.equal(req('/v1/products',adminHash,{...product,port:8766}).status,409);
+ assert.equal(req('/v1/products',adminHash,product).status,201);
+ assert.equal(req('/v1/products',adminHash,product).status,409);
+ assert.equal(req('/v1/products',adminHash,{}, {method:'GET'}).data.products.find(p=>p.id==='gym').port,8966);
+ assert.equal(req('/v1/businesses',adminHash,{name:'Gimnasio',product:'gym'},{newHash:code,newToken:code}).status,201);
+ assert.equal(req('/v1/enroll/pet',null,{}, {codeHash:code,newHash:key,newToken:key}).status,401);
+ assert.equal(req('/v1/enroll/gym',null,{}, {codeHash:code,newHash:key,newToken:key}).data.product,'gym');
+ assert.equal(req('/v1/agent/poll',key,{product:'pos',api:true}).status,409);
+ assert.equal(req('/v1/agent/poll',key,{product:'gym',api:true,server:'running'}).data.healthEvents,true);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'gym',server:'stopped'}).status,200);
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running'}).status,409);
+});
+
 test('POS event updates diagnostic independently of signal and jobs; authorization and pause preserved',()=>{
  const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
  let now=1700000000000;
