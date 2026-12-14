@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [installer-v100, central-cloud-free]
+    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
@@ -84,7 +84,7 @@ jobs:
           actual_build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")"
           echo "CFBundleVersion: $actual_build (expected $expected_build)"
           test "$actual_build" = "$expected_build"
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.0.0
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx "$(awk -F '\"' '/MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)"
           test "$(lipo -archs "$app/TARS")" = arm64
           if codesign -dv "$app/TARS" 2>/dev/null; then
             codesign --remove-signature "$app/TARS"
@@ -93,9 +93,9 @@ jobs:
             echo "La app de distribución para SideStore debe estar sin firma"
             exit 1
           fi
-          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-POS-iOS-1.0.0-unsigned.ipa" Payload)
-          unzip -t out/TARS-POS-iOS-1.0.0-unsigned.ipa
-          unzip -Z1 out/TARS-POS-iOS-1.0.0-unsigned.ipa | grep -Fx Payload/TARS.app/Info.plist
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-POS-iOS-unsigned.ipa" Payload)
+          unzip -t out/TARS-POS-iOS-unsigned.ipa
+          unzip -Z1 out/TARS-POS-iOS-unsigned.ipa | grep -Fx Payload/TARS.app/Info.plist
           (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

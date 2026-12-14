@@ -60,7 +60,7 @@ function createSmartOrders({db, save, project, serial}) {
     return {...project(order), progressStage:states.indexOf(order.fulfillment || 'preparing')};
   }
 
-  function transition(order, {expected, revision, value, actor, test}) {
+  function transition(order, {expected, revision, value, actor, test,cashConfirmed=false}) {
     if (!order || Boolean(order.test) !== test) throw Error('Pedido no disponible en este modo');
     if (typeof actor !== 'string' || !actor) throw Error('Actor no autorizado');
     const current = order.stage === 'confirmed' ? order.fulfillment || 'preparing' : order.stage;
@@ -87,6 +87,7 @@ function createSmartOrders({db, save, project, serial}) {
       throw Error('Transición no permitida');
     }
 
+    if(value==='delivered'&&order.payment==='mixed'&&order.source!=='pos'&&!order.cashCollectedAt&&cashConfirmed!==true)throw Error('Confirma el recaudo del efectivo antes de completar la entrega');
     const at = Date.now();
     if (value === 'cancelled') {
       order.stage = value;
@@ -94,7 +95,7 @@ function createSmartOrders({db, save, project, serial}) {
       delete order.cancelRequested;
     } else {
       order.fulfillment = value;
-      if(value==='delivered'&&order.payment==='mixed')order.cashCollectedAt=at;
+      if(value==='delivered'&&order.payment==='mixed'&&order.source!=='pos'&&!order.cashCollectedAt){order.cashCollectedAt=at;order.cashCollectedBy=actor;}
       order[value + 'By'] = actor;
       order[value + 'At'] = at;
     }

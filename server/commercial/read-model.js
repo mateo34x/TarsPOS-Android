@@ -7,8 +7,8 @@ function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,
  if(!['all','none','pending','kitchen','dispatched','reprint','assign','deliveries','quote','active','finished','requests'].includes(filter))throw Error('Filtro inválido');
  if(!['dashboard','day','history'].includes(view)||!Number.isSafeInteger(offset)||offset<0||offset>1000000||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Paginación inválida');
  const [start,end]=range(day),[todayStart,todayEnd]=range(dayKey(Date.now()));const inRange=(t,a=start,b=end)=>Number.isFinite(t)&&t>=a&&t<b;
- const counts=()=>({sales:0,salesCount:0,posSales:0,whatsappSales:0,cashSales:0,transferSales:0,cancelled:0,cancelledUnknown:0,units:Array(db.catalog?f.products.length:3).fill(0),otherUnits:0});const report=counts(),today=counts(),eligible=[],queued=[],stateCounts={pending:0,preparing:0,dispatched:0};
- function add(r,o,value){r.sales+=value;r.salesCount++;r[o.source==='pos'?'posSales':'whatsappSales']+=value;const p=split(o,value);r.cashSales+=p.cashAmount;r.transferSales+=p.transferAmount;for(const i of o.items||[]){if(i.i>=0&&i.i<r.units.length)r.units[i.i]+=i.q;else r.otherUnits+=i.q;}}
+ const counts=()=>({sales:0,salesCount:0,posSales:0,whatsappSales:0,cashSales:0,transferSales:0,mixedCashPending:0,cancelled:0,cancelledUnknown:0,units:Array(db.catalog?f.products.length:3).fill(0),otherUnits:0});const report=counts(),today=counts(),eligible=[],queued=[],stateCounts={pending:0,preparing:0,dispatched:0};
+ function add(r,o,value){r.sales+=value;r.salesCount++;r[o.source==='pos'?'posSales':'whatsappSales']+=value;const p=split(o,value);r.cashSales+=p.cashAmount;r.transferSales+=p.transferAmount;if(o.payment==='mixed'&&o.source!=='pos'&&!o.cashCollectedAt)r.mixedCashPending+=p.cashAmount;for(const i of o.items||[]){if(i.i>=0&&i.i<r.units.length)r.units[i.i]+=i.q;else r.otherUnits+=i.q;}}
  for(const o of Object.values(db.orders)){
   if(!!o.test!==test)continue;
   const paid=o.stage==='confirmed'&&(!hasTransfer(o)||o.verified),state=o.fulfillment||'preparing';

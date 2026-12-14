@@ -244,7 +244,7 @@ struct OrderRow: View {
             ForEach(order.rows("items").indices,id:\.self){i in let item=order.rows("items")[i];Text("\(item.num("qty")) × \(item.str("name"))").font(.subheadline)}
             Divider()
             HStack{
-                VStack(alignment:.leading,spacing:3){Text(order.str("payment")=="transfer" ? "Transferencia":order.str("payment")=="cash" ? "Efectivo":"Pago pendiente").font(.caption);if order.str("payment")=="transfer"{Text(order.flag("verified") ? "Verificada":"Pendiente de verificar").font(.caption2).foregroundStyle(order.flag("verified") ? TarsTheme.mint:.orange)}}
+                VStack(alignment:.leading,spacing:3){Text(order.str("payment")=="mixed" ? "Mixto":order.str("payment")=="transfer" ? "Transferencia":order.str("payment")=="cash" ? "Efectivo":"Pago pendiente").font(.caption);if order.str("payment")=="mixed"{Text("Transferencia: "+money(order.num("transferAmount"))+" · Efectivo: "+money(order.num("cashAmount"))).font(.caption2);if order.num("cashPending")>0{Text("Por recaudar: "+money(order.num("cashPending"))).font(.caption2).foregroundStyle(.orange)}};if ["transfer","mixed"].contains(order.str("payment")){Text(order.flag("verified") ? "Verificada":"Pendiente de verificar").font(.caption2).foregroundStyle(order.flag("verified") ? TarsTheme.mint:.orange)}}
                 Spacer()
                 Text(money(order.num("total"))).font(.system(size:24,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
             }
@@ -315,7 +315,7 @@ struct OrderActions:View {
         Section("Estado"){
             ForEach(["pending","preparing","dispatched","delivered"],id:\.self){v in
                 if (state=="pending"&&v=="preparing")||(state=="preparing"&&["pending","dispatched"].contains(v))||(state=="dispatched"&&v=="delivered"){
-                    ConfirmAction(title:["pending":"Pendiente","preparing":"Preparar","dispatched":order.str("delivery")=="pickup" ? "Listo para recoger":"Despachar","delivered":order.str("delivery")=="pickup" ? "Recogido":"Entregado"][v]!,path:"action",payload:payload("state",v)).disabled(order.flag("locationChangePending")&&v=="dispatched")
+                    ConfirmAction(title:v=="delivered" && order.num("cashPending")>0 ? "Confirmar recaudo de "+money(order.num("cashPending"))+" y entrega":["pending":"Pendiente","preparing":"Preparar","dispatched":order.str("delivery")=="pickup" ? "Listo para recoger":"Despachar","delivered":order.str("delivery")=="pickup" ? "Recogido":"Entregado"][v]!,path:"action",payload:payload("state",v).merging(["cashConfirmed":v=="delivered" && order.num("cashPending")>0]){_,new in new}).disabled(order.flag("locationChangePending")&&v=="dispatched")
                 }
             }
             if ["pending","preparing"].contains(state)&&order.str("payment")=="cash" && !order.flag("locationChangePending") && (order.str("source") != "pos" || pos.mode=="test"){ConfirmAction(title:"Cancelar pedido",path:"action",payload:payload("state","cancelled"))}
@@ -676,6 +676,7 @@ struct Cashier:View {
     @State private var q=Array(repeating:0,count:512)
     @State private var payment="cash"
     @State private var cash=""
+    @State private var transferAmount=""
     @State private var photo:PhotosPickerItem?=nil
     @State private var bytes:Data?=nil
     @State private var verified=false
@@ -685,7 +686,9 @@ struct Cashier:View {
     var products:[JSON]{pos.dashboard.rows("products")}
     var total:Int{products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}.reduce(0){$0+q[$1]*products[$1].num("price")}}
     var locked:Bool{pos.pendingSale != nil || !pos.recoveryError.isEmpty || pos.busy}
-    var valid:Bool{pos.connected && !pos.busy && total>0 && (payment=="cash" ? (Int(cash) ?? 0)>=total && (Int(cash) ?? 0)<=99999999 : bytes != nil && verified)}
+    var transferred:Int{Int(transferAmount) ?? 0}
+    var cashDue:Int{payment=="mixed" ? max(0,total-transferred):total}
+    var valid:Bool{pos.connected && !pos.busy && total>0 && (payment=="cash" ? (Int(cash) ?? 0)>=total && (Int(cash) ?? 0)<=99999999 : bytes != nil && verified && (payment != "mixed" || (transferred>0 && transferred<total && (Int(cash) ?? 0)>=cashDue && (Int(cash) ?? 0)<=99999999)))}
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:16){
@@ -708,7 +711,7 @@ struct Cashier:View {
                     Text("\(q.reduce(0,+)) unidades").font(.caption)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
                 Text("Productos").font(.title2.bold())
-                Button("Vaciar selección"){q=Array(repeating:0,count:512);cash="";bytes=nil;photo=nil;verified=false}.disabled(locked)
+                Button("Vaciar selección"){q=Array(repeating:0,count:512);cash="";transferAmount="";bytes=nil;photo=nil;verified=false}.disabled(locked)
                 if !products.contains(where:{$0["active"] as? Bool ?? true}){EmptyPanel(icon:"cart",title:"Catálogo no disponible",message:"Añade productos desde Ajustes → Productos.")}
                 ForEach(Array(products.indices.filter{$0<512 && (products[$0]["active"] as? Bool ?? true)}),id:\.self){i in
                     Panel{HStack(spacing:12){
@@ -721,15 +724,17 @@ struct Cashier:View {
                     }}
                 }
                 Text("Método de pago").font(.title2.bold())
-                HStack(spacing:10){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer")}
+                HStack(spacing:10){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","banknote.fill","mixed")}
                 Panel{
                     VStack(alignment:.leading,spacing:12){
-                        if payment=="cash"{
+                        if payment=="mixed"{TextField("Monto transferido",text:$transferAmount).keyboardType(.numberPad).disabled(locked).onChange(of:transferAmount){_ in verified=false};LabeledContent("Efectivo requerido",value:money(cashDue))}
+                        if payment=="cash" || payment=="mixed"{
                             Text("Efectivo recibido").font(.headline)
                             TextField("$ 0",text:$cash).keyboardType(.numberPad).font(.title2.bold()).padding(12).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:12)).disabled(locked)
                             HStack{ForEach([20000,50000,100000],id:\.self){n in Button(money(n)){cash=String(n)}.font(.caption.weight(.semibold)).buttonStyle(.bordered).disabled(locked)}}
-                            HStack{Text("Cambio");Spacer();Text(money(max(0,(Int(cash) ?? 0)-total))).font(.title3.bold()).foregroundStyle(TarsTheme.mint)}
-                        }else{
+                            HStack{Text("Cambio");Spacer();Text(money(max(0,(Int(cash) ?? 0)-cashDue))).font(.title3.bold()).foregroundStyle(TarsTheme.mint)}
+                        }
+                        if payment != "cash"{
                             Text("Comprobante").font(.headline)
                             PhotosPicker(bytes==nil ? "Adjuntar imagen":"Cambiar imagen",selection:$photo,matching:.images).disabled(locked)
                             if let bytes=bytes,let image=UIImage(data:bytes){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:150)}
@@ -752,11 +757,11 @@ struct Cashier:View {
             Button("Confirmar"){
                 guard valid,!locked else{return}
                 do{
-                    try pos.prepareSale(["action":"create","requestId":UUID().uuidString.lowercased(),"items":selectedItems(q),"payment":payment,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment=="transfer"&&verified])
+                    try pos.prepareSale(["action":"create","requestId":UUID().uuidString.lowercased(),"items":selectedItems(q),"payment":payment,"transferAmount":payment=="mixed" ? transferred:0,"cash":Int(cash) ?? 0,"photo":bytes?.base64EncodedString() ?? "","verified":payment != "cash" && verified])
                     Task{await submit()}
                 }catch{pos.notice=error.localizedDescription}
             }
-        }message:{Text(pos.mode=="test" ? "Venta simulada. No se imprimirá un recibo real.":payment=="transfer" ? "Confirma el ingreso bancario y el comprobante.":"Confirma el importe recibido.")}
+        }message:{Text(pos.mode=="test" ? "Venta simulada. No se imprimirá un recibo real.":payment != "cash" ? "Confirma el ingreso bancario y el efectivo indicado, si corresponde.":"Confirma el importe recibido.")}
         .confirmationDialog("Reintentar venta original",isPresented:$showRecovery,titleVisibility:.visible){
             Button("Reintentar"){Task{await submit()}}
             Button("Volver",role:.cancel){}
@@ -766,7 +771,7 @@ struct Cashier:View {
         Button{payment=value;verified=false}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.subheadline.weight(.semibold))}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain).disabled(locked)
     }
     func submit() async {
-        if await pos.resumeSale(){q=Array(repeating:0,count:512);cash="";bytes=nil;photo=nil;verified=false}
+        if await pos.resumeSale(){q=Array(repeating:0,count:512);cash="";transferAmount="";bytes=nil;photo=nil;verified=false}
     }
 }
 struct Proof:View{

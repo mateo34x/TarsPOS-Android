@@ -1151,3 +1151,22 @@ test('Salir de edición conserva el mismo pedido en el resumen, campo puntual, m
  assert.equal(f.read().next,1);
  assert.equal(f.prints(),0);
 });
+
+test('mixed WhatsApp draft, bank approval, explicit cash collection and reports',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'Entrega: recoger\nPedido: una personal\nNombre: Juan Pérez\nTeléfono: 3001234567\nPago: mixto');
+ await f.customerMessage(pos,customer,'De acuerdo');
+ let c=pos.inboxList(false)[0];assert.equal(c.draftOrder.stage,'mixed_amount');assert.equal(c.draftOrder.transferAmount,null);
+ await f.customerMessage(pos,customer,'10000');
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{imageMessage:{}},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'');
+ c=pos.inboxList(false)[0];assert.equal(c.draftOrder.stage,'verify_transfer');
+ assert.equal((await req('inbox',{action:'draftProof',id:c.id,orderId:c.draftOrder.id,revision:c.draftOrder.stateRevision,value:'approve'})).status,200);
+ let snap=await(await req('dashboard')).json();const o=snap.orders[0];
+ assert.equal(o.amountReceived,10000);assert.equal(o.cashPending,12000);assert.equal(snap.cashSales,12000);assert.equal(snap.transferSales,10000);
+ assert.equal((await req('action',{action:'state',id:o.id,expected:'preparing',revision:0,value:'dispatched'})).status,200);
+ const finish={action:'state',id:o.id,expected:'dispatched',revision:1,value:'delivered'};
+ assert.equal((await req('action',finish)).status,409);
+ assert.equal((await req('action',{...finish,cashConfirmed:true})).status,200);
+ snap=await(await req('dashboard')).json();assert.equal(snap.orders[0].amountReceived,22000);assert.equal(snap.orders[0].cashPending,0);
+});

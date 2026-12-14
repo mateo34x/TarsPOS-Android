@@ -13,9 +13,15 @@ function validateMixed(total,transferAmount,cash){
  if(!Number.isSafeInteger(cash)||cash<p.cashAmount||cash>99999999)throw Error('Efectivo insuficiente o inválido');
  return {...p,change:cash-p.cashAmount};
 }
+function pendingSplit(o,total){
+ if(o.payment==='mixed'&&!Number.isSafeInteger(o.transferAmount))return {cashAmount:null,transferAmount:null};
+ if(o.payment==='mixed'&&(o.transferAmount<=0||o.transferAmount>=total))return {cashAmount:null,transferAmount:null};
+ return split(o,total);
+}
 function received(o,total){
  if(o.payment!=='mixed')return o.amountReceived??(o.verified||o.cashCollectedAt?total:0);
- const p=split(o,total);
+ const p=pendingSplit(o,total);
+ if(p.transferAmount===null)return 0;
  return (o.verified?p.transferAmount:0)+(o.source==='pos'||o.cashCollectedAt?p.cashAmount:0);
 }
-module.exports={hasTransfer,split,validateMixed,received};
+module.exports={hasTransfer,split,pendingSplit,validateMixed,received};

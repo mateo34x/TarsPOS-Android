@@ -136,6 +136,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.cash!=null&&(draft.delivery!=='delivery'||draft.payment!=='cash'||draft.cash<total(draft)||switched||addressChanged)){
      delete draft.cash;
    }
+   if(draft.payment!=='mixed'||!draft.customerAcceptedAt)delete draft.transferAmount;
    draft.reviewReady=false;
    return true;
  }
@@ -208,7 +209,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.stage==='mixed_amount'){
      const value=cashAmount(p,total(draft));
      if(!Number.isSafeInteger(value)||value<=0||value>=total(draft)){await reply(socket,draft,'Indica un monto de transferencia mayor a cero y menor al total.');return true;}
-     draft.transferAmount=value;change(draft,'proof',false);
+     draft.transferAmount=value;delete draft.cash;change(draft,'proof',false);
      await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
    }
    if(!intakeStates.has(draft.stage))return false;
