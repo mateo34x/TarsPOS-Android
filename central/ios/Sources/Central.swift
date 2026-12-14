@@ -2,7 +2,14 @@ import SwiftUI
 import Security
 
 struct Health: Codable { let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
-struct RemoteSetup: Codable { let state:String; let ip:String; let email:String; let networkName:String; let stage:String? }
+struct RemoteDiagnostic: Codable { let stage:String; let kind:String; let status:Int?; let codes:[Int]; let message:String; let at:Double }
+struct RemoteSetup: Codable {
+ let state:String; let ip:String; let email:String; let networkName:String; let stage:String?
+ let diagnostic:RemoteDiagnostic?; let recoverable:Bool?
+ var stageLabel:String {
+  switch stage {case "tunnel":return "Túnel";case "network":return "Red virtual";case "deny","allow":return "Políticas de acceso";case "route":return "Ruta privada";default:return "Sin confirmar"}
+ }
+}
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
 struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?
  var isPaused:Bool { paused == true }
@@ -43,7 +50,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  func endpoint(_ base:String,_ route:String)throws->URL { guard let c=URLComponents(string:base),c.scheme=="https",c.host != nil,c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,["","/"].contains(c.path),let u=URL(string:base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+route) else{throw CentralError.invalid};return u }
  func request<T:Decodable>(_ route:String,body:[String:String]?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
   let k=secret ?? key;guard k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
-  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=route.hasSuffix("/provision") ? 60:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
+  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=(route.hasSuffix("/provision") || route.hasSuffix("/recover-remote")) ? 60:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
@@ -78,6 +85,14 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
     if r.remote?.state=="ready"{break}
    }
    await refresh();error=""
+  }catch{await refresh();self.error=error.localizedDescription}
+ }
+ func recoverRemote(_ id:String)async{
+  guard connected,!editing.contains(id) else{return}
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   let _:RemoteResponse=try await request("/v1/businesses/"+id+"/recover-remote",body:[:])
+   await refresh()
   }catch{await refresh();self.error=error.localizedDescription}
  }
  func disableRemote(_ id:String)async{
@@ -187,7 +202,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.7").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.8").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -318,6 +333,21 @@ struct Detail:View {
         statusRow("Estado",r.state=="ready" ? "Ruta preparada":r.state=="disabled" ? "Deshabilitado":r.state=="uncertain" || r.state=="creating" || r.state=="disabling" ? "Requiere revisión": "Preparación pendiente")
         statusRow("IP",r.ip);statusRow("Correo autorizado",r.email)
         Text(r.networkName).font(.caption.monospaced()).textSelection(.enabled)
+        if r.state != "ready" && r.state != "disabled"{
+         statusRow("Etapa",r.stageLabel)
+         if let d=r.diagnostic{
+          Label(d.message,systemImage:"exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange)
+          if let status=d.status{statusRow("HTTP Cloudflare",String(status))}
+          if !d.codes.isEmpty{statusRow("Códigos API",d.codes.map{String($0)}.joined(separator:", "))}
+          Text(Date(timeIntervalSince1970:d.at/1000),style:.time).font(.caption).foregroundStyle(.secondary)
+         }
+         if r.recoverable == true{
+          Button{Task{await m.recoverRemote(id)}}label:{Label("Comprobar y recuperar",systemImage:"arrow.clockwise")}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||!m.connected)
+          Text("Consulta el túnel exacto sin crear ni eliminar recursos. Si no existe, podrás continuar la preparación.").font(.caption).foregroundStyle(.secondary)
+         }else if r.state=="uncertain" || r.state=="creating" || r.state=="disabling"{
+          Text("La recuperación automática de esta etapa no está disponible. Revisa los recursos existentes antes de continuar.").font(.caption).foregroundStyle(.orange)
+         }
+        }
         if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(m.editing.contains(id))}
         if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(m.editing.contains(id))}
        }else{

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI} from './provision.mjs';
+import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI,checkTunnelAbsent,canRecoverTunnel,diagnostic,ProviderError} from './provision.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 test('only canonical RFC1918 host and single explicit email',()=>{
  for(const ip of ['127.0.0.1','8.8.8.8','192.168.1.0','192.168.1.255','192.168.01.2','192.168.1.2/24','100.64.1.2'])assert.equal(privateIP(ip),false);
@@ -12,6 +12,7 @@ test('route is last, non-default network and exact deny/allow verified',async()=
  const calls=[],apps={};
  const api=async(method,p,body)=>{
   calls.push([method,p,body]);
+  if(p.startsWith('/cfd_tunnel?'))return {result:[],info:{page:1,total_count:0}};
   if(p==='/cfd_tunnel')return{id:id(2),name:body.name,config_src:'cloudflare'};
   if(p==='/teamnet/virtual_networks')return{id:id(3),name:body.name,is_default_network:false};
   if(p==='/access/apps'){const x={...body,id:body.name.endsWith('-deny')?id(4):id(5)};apps[x.id]=x;return x;}
@@ -48,4 +49,26 @@ test('provider secret is sent only to exact Cloudflare origin and redirects proh
  const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
  const api=cloudAPI(env,async(url,req)=>{assert.equal(new URL(url).origin,'https://api.cloudflare.com');assert.equal(req.redirect,'error');assert.equal(req.headers.Authorization,'Bearer '+env.TARS_CF_API_TOKEN);return {ok:true,json:async()=>({success:true,result:{id:id(1)}})}});
  assert.equal((await api('POST','/cfd_tunnel',{name:'test'})).id,id(1));
+});
+
+test('recovery never mutates provider, only first stage with no recorded resources',async()=>{
+ const r={state:'uncertain',stage:'tunnel',networkName:'tars-pos-'+id(1)};
+ assert.equal(canRecoverTunnel(r),true);
+ assert.equal(canRecoverTunnel({...r,tunnelId:id(2)}),false);
+ assert.equal(canRecoverTunnel({...r,stage:'network'}),false);
+ assert.equal(canRecoverTunnel({...r,state:'ready'}),false);
+ const api=async(m,p,b,info)=>{assert.equal(m,'GET');assert.equal(info,true);assert.match(p,/is_deleted=false/);return {result:[],info:{page:1,total_count:0}}};
+ assert.equal(await checkTunnelAbsent(r,api),true);
+ await assert.rejects(checkTunnelAbsent(r,async()=>({result:[{name:r.networkName}],info:{page:1,total_count:1}})),/existing_tunnel/);
+ await assert.rejects(checkTunnelAbsent(r,async()=>({result:[],info:{page:1,total_count:1}})),/lookup_incomplete/);
+ await assert.rejects(checkTunnelAbsent(r,async()=>({result:[]})),/lookup_incomplete/);
+ let posts=0;await assert.rejects(provisionStep({...r,ip:'10.0.0.2',email:'owner@example.com'},async(m)=>{if(m==='POST')posts++;return {result:[{name:r.networkName}],info:{page:1,total_count:1}}}));assert.equal(posts,0);
+});
+test('provider error retains numeric codes but never exposes raw message or secrets',async()=>{
+ const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
+ const api=cloudAPI(env,async()=>({ok:false,status:403,json:async()=>({success:false,errors:[{code:10000,message:'DO_NOT_EXPOSE_TOKEN'},{code:'SECRET'}]})}));
+ try{await api('GET','/cfd_tunnel');assert.fail('expected rejection')}catch(e){
+  assert.ok(e instanceof ProviderError);
+  const d=diagnostic(e,'tunnel');assert.equal(d.status,403);assert.deepEqual(d.codes,[10000]);assert.equal(d.stage,'tunnel');assert.equal(JSON.stringify(d).includes('DO_NOT_EXPOSE_TOKEN'),false);assert.equal(JSON.stringify(d).includes('SECRET'),false);
+ }
 });

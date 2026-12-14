@@ -1,6 +1,6 @@
 import {DurableObject} from 'cloudflare:workers';
 import {hex64,initial,transition} from './core.mjs';
-import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,ProviderError} from './provision.mjs';
+import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverTunnel,checkTunnelAbsent} from './provision.mjs';
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const token=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -30,7 +30,7 @@ export class CentralStore extends DurableObject {
     return json({token,tunnelId:b.remote.tunnelId,networkName:b.remote.networkName});
    }catch{return json({error:'Ruta o token no confirmado'},503);}
   }
-  const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(provision|disable-remote)$/);
+  const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(provision|disable-remote|recover-remote)$/);
   if(!m)return null;
   if(!admin||method!=='POST')return json({error:'No autorizado'},401);
   if(!configured(this.env))return json({error:'Configura autorización Cloudflare en el Worker'},503);
@@ -39,6 +39,20 @@ export class CentralStore extends DurableObject {
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
   this.provisioning.add(id);
   try{
+   if(m[2]==='recover-remote'){
+    if(!canRecoverTunnel(b.remote))return json({error:'Solo se recupera automáticamente la primera etapa sin recursos registrados'},409);
+    try{
+     await checkTunnelAbsent(b.remote,api());
+     return json({remote:this.change(id,x=>{
+      if(!canRecoverTunnel(x.remote))throw Error('Estado cambiado');
+      x.remote.state='pending';delete x.remote.diagnostic;return remoteView(x.remote);
+     })});
+    }catch(e){
+     const d=diagnostic(e,'tunnel');
+     this.change(id,x=>{x.remote.state='uncertain';x.remote.diagnostic=d;});
+     return json({error:d.message,diagnostic:d},503);
+    }
+   }
    if(m[2]==='disable-remote'){
     if(!b.remote||b.remote.state==='disabled')return json({remote:remoteView(b.remote)});
     if(b.remote.state==='uncertain'||b.remote.state==='creating'||b.remote.state==='disabling')return json({error:'Revisión manual requerida: posible operación no confirmada'},409);
@@ -52,14 +66,15 @@ export class CentralStore extends DurableObject {
    if(b.remote&&(b.remote.ip!==body.ip||b.remote.email!==body.email))return json({error:'No se cambia una red existente automáticamente'},409);
    if(['uncertain','creating','disabled','disabling'].includes(b.remote?.state))return json({error:'Revisión manual requerida; no se duplicarán recursos'},409);
    if(b.remote?.state==='ready')return json({remote:remoteView(b.remote)});
-   const r=this.change(id,x=>{x.remote??={ip:body.ip,email:body.email,networkName:'tars-pos-'+id,state:'pending'};x.remote.stage=stages.find(s=>!x.remote[s+'Id']);x.remote.state='creating';return {...x.remote};});
+   const r=this.change(id,x=>{x.remote??={ip:body.ip,email:body.email,networkName:'tars-pos-'+id,state:'pending'};x.remote.stage=stages.find(s=>!x.remote[s+'Id']);x.remote.state='creating';delete x.remote.diagnostic;return {...x.remote};});
    try{
     const fields=await provisionStep(r,api());
     return json({remote:this.change(id,(x,db)=>{Object.assign(x.remote,fields);x.remote.state=x.remote.routeId?'ready':'pending';db.audit.push({business:id,event:'remote_'+r.stage+'_created',at:Date.now()});db.audit=db.audit.slice(-1000);return remoteView(x.remote);})});
    }catch(e){
     // A lost/ambiguous response may have created resources. Never blindly retry a create.
-    this.change(id,x=>{x.remote.state='uncertain';});
-    return json({error:e instanceof ProviderError?'Cloudflare HTTP '+e.status+'; revisar recursos':'Preparación no confirmada; revisar recursos'},503);
+    const d=diagnostic(e,r.stage);
+    this.change(id,(x,db)=>{x.remote.state='uncertain';x.remote.diagnostic=d;db.audit.push({business:id,event:'remote_'+r.stage+'_failed',at:Date.now()});db.audit=db.audit.slice(-1000);});
+    return json({error:d.message,diagnostic:d},503);
    }
   }finally{this.provisioning.delete(id);}
  }
@@ -74,7 +89,7 @@ export class CentralStore extends DurableObject {
    if(route==='/v1/enroll'&&!hex64(body.code))return json({error:'Activación inválida'},401);
    const newToken=token();
    const [authHash,adminHash,codeHash,newHash]=await Promise.all([auth?digest(auth):null,digest(adminKey),hex64(body.code)?digest(body.code):null,digest(newToken)]);
-   if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}
+   if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote|recover-remote)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}
    const result=this.ctx.storage.transactionSync(()=>{
     const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];
     const db=row?JSON.parse(row.data):initial();
@@ -88,7 +103,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.5',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.6',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(p!=='/v1/enroll'&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);

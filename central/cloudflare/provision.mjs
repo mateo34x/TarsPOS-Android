@@ -7,14 +7,43 @@ export const privateIP=v=>{
 };
 export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
 export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
-export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null}:null;
-export class ProviderError extends Error{constructor(status){super('Cloudflare HTTP '+status);this.status=status;}}
+export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverTunnel(r)}:null;
+export class ProviderError extends Error{
+ constructor(status,codes=[]){super('Cloudflare HTTP '+status);this.status=status;this.codes=codes.filter(x=>Number.isSafeInteger(x)&&x>=0&&x<=999999999).slice(0,5);}
+}
+export class SetupError extends Error{constructor(kind){super(kind);this.kind=kind;}}
+export function diagnostic(e,stage){
+ const status=e instanceof ProviderError?e.status:null,codes=e instanceof ProviderError?e.codes:[];
+ let kind='unconfirmed',message='Respuesta o recurso no confirmado. Se detuvo la preparación.';
+ if(e instanceof ProviderError){
+  kind='provider';message=status===401||status===403?'Cloudflare rechazó la autorización. Comprueba token, cuenta y permisos.':status===429?'Cloudflare limitó las solicitudes. Comprueba los límites antes de reintentar.':status===400||status===422?'Cloudflare rechazó los parámetros. Revisa los códigos de la API.':status===409?'Cloudflare detectó un conflicto de recursos.':'Cloudflare no confirmó la operación.';
+ }else if(e instanceof SetupError){
+  kind=e.kind;
+  message=({transport:'No se confirmó la comunicación con la API de Cloudflare.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
+ }
+ return {stage:stages.includes(stage)?stage:'tunnel',kind,status,codes,message,at:Date.now()};
+}
+export function canRecoverTunnel(r){
+ return !!r && ['uncertain','creating'].includes(r.state)&&r.stage==='tunnel'&&
+ !['tunnelId','networkId','vnetId','denyId','allowId','routeId'].some(k=>r[k]);
+}
+export async function checkTunnelAbsent(r,api){
+ if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName))throw new SetupError('missing_stage');
+ const page=await api('GET','/cfd_tunnel?name='+encodeURIComponent(r.networkName)+'&is_deleted=false&page=1&per_page=100',undefined,true);
+ if(!Array.isArray(page?.result)||page.result.some(t=>typeof t?.name!=='string'))throw new SetupError('lookup_incomplete');
+ if(page.result.some(t=>t.name===r.networkName))throw new SetupError('existing_tunnel');
+ const info=page.info;
+ // Never conclude absence from a truncated or unverified response.
+ if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=100)throw new SetupError('lookup_incomplete');
+ return true;
+}
 export function cloudAPI(env,fetcher=fetch){
  if(!configured(env))throw new Error('Cloudflare no autorizado');
- return async (method,path,body)=>{
-  const r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(7000)});
-  if(!r.ok)throw new ProviderError(r.status);
-  const j=await r.json();if(j.success!==true)throw new Error('Respuesta de Cloudflare inválida');return j.result;
+ return async (method,path,body,withInfo=false)=>{
+  let r;try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(7000)});}catch{throw new SetupError('transport');}
+  let j;try{j=await r.json();}catch{if(!r.ok)throw new ProviderError(r.status);throw new SetupError('invalid_response');}
+  if(!r.ok||j?.success!==true)throw new ProviderError(r.status,Array.isArray(j?.errors)?j.errors.map(x=>x?.code):[]);
+  return withInfo?{result:j.result,info:j.result_info}:j.result;
  };
 }
 const resource=(r)=>{if(!uuid(r?.id))throw new Error('Identificador inválido');return r.id};
@@ -31,6 +60,7 @@ export async function provisionStep(r,api){
  const stage=stages.find(x=>!r[x+'Id']);
  if(!stage)throw new Error('Ya preparado');
  if(stage==='tunnel'){
+  await checkTunnelAbsent(r,api);
   const t=await api('POST','/cfd_tunnel',{name:r.networkName,config_src:'cloudflare'});
   if(t.name!==r.networkName||t.config_src!=='cloudflare')throw new Error('Túnel no confirmado');
   return {tunnelId:resource(t)};
