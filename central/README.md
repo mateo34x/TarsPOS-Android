@@ -21,3 +21,6 @@ Desde Central, negocio > Acceso privado, confirmar la IPv4 Wi-Fi reservada del A
 
 ## UI 0.0.6 / Android R10
 Central usa hoja desplazable de registro con campo visible y confirmación de activación; revocados se ocultan de lista/búsqueda/contadores sin borrar auditoría del servidor. Android reorganiza conexión inicial con scroll propio y ajustes técnicos accesibles desde el engranaje y Ajustes; conserva comandos, claves y validación de huella. Los campos compartidos Material usan contorno y contraste actualizados. No cambia el backend de aprovisionamiento ni los permisos Cloudflare. Validar teclado, rotación, reconexión, revocación y recuperación sin conexión en dispositivos físicos.
+
+## Android R11
+Tarjeta de IPv4 privada Wi-Fi antes de conectar, en Inicio y configuración técnica/HTTPS, con copia de IP y URL prevista. No se publica IP, no usa ubicación, no sustituye huella ni comprobación de acceso. No muestra IP móvil/VPN y no elige arbitrariamente si existen varias IPv4 privadas. Barra inferior renovada, visible solo tras respuesta autenticada y esquema compatible del dashboard; se oculta durante configuración, pérdida de acceso y nueva conexión. Los enlaces Inbox se difieren hasta autenticar. Validar Wi-Fi, teclado, cambio de red, reconexión y notificaciones en Android real.
