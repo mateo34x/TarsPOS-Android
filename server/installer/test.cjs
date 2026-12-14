@@ -241,7 +241,7 @@ test('R5 USB queue does not block new sales, never repeats an identical sale and
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('R5 stopped POS keeps authenticated status, fixed boot commands and sanitized logs accessible',async()=>{
+test('R14 stopped POS starts without WhatsApp, preserves authenticated control and sanitized logs',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r5-boot-'));
  let supervisor;
  try{
@@ -252,7 +252,7 @@ test('R5 stopped POS keeps authenticated status, fixed boot commands and sanitiz
   const dir=path.join(root,'var','service','tars-installer-pos');
   fs.mkdirSync(dir,{recursive:true});
   fs.mkdirSync(path.join(root,'bin'));
-  fs.writeFileSync(path.join(root,'bin','sv'),'#!/bin/sh\nprintf "down: tars-installer-pos: 1s\\n"\n',{mode:0o700});
+  fs.writeFileSync(path.join(root,'bin','sv'),'#!/bin/sh\nstate="$SVDIR/tars-installer-pos/mock-running"\ncase "$*" in\n *" start "*) touch "$state";;\n *" stop "*) rm -f "$state";;\n status*) if [ -f "$state" ]; then printf "run: tars-installer-pos: 1s\\n"; else printf "down: tars-installer-pos: 1s\\n"; fi;;\nesac\n',{mode:0o700});
   fs.writeFileSync(path.join(dir,'down'),'');
   const access=require(path.join(root,'access'));
   const token=access.issue(root,'qa');
@@ -275,10 +275,14 @@ test('R5 stopped POS keeps authenticated status, fixed boot commands and sanitiz
   assert.equal((await complete('autoOn')).auto,true);
   assert.ok(fs.existsSync(path.join(root,'.termux','boot','tars-installer')));
   assert.equal((await complete('autoOff')).auto,false);
-  const denied=await complete('start');
-  assert.equal(denied.job.state,'error');
-  assert.match(denied.job.message,/no vinculado/i);
-  assert.equal(JSON.stringify(denied.events).includes(token),false);
+  const started=await complete('start');
+  assert.equal(started.job.state,'done');
+  assert.equal(started.serverState,'running');
+  assert.equal(started.linked,false);
+  assert.equal(started.api,false); // supervisor mock is not an actual runtime
+  assert.equal(fs.existsSync(path.join(root,'baileys_auth_info')),false);
+  assert.equal((await complete('stop')).serverState,'stopped');
+  assert.equal(JSON.stringify(started.events).includes(token),false);
   access.revoke(root,'qa');
   assert.equal((await req('server-control')).status,401);
  }finally{if(supervisor)await new Promise(resolve=>supervisor.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
