@@ -7,7 +7,9 @@ const health=x=>({server:choice(x.server,['running','stopped','unavailable','not
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
 const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:productOf(b)==='pos'});
-export const productOf=b=>b.product==='pet'?'pet':'pos';
+export const productOf=b=>b.product??'pos';
+export const productIdOK=v=>typeof v==='string'&&/^[a-z][a-z0-9]{1,15}$/.test(v);
+export const productsOf=db=>[{id:'pos',name:'TARS POS',port:8766},{id:'pet',name:'TARS PET',port:8866},...(db.products||[])];
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
 export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now,petRemoteReady=false}){
  const response=(status,data,changed=false)=>({status,data,changed});
@@ -18,14 +20,15 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  const view=b=>({id:b.id,name:b.name,product:productOf(b),created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
- if(['/v1/enroll','/v1/enroll/pet'].includes(route)&&method==='POST'){
-  const product=route==='/v1/enroll/pet'?'pet':'pos';
+ if(/^\/v1\/enroll(?:\/[a-z][a-z0-9]{1,15})?$/.test(route)&&method==='POST'){
+  const product=route.split('/')[3]||'pos';
+  if(!productsOf(db).some(p=>p.id===product))return fail(400,'Producto inválido');
   const b=db.businesses.find(x=>!x.revoked&&!x.agentHash&&productOf(x)===product&&x.activationExpires>now&&equal(x.activationHash,codeHash));
   if(!b)return fail(401,'Activación inválida o vencida');
   b.agentHash=newHash;delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');return response(200,{id:b.id,key:newToken,product},true);
  }
  if(route==='/v1/agent/poll'&&method==='POST'&&agent){
-  if(productOf(agent)==='pet'&&body.product!=='pet')return fail(409,'Agente Pet incompatible');
+  if(productOf(agent)!=='pos'&&body.product!==productOf(agent))return fail(409,'Agente incompatible');
   if(productOf(agent)==='pos'&&body.product!==undefined&&body.product!=='pos')return fail(409,'Agente POS incompatible');
   // Paused clients only receive control policy; no new diagnostics or jobs are stored.
   if(agent.paused===true)return response(200,{job:null,...policy(agent),reported:false});
@@ -56,11 +59,19 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   j.state=body.state;audit(agent.id,'restart_'+j.state);return response(200,{ok:true},true);
  }
  if(!admin)return fail(401,'Acceso no autorizado');
- if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view),products:['pos','pet'],petRemoteReady:petRemoteReady===true});
+ if(route==='/v1/products'&&method==='GET')return response(200,{products:productsOf(db)});
+ if(route==='/v1/products'&&method==='POST'){
+  const {id,name,port}=body;
+  if(!productIdOK(id)||typeof name!=='string'||name.trim().length<2||name.length>60||!Number.isInteger(port)||port<1024||port>65535)return fail(400,'Producto inválido');
+  if(productsOf(db).some(p=>p.id===id||p.port===port))return fail(409,'Producto o puerto existente');
+  db.products??=[];if(db.products.length>=20)return fail(409,'Límite de productos');
+  db.products.push({id,name:name.trim(),port});return response(201,{products:productsOf(db)},true);
+ }
+ if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view),products:productsOf(db).map(p=>p.id),petRemoteReady:petRemoteReady===true});
  if(route==='/v1/businesses'&&method==='POST'){
   const name=typeof body.name==='string'?body.name.trim():'';
   const product=body.product===undefined?'pos':body.product;
-  if(!['pos','pet'].includes(product))return fail(400,'Producto inválido');
+  if(!productsOf(db).some(p=>p.id===product))return fail(400,'Producto inválido');
   if(name.length<2||name.length>80||/[\x00-\x1f]/.test(name))return fail(400,'Nombre inválido');
   if(db.businesses.filter(b=>!b.revoked).length>=40||db.businesses.length>=100)return fail(409,'Límite piloto Free alcanzado');
   const b={id:newId,name,product,created:now,activationHash:newHash,activationExpires:now+86400000};
