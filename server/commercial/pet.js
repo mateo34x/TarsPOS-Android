@@ -176,11 +176,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
    for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.date===shift(day,1)&&at>=instant(day,db.settings.reminder)&&a.start>at&&!db.outbox[a.id+':reminder']){
     write(()=>queue(a,'reminder','🐾 Recordatorio TARS Pet: mañana '+a.date+' a las '+clock(a.start)+' tienes la cita '+a.id+' de '+a.pet+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
    }
+   for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.start>at&&a.start-at<=120*MIN&&!db.outbox[a.id+':reminder2h']){
+    write(()=>queue(a,'reminder2h','🐾 Recordatorio TARS Pet: tu cita '+a.id+' de '+a.pet+' es hoy a las '+clock(a.start)+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
+   }
    for(const o of Object.values(db.outbox)){
     if(o.state==='sending'){write(()=>{o.state='uncertain';});continue;}
     if(o.state!=='queued')continue;
     const a=db.appointments[o.appointment];
-    if(!a||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))){write(()=>{o.state='skipped';});continue;}
+    if(!a||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))||(o.type==='reminder2h'&&(a.status!=='confirmed'||a.start<=at))){write(()=>{o.state='skipped';});continue;}
     if(!getSocket())break;
     write(()=>{o.state='sending';});
     try{await send(sock,o.jid,o.body);write(()=>{o.state='sent';o.sentAt=now();});}
