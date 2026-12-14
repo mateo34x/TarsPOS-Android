@@ -5,7 +5,7 @@ const stop=m=>{throw new CleanupError(m)};
 const ids=['tunnelId','networkId','denyId','allowId','routeId'];
 export function validateCleanup(b,all){
  const r=b?.remote;
- if(!b?.revoked||!uuid(b.id)||r?.state!=='disabled'||r.networkName!=='tars-'+(b.product==='pet'?'pet':'pos')+'-'+b.id||!privateIP(r.ip)||r.vnetId!==r.networkId||!ids.every(k=>uuid(r[k]))||new Set(ids.map(k=>r[k])).size!==ids.length)stop('Solo se limpian negocios revocados con ruta deshabilitada e identificadores completos.');
+ if(!b?.revoked||!uuid(b.id)||r?.state!=='disabled'||r.networkName!=='tars-'+(b.product??'pos')+'-'+b.id||!privateIP(r.ip)||r.vnetId!==r.networkId||!ids.every(k=>uuid(r[k]))||new Set(ids.map(k=>r[k])).size!==ids.length)stop('Solo se limpian negocios revocados con ruta deshabilitada e identificadores completos.');
  if(!Array.isArray(all)||all.some(x=>x.id!==b.id&&x.remote&&ids.some(k=>ids.some(j=>x.remote[j]===r[k]||x.remote.vnetId===r[k]))))stop('Identificador compartido con otro negocio. Revisión manual.');
  const done=r.cleanup?.done??[];
  if(!Array.isArray(done)||done.length>cleanupStages.length||done.some((s,i)=>s!==cleanupStages[i]))stop('Registro de limpieza inconsistente.');
