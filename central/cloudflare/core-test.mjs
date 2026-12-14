@@ -83,3 +83,26 @@ test('product-specific activation, legacy POS default and Pet agent isolation',(
  assert.ok(job);assert.equal(req('/v1/agent/result',posKey,{id:job.id,state:'done'}).status,409);
  assert.equal(req('/v1/agent/result',petKey,{id:job.id,state:'done'}).status,200);
 });
+
+test('POS health events update diagnostics without replacing heartbeat; pause and product isolation',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const b=req('/v1/businesses',adminHash,{name:'POS'},{newHash:code,newToken:code}).data.business;
+ req('/v1/enroll',null,{}, {codeHash:code,newHash:key,newToken:key});
+ const list=()=>req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0];
+ assert.equal(req('/v1/agent/poll',key,{server:'running',api:true,remoteRestart:true}).data.healthEvents,true);
+ const seen=list().lastSeen;
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped',api:false}).status,200);
+ assert.equal(list().health.server,'stopped');assert.equal(list().health.api,false);assert.equal(list().lastSeen,seen);assert.equal(list().healthAt,now);assert.equal(list().online,true);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true}).status,429);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',api:true}).status,409);
+ assert.equal(req('/v1/agent/health','f'.repeat(64),{product:'pos',server:'running'}).status,401);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true,remoteRestart:true}).status,200);
+ assert.equal(list().health.api,true);
+ req('/v1/businesses/'+b.id+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).data.reported,false);
+ assert.equal(list().health.server,'running');
+});

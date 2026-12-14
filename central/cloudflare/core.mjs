@@ -6,7 +6,7 @@ const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
-const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b)});
+const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:productOf(b)==='pos'});
 export const productOf=b=>b.product==='pet'?'pet':'pos';
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
 export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now,petRemoteReady=false}){
@@ -14,8 +14,8 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  const fail=(status,error)=>response(status,{error});
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
- const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(180000,interval(b)*3000)&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,product:productOf(b),created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
+ const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(90000,interval(b)*2000+15000)&&!b.revoked;
+ const view=b=>({id:b.id,name:b.name,product:productOf(b),created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
  if(['/v1/enroll','/v1/enroll/pet'].includes(route)&&method==='POST'){
@@ -32,12 +32,23 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   if(body.controlOnly===true)return response(200,{job:null,...policy(agent),reported:false,reportRequired:true});
   if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<30000)return fail(429,'Espera antes de volver a consultar');
   if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<Math.max(30000,(interval(agent)-5)*1000))return response(200,{job:null,...policy(agent),reported:false});
-  agent.lastSeen=now;agent.health=health(body);
+  agent.lastSeen=now;agent.healthAt=now;agent.health=health(body);
   const jobs=db.jobs.filter(j=>j.business===agent.id);expire(jobs);
   let j=jobs.find(j=>j.state==='queued');
   if(j&&!agent.health.remoteRestart){j.state='denied';audit(agent.id,'restart_denied');j=null;}
   if(j){j.state='leased';j.expires=now+120000;audit(agent.id,'restart_leased');}
   return response(200,{job:j?{id:j.id,action:'restart'}:null,...policy(agent),reported:true},true);
+ }
+ if(route==='/v1/agent/health'&&method==='POST'&&agent){
+  if(productOf(agent)!=='pos'||body.product!=='pos')return fail(409,'Agente incompatible');
+  if(agent.paused===true)return response(200,{...policy(agent),reported:false});
+  if(!online(agent))return response(409,{error:'Se requiere señal periódica vigente'});
+  const next=health(body);
+  if(!['running','stopped','unavailable','not_configured'].includes(next.server))return fail(400,'Estado de servidor inválido');
+  if(JSON.stringify(agent.health)===JSON.stringify(next))return response(200,{...policy(agent),reported:true});
+  if(agent.healthEventAt&&now-agent.healthEventAt<5000)return fail(429,'Espera antes de reportar otro cambio');
+  agent.health=next;agent.healthAt=now;agent.healthEventAt=now;
+  return response(200,{...policy(agent),reported:true},true);
  }
  if(route==='/v1/agent/result'&&method==='POST'&&agent){
   const j=db.jobs.find(x=>x.business===agent.id&&x.id===body.id);

@@ -124,7 +124,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.14',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.15',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(!['/v1/enroll','/v1/enroll/pet'].includes(p)&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);

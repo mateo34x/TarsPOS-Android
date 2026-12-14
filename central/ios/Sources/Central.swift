@@ -12,13 +12,13 @@ struct RemoteSetup: Codable {
  }
 }
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
-struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?
+struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let healthAt:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?
  var isPet:Bool{product=="pet"}
  var productLabel:String{isPet ? "TARS Pet":"TARS POS"}
  var isPaused:Bool { paused == true }
  var interval:Int { intervalSeconds ?? 60 }
- var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? "En línea" : "Sin señal" }
- var statusColor:Color { revoked ? .red : isPaused ? .orange : online ? .green : .secondary }
+ var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? (health?.server == "stopped" ? "Servidor apagado" : health?.api == true ? "Operativo" : "Agente en línea · API no disponible") : "Sin señal" }
+ var statusColor:Color { revoked ? .red : isPaused ? .orange : online ? (health?.api == true && health?.server != "stopped" ? .green : .orange) : .secondary }
 }
 struct Listing: Codable { let businesses:[Business]; let products:[String]?; let petRemoteReady:Bool? }
 struct Activation: Codable { let code:String }
@@ -276,7 +276,7 @@ struct Root:View {
        Text("Centro de operaciones").font(.headline)
        if m.snapshotFresh{HStack(alignment:.top,spacing:10){
         metric("Negocios",m.businesses.filter{!$0.revoked}.count,.white)
-        metric("En línea",m.businesses.filter{$0.online && !$0.isPaused}.count,.green)
+        metric("Operativos",m.businesses.filter{$0.online && !$0.isPaused && $0.health?.api == true && $0.health?.server != "stopped"}.count,.green)
         metric("En pausa",m.businesses.filter{$0.isPaused && !$0.revoked}.count,.orange)
        }
        Text("\(m.businesses.filter{$0.enrolled && !$0.online && !$0.isPaused && !$0.revoked}.count) sin señal").font(.caption).foregroundStyle(.secondary)
@@ -314,12 +314,12 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.14").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.15").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
     .onChange(of:phase){value in if value == .active{Task{await m.refresh()}}}
-    .task{host=m.origin;await m.refresh();while !Task.isCancelled{try? await Task.sleep(nanoseconds:30_000_000_000);if !Task.isCancelled && phase == .active{await m.refresh()}}}
+    .task{host=m.origin;await m.refresh();while !Task.isCancelled{try? await Task.sleep(nanoseconds:5_000_000_000);if !Task.isCancelled && phase == .active{await m.refresh()}}}
     .sheet(isPresented:$register){RegisterBusinessView().environmentObject(m)}
   }
  }
@@ -437,6 +437,8 @@ struct Detail:View {
      if !b.revoked{monitorPanel(b)}
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
+      if let at=b.healthAt ?? b.lastSeen{HStack{Text("Diagnóstico recibido");Spacer();Text(Date(timeIntervalSince1970:at/1000),style:.relative)}.font(.caption)}
+      if !m.snapshotFresh || !b.online || b.isPaused{Text("Último diagnóstico conocido; no representa el estado actual.").font(.caption).foregroundStyle(.orange)}
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if !b.isPet{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
      if !b.revoked{if b.isPet && !m.petRemoteReady && b.remote == nil{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el proveedor aún no habilitó el acceso privado Pet.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
@@ -466,7 +468,7 @@ struct Detail:View {
     }.padding(18)
    }
   }.background(Brand.bg.ignoresSafeArea()).navigationTitle("Negocio").navigationBarTitleDisplayMode(.inline)
-   .task{events=await m.events(id)}
+   .task{events=await m.events(id);while !Task.isCancelled{try? await Task.sleep(nanoseconds:5_000_000_000);if !Task.isCancelled{await m.refresh()}}}
    .refreshable{await m.refresh();events=await m.events(id)}
    .confirmationDialog(op=="restart" ? "Reiniciar servidor autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
@@ -515,7 +517,7 @@ struct Detail:View {
        }.pickerStyle(.menu).disabled(!m.connected||m.editing.contains(id))
        Button{Task{await m.monitor(b,paused:!b.isPaused,interval:b.interval)}}label:{Label(b.isPaused ? "Reanudar vigilancia":"Pausar vigilancia",systemImage:b.isPaused ? "play.fill":"pause.fill")}.buttonStyle(PrimaryButton()).disabled(!m.connected||m.editing.contains(id))
        Text("Los cambios llegan en la próxima consulta del agente. Al pausar, consulta solo el control cada 5 min.").font(.caption).foregroundStyle(.secondary)
-       if let h=b.health,!(b.isPet ? ["0.0.6-pet"]:["0.0.4","0.0.5"]).contains(h.version){Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
+       if let h=b.health,!(b.isPet ? ["0.0.6-pet"]:["0.0.4","0.0.5","0.0.6"]).contains(h.version){Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
       }
 
  }
