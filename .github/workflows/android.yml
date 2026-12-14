@@ -14,6 +14,7 @@ jobs:
       - run: npm ci --prefix server && npm test --prefix server
       - run: |
           node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
+          node --test pet/remote-gate-test.mjs
           bash -n pet/install.sh
           bash -n pet/recover-control.sh
           node --check pet/tls.cjs
