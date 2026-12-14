@@ -73,7 +73,8 @@ function sameCustomer(order,chat,alias){
 const changeOrderIntent=t=>/^(?:(?:quiero|quisiera|necesito|deseo|puedo|podria|me gustaria|puedo pedir|quisiera pedir) )?(?:cambiar|modificar|corregir|ajustar|agregar|anadir|sumar|quitar)(?: .+)?$/.test(t);
 const additionalOrderIntent=t=>/^(?:(?:hola|buenas) )?(?:(?:quiero|quisiera|deseo|necesito|me gustaria|puedo|podria|me das|me regalas|dame) )?(?:(?:pedir|comprar|hacer|realizar) )?(?:otro|otra|otros|otras|un nuevo|una nueva|nuevo|nueva) (?:pedido|arroz(?: paisa| chino)?|personal(?:es)?|media(?:s)?|grande(?:s)?|porcion(?:es)?)(?: (?:personal|media|grande|por favor|adicional))*$/.test(t);
 const {hasTransfer,split,pendingSplit,validateMixed,received}=require('./payment');
-function receipt(o,copy=false,correction=false,brand=null){
+function receipt(o,copy=false,correction=false,brand=null,audience=null){
+  if(o.delivery==='delivery'&&!audience)return Buffer.concat([receipt(o,copy,correction,brand,'business'),receipt(o,copy,correction,brand,'courier')]);
   // JAVA_FX_RECEIPT_V1: layout inspired by Print_Ex and actualizarProductosArea.
   const parts=[];
   const cmd=(...v)=>parts.push(Buffer.from(v));
@@ -104,6 +105,7 @@ function receipt(o,copy=false,correction=false,brand=null){
   const date=new Date(o.confirmedAt??o.createdAt??Date.now());
   const stamp=new Intl.DateTimeFormat('es-CO',{timeZone:'America/Bogota',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
   const pos=o.source==='pos',delivery=o.delivery==='delivery';
+  if(audience){bold(true);line(audience==='courier'?'DOMICILIARIO':'NEGOCIO');bold(false);}
   line(rule);emphasis((pos?'VENTA #':'PEDIDO #')+id,stamp);
   line(delivery?'DOMICILIO / '+(pos?'PUNTO':'WHATSAPP'):pos?'PUNTO FISICO':'RECOGE / WHATSAPP');
   const recipient=clean(o.recipientName||o.name||'');
@@ -134,7 +136,7 @@ function receipt(o,copy=false,correction=false,brand=null){
   }
   line(rule);align(1);
   if(correction)line('CAMBIO DE PEDIDO - REEMPLAZA ANTERIOR');
-  if(copy)line('COPIA');
+  if(copy)line('REIMPRESION');
   if(o.test){bold(true);line('PRUEBA - NO PREPARAR');bold(false);}else line('Gracias por su compra');
   cmd(27,50,27,100,2,29,86,0);
   return Buffer.concat(parts);
