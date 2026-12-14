@@ -25,7 +25,7 @@ final class LocalNetworkCard extends MaterialCardView {
     private final TextView ipText,urlText,summary;
     private final MaterialButton copyIP,copyURL;
     private String currentIP="";
-    private final Runnable tick=new Runnable(){public void run(){update();if(isAttachedToWindow())postDelayed(this,5000);}};
+    private final Runnable tick=new Runnable(){public void run(){if(isShown()&&getWindowVisibility()==VISIBLE)update();if(isAttachedToWindow())postDelayed(this,5000);}};
     LocalNetworkCard(MainActivity activity,boolean includeURL){
         super(activity);this.activity=activity;this.includeURL=includeURL;
         setRadius(activity.dp(24));setCardBackgroundColor(activity.PANEL);setCardElevation(0);setStrokeWidth(activity.dp(1));setStrokeColor(0xff30313D);
@@ -73,7 +73,7 @@ final class LocalNetworkCard extends MaterialCardView {
         boolean available=!currentIP.isEmpty();
         activity.setTextIfChanged(ipText,available?currentIP:"No disponible");
         copyIP.setEnabled(available);
-        String hint=available?"Si este Android aloja el POS, usa su IP para preparar el negocio en Central.":"Conecta el Android a Wi-Fi con una IPv4 privada. No se usará la IP móvil o VPN.";
+        String hint=available?(activity.dashboardAuthenticated&&"127.0.0.1".equals(activity.serverHost)?"Servidor local autenticado. Usa esta IP para preparar el negocio en Central.":"Si este Android aloja el POS, usa su IP para preparar el negocio en Central."):"Conecta el Android a Wi-Fi con una IPv4 privada. No se usará la IP móvil o VPN.";
         activity.setTextIfChanged(summary,hint);
         if(includeURL){
             activity.setTextIfChanged(urlText,available?PrivateWifiAddress.httpsURL(currentIP):"Pendiente de IP");

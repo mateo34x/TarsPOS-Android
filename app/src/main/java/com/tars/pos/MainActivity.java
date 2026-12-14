@@ -40,7 +40,7 @@ public class MainActivity extends AppCompatActivity {
   login.setVisibility(visible?View.VISIBLE:View.GONE);
   if(loginScroll!=null)loginScroll.setVisibility(visible?View.VISIBLE:View.GONE);
   if(scroll!=null)scroll.setVisibility(visible?View.GONE:View.VISIBLE);
-  if(navigation!=null)navigation.setVisibility(visible?View.GONE:View.VISIBLE);
+  if(navigation!=null){navigation.setVisibility(visible?View.GONE:View.VISIBLE);if(!visible){navigating=true;navigation.setSelectedItemId(navDestination(tab));navigating=false;}}
  }
  void addLocalNetworkCard(LinearLayout parent,boolean includeURL){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(12);p.bottomMargin=dp(8);parent.addView(new LocalNetworkCard(this,includeURL),p);}
  void technicalSettings(){new TechnicalSettingsPage(this).show();}
@@ -86,9 +86,10 @@ public class MainActivity extends AppCompatActivity {
  }
  void reloadPage(int offset){pageOffset=offset;generation++;data=null;render();refresh();}
  String pageFilter(){switch(tab){case "Pedidos":return "all";case "Solicitudes":return "requests";case "Pendientes":return "pending";case "Cocina":return "kitchen";case "Despachados":return "dispatched";case "Reimpresión":return "reprint";case "Asignar":return "assign";case "Entregas":return "deliveries";case "Cotizar":case "Domicilios":return "quote";case "Activos":return "active";case "Finalizados":return "finished";default:return "none";}}
- void go(String t){tab=t;navigating=true;int dest=t.equals("Inbox")?5:t.equals("Inicio")?1:t.equals("Caja")?3:Arrays.asList("Ajustes","Productos","Negocio","Personal","Domicilios","Notificaciones Inbox","WhatsApp").contains(t)?4:2;navigation.setSelectedItemId(dest);navigating=false;scroll.scrollTo(0,0);reloadPage(0);}
+ int navDestination(String t){return t.equals("Inbox")?5:t.equals("Inicio")?1:t.equals("Caja")?3:Arrays.asList("Ajustes","Productos","Negocio","Personal","Domicilios","Notificaciones Inbox","WhatsApp").contains(t)?4:2;}
+ void go(String t){tab=t;navigating=true;navigation.setSelectedItemId(navDestination(t));navigating=false;scroll.scrollTo(0,0);reloadPage(0);}
  Runnable poll=new Runnable(){public void run(){if(active){if(installerPage==null&&!manualConnection&&!token.isEmpty()&&(!dashboardAuthenticated||!tab.equals("Caja"))&&(!orderScreen()||android.os.SystemClock.uptimeMillis()-lastScrollTouch>900))refresh();timer.postDelayed(this,4000);}}};protected void onResume(){super.onResume();active=true;androidx.core.content.ContextCompat.registerReceiver(this,inboxEvents,new android.content.IntentFilter("com.tars.pos.INBOX_CHANGED"),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);timer.removeCallbacks(poll);timer.post(poll);}protected void onPause(){unregisterReceiver(inboxEvents);active=false;timer.removeCallbacks(poll);super.onPause();}
- @Override public void onBackPressed(){if(installerPage!=null){installerPage.back.run();return;}if(!tab.equals("Inicio")){go("Inicio");}else super.onBackPressed();}
+ @Override public void onBackPressed(){if(installerPage!=null){installerPage.back.run();return;}if(manualConnection){manualConnection=false;hostField.setText(serverHost);key.setText("");refresh();return;}if(!tab.equals("Inicio")){go("Inicio");}else super.onBackPressed();}
  String money(long n){return "$"+String.format(new Locale("es","CO"),"%,d",n);} String elapsed(long t){if(t<=0)return "Hora desconocida";long m=Math.max(0,(System.currentTimeMillis()-t)/60000);if(m==0)return "Hace menos de 1 min";if(m<60)return "Hace "+m+" min";if(m<1440)return "Hace "+m/60+" h "+m%60+" min";return "Hace "+m/1440+" d";} String date(long n){if(n<=0)return "—";SimpleDateFormat f=new SimpleDateFormat("dd/MM/yyyy HH:mm",new Locale("es","CO"));f.setTimeZone(TimeZone.getTimeZone("America/Bogota"));return f.format(new Date(n));}
  private long sessionEpoch;
  static final class ApiSession {
