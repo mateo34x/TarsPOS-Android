@@ -14,7 +14,7 @@ struct RemoteSetup: Codable {
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
 struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let healthAt:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?
  var isPet:Bool{product=="pet"}
- var productLabel:String{isPet ? "TARS Pet":"TARS POS"}
+ var productLabel:String{(product ?? "pos")=="pos" ? "TARS POS" : isPet ? "TARS Pet" : "TARS "+(product ?? "").uppercased()}
  var isPaused:Bool { paused == true }
  var interval:Int { intervalSeconds ?? 60 }
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? (health?.server == "stopped" ? "Servidor apagado" : health?.api == true ? "Operativo" : "Agente en línea · API no disponible") : "Sin señal" }
@@ -42,6 +42,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
 }
 @MainActor final class Model:ObservableObject {
  @Published var businesses:[Business]=[]
+ @Published var availableProducts:[String]=["pos"]
  @Published private(set) var supportsPet=false
  @Published private(set) var petRemoteReady=false
  private var locallyRevoked:Set<String> = []
@@ -104,7 +105,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;lastVerified=Date();probeResult="";refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);availableProducts=result.products ?? ["pos"];supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;lastVerified=Date();probeResult="";refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
  func refresh()async {
   guard !busy,!key.isEmpty,!Task.isCancelled else{return}
   let generation=sessionGeneration
@@ -112,7 +113,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   do{
    let r:Listing=try await request("/v1/businesses")
    guard generation==sessionGeneration,!Task.isCancelled else{return}
-   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;petRemoteReady=r.petRemoteReady==true;connected=true;lastVerified=Date();refreshWarning="";error=""
+   businesses=visible(r.businesses);availableProducts=r.products ?? ["pos"];supportsPet=r.products?.contains("pet")==true;petRemoteReady=r.petRemoteReady==true;connected=true;lastVerified=Date();refreshWarning="";error=""
   }catch{
    guard generation==sessionGeneration else{return}
    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return}
@@ -126,7 +127,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }
  }
- func register(_ name:String,product:String="pos")async->String?{guard product=="pos" || (product=="pet" && supportsPet) else{error="Central necesita un backend compatible con TARS Pet.";return nil};do{let r:Activation=try await request("/v1/businesses",body:["name":name,"product":product]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
+ func register(_ name:String,product:String="pos")async->String?{guard availableProducts.contains(product) else{error="Central necesita un backend compatible con TARS Pet.";return nil};do{let r:Activation=try await request("/v1/businesses",body:["name":name,"product":product]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
  func activate(_ id:String)async->String?{
   guard connected,!editing.contains(id) else{return nil}
   let generation=sessionGeneration
@@ -238,7 +239,7 @@ struct Root:View {
  @State private var showRevoked=false
  @State private var productFilter="all"
  @Environment(\.scenePhase) private var phase
- var filtered:[Business]{m.businesses.filter{$0.revoked == showRevoked && (productFilter=="all" || ($0.isPet ? "pet":"pos")==productFilter) && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
+ var filtered:[Business]{m.businesses.filter{$0.revoked == showRevoked && (productFilter=="all" || ($0.product ?? "pos")==productFilter) && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
  var estimate:Int{m.businesses.filter{!$0.revoked && $0.enrolled}.reduce(0){$0+86400/($1.isPaused ? 300:$1.interval)}}
  var body:some View {
   NavigationStack{
@@ -289,7 +290,7 @@ struct Root:View {
        Text("Solo agentes; las pausas consultan control cada 5 min. No incluye otras solicitudes.").font(.caption).foregroundStyle(.secondary)
       }
       HStack{Text("Negocios").font(.title2.bold());Spacer();Button{Task{await m.refresh()}}label:{Image(systemName:"arrow.clockwise")}.accessibilityLabel("Actualizar")}
-      Picker("Producto",selection:$productFilter){Text("Todos").tag("all");Text("POS").tag("pos");Text("Pet").tag("pet")}.pickerStyle(.segmented)
+      Picker("Producto",selection:$productFilter){Text("Todos").tag("all");ForEach(m.availableProducts,id:\.self){p in Text(p.uppercased()).tag(p)}}.pickerStyle(.segmented)
       Toggle("Mostrar negocios revocados",isOn:$showRevoked).font(.subheadline)
       TextField("Buscar negocio",text:$search).padding(13).background(Brand.surface,in:RoundedRectangle(cornerRadius:16))
       if filtered.isEmpty{Panel{Text("No hay negocios para mostrar").foregroundStyle(.secondary)}}
@@ -356,7 +357,7 @@ struct RegisterBusinessView:View{
       Text("Registra un establecimiento para administrar su instalación y supervisar sus servicios.").foregroundStyle(.secondary)
       Panel{
        Text("Producto").font(.headline)
-       Picker("Producto",selection:$product){Text("TARS POS · Comercio").tag("pos");if m.supportsPet{Text("TARS Pet · Peluquería").tag("pet")}}.pickerStyle(.inline)
+       Picker("Producto",selection:$product){ForEach(m.availableProducts,id:\.self){p in Text("TARS "+p.uppercased()).tag(p)}}.pickerStyle(.inline)
        if !m.supportsPet{Text("TARS Pet requiere el nuevo backend de Central. Los negocios POS siguen disponibles.").font(.caption).foregroundStyle(.orange)}
       }
       VStack(alignment:.leading,spacing:8){
