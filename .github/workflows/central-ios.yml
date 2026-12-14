@@ -17,7 +17,7 @@ jobs:
       - run: |
           node --check central/agent.mjs
           bash -n central/install-agent.sh
-          node --test central/cloudflare/core-test.mjs central/agent-ready-test.mjs central/cloudflare/provision-test.mjs
+          node --test central/cloudflare/core-test.mjs central/agent-ready-test.mjs central/cloudflare/provision-test.mjs central/cloudflare/cleanup-test.mjs
   ios:
     needs: backend
     runs-on: macos-15
@@ -29,19 +29,28 @@ jobs:
           cd central/ios
           xcodegen generate
           xcodebuild -project TarsCentral.xcodeproj -scheme TarsCentral -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/central-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-      - run: |
+      - name: Package and verify IPA
+        id: package
+        run: |
+          version="$(sed -n 's/^[[:space:]]*MARKETING_VERSION: "\([0-9.]*\)"[[:space:]]*$/\1/p' central/ios/project.yml)"
+          build="$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION: "\([0-9]*\)"[[:space:]]*$/\1/p' central/ios/project.yml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          ipa="TARS-Central-${version}-unsigned.ipa"
           mkdir -p "$RUNNER_TEMP/central-package/Payload" "$GITHUB_WORKSPACE/out"
           cp -R "$RUNNER_TEMP/central-build/Build/Products/Release-iphoneos/TarsCentral.app" "$RUNNER_TEMP/central-package/Payload/"
           app="$RUNNER_TEMP/central-package/Payload/TarsCentral.app"
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.central.admin
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 0.0.8
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx "$version"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist" | grep -Fx "$build"
           test "$(lipo -archs "$app/TarsCentral")" = arm64
           if codesign -dv "$app/TarsCentral" 2>/dev/null; then codesign --remove-signature "$app/TarsCentral"; fi
-          (cd "$RUNNER_TEMP/central-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Central-0.0.8-unsigned.ipa" Payload)
-          unzip -tq out/TARS-Central-0.0.8-unsigned.ipa
+          (cd "$RUNNER_TEMP/central-package" && zip -qry "$GITHUB_WORKSPACE/out/$ipa" Payload)
+          unzip -tq "out/$ipa"
           (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: TARS-Central-iOS-0.0.8
+          name: TARS-Central-iOS-${{ steps.package.outputs.version }}-build${{ steps.package.outputs.build }}
           path: out/
           if-no-files-found: error
