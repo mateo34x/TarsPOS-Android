@@ -4,7 +4,8 @@ import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionSt
 import {cleanupStep,cleanupStages,cleanupMessage,validateCleanup} from './cleanup.mjs';
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
-const remoteEnabled=(env,p)=>p==='pos'||(p==='pet'?env.TARS_CF_PET_READY==='true':false);
+const remoteEnabled=(env,p)=>p==='pos'||(p==='pet'?env.TARS_CF_PET_READY==='true':String(env.TARS_CF_VALIDATED_PRODUCTS||'').split(',').map(x=>x.trim()).includes(p));
+const registeredRemote=(db,b)=>{const p=productsOf(db).find(x=>x.id===productOf(b));return !!p&&(!b.remote||((p.id==='pos'||p.id==='pet')?b.remote.port===undefined||b.remote.port===p.port:b.remote.port===p.port));};
 const token=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function parse(req){
  if(req.method!=='POST')return {};
@@ -24,6 +25,7 @@ export class CentralStore extends DurableObject {
   if(route==='/v1/agent/tunnel'){
    const b=db.businesses.find(x=>!x.revoked&&hex64(authHash)&&x.agentHash===authHash);
    if(!b||method!=='POST')return json({error:'No autorizado'},401);
+   if(!registeredRemote(db,b))return json({error:'Producto o puerto no registrado'},409);
    if(!remoteEnabled(this.env,productOf(b)))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
    if(b.remote?.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
    if(!configured(this.env))return json({error:'Aprovisionamiento no habilitado'},503);
@@ -40,6 +42,7 @@ export class CentralStore extends DurableObject {
   if(!configured(this.env))return json({error:'Configura autorización Cloudflare en el Worker'},503);
   const id=m[1],b=db.businesses.find(x=>x.id===id&&(m[2]==='cleanup-remote'||!x.revoked));
   if(!b||!uuid(id))return json({error:'Negocio no encontrado'},404);
+  if(!registeredRemote(db,b))return json({error:'Producto o puerto no registrado'},409);
   if(!remoteEnabled(this.env,productOf(b))&&['provision','recover-remote'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
   if(b.remote&&b.remote.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
