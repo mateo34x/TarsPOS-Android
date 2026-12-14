@@ -40,7 +40,7 @@ export class CentralStore extends DurableObject {
   this.provisioning.add(id);
   try{
    if(m[2]==='recover-remote'){
-    if(!canRecoverRemote(b.remote))return json({error:'Solo se recuperan automáticamente túnel o red virtual sin recursos posteriores registrados'},409);
+    if(!canRecoverRemote(b.remote))return json({error:'Solo se recuperan etapas verificables sin recursos posteriores registrados'},409);
     try{
      await checkRecoveryAbsent(b.remote,api());
      return json({remote:this.change(id,x=>{
@@ -103,7 +103,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.10',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.11',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(p!=='/v1/enroll'&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);

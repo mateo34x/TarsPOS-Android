@@ -72,10 +72,11 @@ export function diagnostic(e,stage){
  let kind='unconfirmed',message='Respuesta o recurso no confirmado. Se detuvo la preparación.';
  if(e instanceof ProviderError){
   kind='provider';message=status===401||status===403?'Cloudflare rechazó la autorización. Comprueba token, cuenta y permisos.':status===429?'Cloudflare limitó las solicitudes. Comprueba los límites antes de reintentar.':status===400||status===422?'Cloudflare rechazó los parámetros. Revisa los códigos de la API.':status===409?'Cloudflare detectó un conflicto de recursos.':'Cloudflare no confirmó la operación.';
-  if(e.hint)message+=' '+e.hint;
+  if(codes.includes(12130)&&['deny','allow'].includes(stage))message='Configura la duración de sesión en Zero Trust > Access controls > Access settings > Authenticate with Cloudflare One Client. Código 12130: comprueba la sesión WARP de la cuenta.';
+  else if(e.hint)message+=' '+e.hint;
  }else if(e instanceof SetupError){
   kind=e.kind;
-  message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',existing_network:'Ya existe una red virtual con el nombre del negocio. No se modificará ni se duplicará.',tunnel_mismatch:'El túnel registrado no coincide con el negocio o fue eliminado. Revisión manual necesaria.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
+  message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',existing_network:'Ya existe una red virtual con el nombre del negocio. No se modificará ni se duplicará.',existing_app:'Ya existe una aplicación Access con ese nombre. No se modificará ni se duplicará.',network_mismatch:'La red virtual registrada no coincide o no está aislada. Revisión manual necesaria.',tunnel_mismatch:'El túnel registrado no coincide con el negocio o fue eliminado. Revisión manual necesaria.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
  }
  if(e?.operation)message=e.operation+': '+message;
  return {stage:stages.includes(stage)?stage:'tunnel',kind,status,codes,message,at:Date.now()};
@@ -88,7 +89,29 @@ export function canRecoverNetwork(r){
  return !!r && ['uncertain','creating'].includes(r.state)&&r.stage==='network'&&uuid(r.tunnelId)&&
  !['networkId','vnetId','denyId','allowId','routeId'].some(k=>r[k]);
 }
-export function canRecoverRemote(r){return canRecoverTunnel(r)||canRecoverNetwork(r);}
+export function canRecoverAccess(r){
+ return !!r&&['uncertain','creating'].includes(r.state)&&['deny','allow'].includes(r.stage)&&
+ uuid(r.tunnelId)&&uuid(r.networkId)&&r.networkId===r.vnetId&&!r.routeId&&!r.allowId&&
+ (r.stage==='deny'?!r.denyId:uuid(r.denyId));
+}
+export function canRecoverRemote(r){return canRecoverTunnel(r)||canRecoverNetwork(r)||canRecoverAccess(r);}
+async function checkAccessAbsent(r,api,stage){
+ if(!['deny','allow'].includes(stage)||!uuid(r.tunnelId)||!uuid(r.networkId)||r.networkId!==r.vnetId||r.routeId)throw new SetupError('missing_stage');
+ const tunnel=await api('GET','/cfd_tunnel/'+r.tunnelId);
+ if(tunnel?.id!==r.tunnelId||tunnel.name!==r.networkName||tunnel.config_src!=='cloudflare'||tunnel.deleted_at)throw new SetupError('tunnel_mismatch');
+ const network=await api('GET','/teamnet/virtual_networks/'+r.vnetId);
+ if(network?.id!==r.vnetId||network.name!==r.networkName||network.is_default_network!==false||network.deleted_at)throw new SetupError('network_mismatch');
+ if(stage==='allow'){
+  if(!uuid(r.denyId))throw new SetupError('missing_stage');
+  verifyApp(await api('GET','/access/apps/'+r.denyId),await api('GET','/access/apps/'+r.denyId+'/policies'),r,false);
+ }
+ const page=await api('GET','/access/apps?page=1&per_page=1000',undefined,true);
+ if(!Array.isArray(page?.result)||page.result.some(a=>typeof a?.name!=='string'))throw new SetupError('lookup_incomplete');
+ if(page.result.some(a=>a.name===appName(r,stage==='allow')))throw new SetupError('existing_app');
+ const info=page.info;
+ if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=1000)throw new SetupError('lookup_incomplete');
+ return true;
+}
 export async function checkNetworkAbsent(r,api){
  if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName)||!uuid(r.tunnelId))throw new SetupError('missing_stage');
  const tunnel=await api('GET','/cfd_tunnel/'+r.tunnelId);
@@ -104,6 +127,7 @@ export async function checkNetworkAbsent(r,api){
 export async function checkRecoveryAbsent(r,api){
  if(canRecoverTunnel(r))return checkTunnelAbsent(r,api);
  if(canRecoverNetwork(r))return checkNetworkAbsent(r,api);
+ if(canRecoverAccess(r))return checkAccessAbsent(r,api,r.stage);
  throw new SetupError('missing_stage');
 }
 export async function checkTunnelAbsent(r,api){
@@ -125,7 +149,7 @@ export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options
   // Manual mode never follows a redirect; reject all 3xx before reading response content.
   if(r.status>=300&&r.status<400)throw withOperation(new SetupError('redirect'),operation);
   let j;try{j=await r.json();}catch{if(!r.ok)throw withOperation(new ProviderError(r.status),operation);throw withOperation(new SetupError('invalid_response'),operation);}
-  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];const detail=method==='POST'&&path==='/teamnet/virtual_networks'?networkErrorDetail(errors):'';throw withOperation(new ProviderError(r.status,errors.map(x=>x?.code),((providerHint(errors)||'')+safeFieldHint(errors)+(detail?' Detalle API (filtrado): '+detail:'' )).trim()||null),operation);}
+  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];const detail=method==='POST'&&['/teamnet/virtual_networks','/access/apps'].includes(path)?networkErrorDetail(errors):'';throw withOperation(new ProviderError(r.status,errors.map(x=>x?.code),((providerHint(errors)||'')+safeFieldHint(errors)+(detail?' Detalle API (filtrado): '+detail:'' )).trim()||null),operation);}
   return withInfo?{result:j.result,info:j.result_info}:j.result;
  };
 }
@@ -156,6 +180,7 @@ export async function provisionStep(r,api){
   return {networkId:resource(n),vnetId:n.id};
  }
  if(stage==='deny'||stage==='allow'){
+  await checkAccessAbsent(r,api,stage);
   const app=await api('POST','/access/apps',appBody(r,stage==='allow'));return {[stage+'Id']:resource(app)};
  }
  // Read back both exact policies before creating any route. If verification fails, no route.

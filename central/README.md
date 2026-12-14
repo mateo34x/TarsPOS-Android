@@ -39,3 +39,6 @@ Consulta de redes virtuales sin filtros opcionales según el ejemplo oficial; ex
 
 ## Backend 0.0.10
 Prueba de compatibilidad: creación de red con name, comment e is_default=false (forma de ejemplo documentada de API anterior); se sigue exigiendo is_default_network=false en la respuesta antes de aceptar. Diagnóstico conserva vocabulario permitido de mensajes de error de creación de red, omite valores arbitrarios y nunca muestra token ni respuesta cruda. Sin cambios a rutas existentes ni a aplicación instalada; causa de 1030 y aislamiento pendientes de prueba real.
+
+## Backend 0.0.11
+Código 12130 en Access: configurar duración de sesión Cloudflare One Client en Access settings (configuración manual de cuenta, no se alteran políticas globales). Recuperación de etapas deny/allow verifica túnel, red no predeterminada, ausencia de aplicación por nombre y paginación completa; antes de allow verifica deny registrado. Nunca adopta apps existentes. Ruta sigue última y políticas se verifican antes de publicar. Compatible con IPA 0.0.8. No se ha verificado aislamiento de clientes real.

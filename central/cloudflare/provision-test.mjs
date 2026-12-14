@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI,checkTunnelAbsent,canRecoverTunnel,canRecoverNetwork,checkRecoveryAbsent,providerHint,diagnostic,ProviderError} from './provision.mjs';
+import {privateIP,emailOK,configured,provisionStep,connectorToken,cloudAPI,checkTunnelAbsent,canRecoverTunnel,canRecoverNetwork,canRecoverAccess,checkRecoveryAbsent,providerHint,diagnostic,ProviderError} from './provision.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 test('only canonical RFC1918 host and single explicit email',()=>{
  for(const ip of ['127.0.0.1','8.8.8.8','192.168.1.0','192.168.1.255','192.168.01.2','192.168.1.2/24','100.64.1.2'])assert.equal(privateIP(ip),false);
@@ -17,6 +17,8 @@ test('route is last, non-default network and exact deny/allow verified',async()=
   if(p==='/cfd_tunnel/'+id(2))return{id:id(2),name:r.networkName,config_src:'cloudflare'};
   if(method==='GET'&&p==='/teamnet/virtual_networks')return{result:[],info:{page:1,total_count:0}};
   if(p==='/teamnet/virtual_networks'){assert.deepEqual(body,{name:r.networkName,comment:'TARS POS private network',is_default:false});return{id:id(3),name:body.name,is_default_network:false};}
+  if(p==='/teamnet/virtual_networks/'+id(3))return{id:id(3),name:r.networkName,is_default_network:false};
+  if(method==='GET'&&p==='/access/apps?page=1&per_page=1000')return{result:Object.values(apps),info:{page:1,total_count:Object.keys(apps).length}};
   if(p==='/access/apps'){const x={...body,id:body.name.endsWith('-deny')?id(4):id(5)};apps[x.id]=x;return x;}
   if(p.endsWith('/policies'))return apps[p.split('/')[3]].policies;
   if(p.startsWith('/access/apps/'))return apps[p.split('/')[3]];
@@ -146,4 +148,27 @@ test('network create rejection preserves safe provider vocabulary and drops opaq
  try{await api('POST','/teamnet/virtual_networks',{});assert.fail('expected rejection')}catch(e){
   const d=diagnostic(e,'network');assert.match(d.message,/missing required parameter is_default/);assert.equal(d.message.includes('SECRET_TOKEN'),false);assert.equal(d.message.includes(env.TARS_CF_API_TOKEN),false);assert.equal(d.message.includes('owner@example.com'),false);
  }
+});
+
+test('Access recovery checks exact tunnel and isolated network, never adopts existing app',async()=>{
+ const r={state:'uncertain',stage:'deny',networkName:'tars-pos-'+id(1),tunnelId:id(2),networkId:id(3),vnetId:id(3),ip:'10.0.0.2',email:'owner@example.com'};
+ assert.equal(canRecoverAccess(r),true);
+ assert.equal(canRecoverAccess({...r,vnetId:id(8)}),false);
+ assert.equal(canRecoverAccess({...r,routeId:id(9)}),false);
+ const calls=[];
+ const api=async(m,p,b,info)=>{
+  calls.push([m,p]);
+  if(p==='/cfd_tunnel/'+id(2))return{id:id(2),name:r.networkName,config_src:'cloudflare'};
+  if(p==='/teamnet/virtual_networks/'+id(3))return{id:id(3),name:r.networkName,is_default_network:false};
+  if(p.startsWith('/access/apps?'))return{result:[],info:{page:1,total_count:0}};
+  if(m==='POST')return{id:id(4)};
+  throw Error(p);
+ };
+ assert.equal(await checkRecoveryAbsent(r,api),true);assert.ok(calls.every(x=>x[0]==='GET'));
+ assert.equal((await provisionStep(r,api)).denyId,id(4));
+ let posts=0;
+ const duplicate=async(m,p)=>{if(m==='POST')posts++;if(p.startsWith('/access/apps?'))return{result:[{name:r.networkName+'-deny'}],info:{page:1,total_count:1}};return api(m,p)};
+ await assert.rejects(provisionStep(r,duplicate),/existing_app/);assert.equal(posts,0);
+ await assert.rejects(checkRecoveryAbsent(r,async(m,p)=>p.startsWith('/teamnet/virtual_networks/')?{id:id(3),name:r.networkName,is_default_network:true}:api(m,p)),/network_mismatch/);
+ assert.match(diagnostic(new ProviderError(400,[12130]),'deny').message,/duración de sesión/);
 });
