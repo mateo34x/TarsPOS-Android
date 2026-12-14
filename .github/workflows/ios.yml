@@ -31,8 +31,8 @@ jobs:
           bash server/installer/upgrade-test.sh
   build:
     needs: termux
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
