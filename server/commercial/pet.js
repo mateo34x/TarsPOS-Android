@@ -50,11 +50,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   const svc=d.service||serviceAt(d.serviceIndex);
   if(!svc||!d.photo||!d.owner||!phoneRE.test(d.phone)||!d.pet||!d.size||!d.date||!available(d.date,svc.minutes,'',false,jid).includes(d.hour))throw Error('Datos incompletos o turno ya ocupado');
   const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase(),start=instant(d.date,d.hour);
-  const a={id,jid,owner:d.owner,phone:d.phone,pet:d.pet,size:d.size,service:svc.name,observations:d.observations,photo:d.photo,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
+  const a={id,jid,owner:d.owner,phone:d.phone,pet:d.pet,breed:d.breed,size:d.size,service:svc.name,observations:d.observations,photo:d.photo,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
   write(()=>{
    let owner=Object.values(db.owners).find(x=>x.jid===jid);
    if(!owner){owner={uid:'CLI-'+crypto.randomUUID(),jid,name:d.owner,phone:d.phone,created:now()};db.owners[owner.uid]=owner;}
-   let pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:d.pet,size:d.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
+   let pet=d.petUid?db.pets[d.petUid]:null;
+   if(pet&&pet.ownerUid!==owner.uid)throw Error('Mascota no pertenece al cliente');
+   if(!pet)pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:d.pet,size:d.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
+   pet.size=d.size;pet.breed=d.breed||pet.breed||'';
    db.pets[pet.uid]=pet;a.ownerUid=owner.uid;a.petUid=pet.uid;
    db.appointments[id]=a;delete db.drafts[jid];});return a;
  }
@@ -115,6 +118,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   owner:'¿Cuál es tu nombre completo?',
   phone:'Indica tu número de contacto con prefijo internacional (ej. +57).',
   pet:'¿Cómo se llama tu mascota?',
+  breed:'¿Cuál es la raza de tu mascota? Si es mestiza, indícalo.',
   size:'¿Qué tamaño tiene? Responde pequeño, mediano o grande; puedes incluir raza, peso y estado del pelo.',
   photo:'Envíame una foto actual de la mascota (como imagen de WhatsApp). La usaremos para valorar el servicio.',
   observations:'Describe el corte que deseas e indica expresamente si tiene nudos, problemas de piel, heridas, alergias u otras condiciones. Si no presenta problemas, indícalo.',
@@ -154,8 +158,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
    const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
    switch(d.stage){
     case 'owner':if(text.length<2){reply=prompt.owner;break;}d.owner=clean(text,100);next('phone');reply=prompt.phone;break;
-    case 'phone':{const phone=text.replace(/[\s()+-]/g,'');if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;next('pet');reply=prompt.pet;break;}
-    case 'pet':if(text.length<1){reply=prompt.pet;break;}d.pet=clean(text,80);next('size');reply=prompt.size;break;
+    case 'phone':{const phone=text.replace(/[\s()+-]/g,'');if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;const owner=Object.values(db.owners).find(x=>x.jid===jid);const pets=owner?Object.values(db.pets).filter(x=>x.ownerUid===owner.uid):[];if(pets.length){d.petChoices=pets.map(x=>x.uid);next('petChoice');reply='Selecciona tu mascota:\n'+pets.map((x,i)=>(i+1)+'. '+x.name+' · '+(x.breed||x.size)).join('\n')+'\n0. Registrar otra mascota';}else{next('pet');reply=prompt.pet;}break;}
+    case 'petChoice':{if(text==='0'){next('pet');reply=prompt.pet;break;}const i=Number(text)-1,pet=db.pets[d.petChoices?.[i]];if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para registrar otra mascota.';break;}d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed||'';next(d.breed?'size':'breed');reply=d.breed?prompt.size:prompt.breed;break;}
+    case 'pet':if(text.length<1){reply=prompt.pet;break;}d.pet=clean(text,80);next('breed');reply=prompt.breed;break;
+    case 'breed':if(text.length<2){reply=prompt.breed;break;}d.breed=clean(text,100);next('size');reply=prompt.size;break;
     case 'size':if(text.length<3){reply=prompt.size;break;}d.size=clean(text,200);next('photo');reply=prompt.photo;break;
     case 'photo':{
      const media=m.message?.ephemeralMessage?.message||m.message||{};
