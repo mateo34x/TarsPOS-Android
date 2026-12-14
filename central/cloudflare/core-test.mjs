@@ -106,3 +106,23 @@ test('POS health events update diagnostics without replacing heartbeat; pause an
  assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).data.reported,false);
  assert.equal(list().health.server,'running');
 });
+
+test('registered future product: admin only, unique port, isolated enrollment and health',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const product={id:'gym',name:'TARS Gym',port:8966};
+ assert.equal(req('/v1/products',key,product).status,401);
+ assert.equal(req('/v1/products',adminHash,{...product,port:8766}).status,409);
+ assert.equal(req('/v1/products',adminHash,product).status,201);
+ assert.equal(req('/v1/products',adminHash,product).status,409);
+ assert.equal(req('/v1/products',adminHash,{}, {method:'GET'}).data.products.find(p=>p.id==='gym').port,8966);
+ assert.equal(req('/v1/businesses',adminHash,{name:'Gimnasio',product:'gym'},{newHash:code,newToken:code}).status,201);
+ assert.equal(req('/v1/enroll/pet',null,{}, {codeHash:code,newHash:key,newToken:key}).status,401);
+ assert.equal(req('/v1/enroll/gym',null,{}, {codeHash:code,newHash:key,newToken:key}).data.product,'gym');
+ assert.equal(req('/v1/agent/poll',key,{product:'pos',api:true}).status,409);
+ assert.equal(req('/v1/agent/poll',key,{product:'gym',api:true,server:'running'}).data.healthEvents,true);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'gym',server:'stopped'}).status,200);
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running'}).status,409);
+});
