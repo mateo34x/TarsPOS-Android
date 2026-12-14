@@ -2,7 +2,8 @@ name: TARS Central iOS
 on:
   push:
     branches: [central-cloud-free, pet-v001]
-    paths: ['central/**', '.github/workflows/central-ios.yml']
+    # Compile only for native iOS changes or an explicit manual request.
+    paths: ['central/ios/**']
   workflow_dispatch:
 permissions:
   contents: read
