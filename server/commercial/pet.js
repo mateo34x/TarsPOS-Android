@@ -221,7 +221,6 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
  return {handle,tick,admin,list,available,settings:()=>structuredClone(db.settings)};
 }
 module.exports={createPet,today,shift,instant,defaults};
-+price+' COP, sujeto a valoración.\n')+prompt.observations;break;}
     case 'observations':if(!text){reply=prompt.observations;break;}d.observations=clean(text,500);next('date');reply=prompt.date;break;
     case 'date':{
      const date=dates(text),svc=d.service||serviceAt(d.serviceIndex),slots=svc?available(date,svc.minutes,'',false,jid):[];
