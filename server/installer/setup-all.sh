@@ -81,6 +81,7 @@ if [[ "$copy" == s || "$copy" == S ]];then termux-clipboard-set < "$keyfile" || 
 step '6/7 Activación y supervisión TARS Central'
 while ! bash "$here/../../central/install-agent.sh" 9>&-;do
  echo 'Central INCOMPLETO. El POS, WhatsApp y credenciales locales se conservan.'
+ echo 'No ejecutes otro comando: revisa el diagnóstico anterior y reintenta aquí.'
  read -r -p '¿Reintentar la activación o comprobación ahora? [S/n] ' retry
  if [[ "$retry" == n || "$retry" == N ]];then
   echo 'Instalación comercial incompleta: Central pendiente.' >&2
@@ -107,6 +108,6 @@ if [[ "$iphone" != n && "$iphone" != N ]];then
 else
  echo 'RESULTADO: Android local; acceso remoto omitido expresamente.'
 fi
-echo 'INSTALACIÓN COMERCIAL: Central recibió una señal autenticada; servicios locales habilitados.'
+echo 'INSTALACIÓN COMERCIAL: comunicación autenticada con Central y API local verificadas; servicios habilitados.'
 echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'
 echo 'El bot está desactivado hasta que lo habilites. Valida impresora, WhatsApp y reinicio físico antes de pedidos reales.'

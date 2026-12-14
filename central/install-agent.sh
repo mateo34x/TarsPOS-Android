@@ -44,7 +44,7 @@ termux-wake-lock
 tars_enable_service tars-central-agent || { echo 'Agente no confirmado; se conserva activación.' >&2;exit 1; }
 if [[ "$existing" == yes ]];then
  # Reload the previously running JS only after checking its local operation journal.
- if ! node -e 'const fs=require("fs");try{const x=JSON.parse(fs.readFileSync(process.argv[1]));process.exit(x.version==="0.0.4"?0:1)}catch{process.exit(1)}' "$dir/runtime-version.json";then
+ if ! node -e 'const fs=require("fs");try{const x=JSON.parse(fs.readFileSync(process.argv[1]));process.exit(x.version==="0.0.5"?0:1)}catch{process.exit(1)}' "$dir/runtime-version.json";then
   if ! node -e 'const fs=require("fs");try{const x=JSON.parse(fs.readFileSync(process.argv[1]));process.exit(x.state==="started"?1:0)}catch(e){process.exit(e.code==="ENOENT"?0:1)}' "$dir/last-job.json";then
    echo 'Hay un reinicio previo pendiente o incierto. No se interrumpe el agente.' >&2;exit 1
   fi
