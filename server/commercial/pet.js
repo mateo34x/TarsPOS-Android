@@ -1,0 +1,193 @@
+'use strict';
+// TARS Pet: single writer under the inherited runtime flock; no POS order or auth data mutation.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {atomic}=require('./recovery-store');
+const DAY=86400000,MIN=60000,ZONE='America/Bogota';
+const defaults={enabled:false,open:'09:00',close:'18:00',weekdays:[1,2,3,4,5,6],step:30,lead:30,horizon:30,reminder:'09:00',services:[{name:'Baño',minutes:60},{name:'Baño y corte',minutes:90},{name:'Corte de uñas',minutes:30}]};
+const timeRE=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const dateRE=/^\d{4}-\d{2}-\d{2}$/;
+const validDate=d=>typeof d==='string'&&dateRE.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+const today=t=>new Date(t-5*3600000).toISOString().slice(0,10);
+const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*DAY).toISOString().slice(0,10);
+const instant=(d,h)=>Date.parse(d+'T'+h+':00-05:00');
+const clock=t=>new Date(t-5*3600000).toISOString().slice(11,16);
+const clean=(s,n)=>typeof s==='string'?s.trim().replace(/[\x00-\x1f\x7f]/g,' ').slice(0,n):'';
+const active=a=>['review','quoted','confirmed','in_service'].includes(a.status);
+const phoneRE=/^[1-9]\d{7,14}$/;
+const jidRE=/^[0-9]{5,24}@(s\.whatsapp\.net|lid)$/;
+const statusLabel={review:'Pendiente de valoración',quoted:'Esperando aceptación',confirmed:'Confirmada',in_service:'En servicio',completed:'Finalizada',cancelled:'Cancelada',expired:'Vencida'};
+const validSettings=s=>s&&typeof s.enabled==='boolean'&&timeRE.test(s.open)&&timeRE.test(s.close)&&s.open<s.close&&Array.isArray(s.weekdays)&&s.weekdays.length>0&&new Set(s.weekdays).size===s.weekdays.length&&s.weekdays.every(d=>Number.isInteger(d)&&d>=0&&d<=6)&&Number.isInteger(s.step)&&s.step>=15&&s.step<=60&&Number.isInteger(s.lead)&&s.lead>=0&&s.lead<=180&&Number.isInteger(s.horizon)&&s.horizon>=1&&s.horizon<=90&&timeRE.test(s.reminder)&&Array.isArray(s.services)&&s.services.length>0&&s.services.length<=20&&s.services.every(x=>clean(x.name,60)===x.name&&x.name.length>=2&&Number.isInteger(x.minutes)&&x.minutes>=15&&x.minutes<=360);
+function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
+ fs.mkdirSync(dir,{recursive:true,mode:0o700});
+ const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos');
+ fs.mkdirSync(photos,{recursive:true,mode:0o700});
+ let db;
+ try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
+ catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
+ let broken=false,busyTick=false,chain=Promise.resolve();
+ function save(){if(broken)throw Error('Persistencia no disponible');try{atomic(file,JSON.stringify(db));}catch(e){broken=true;throw e;}}
+ function write(fn){if(broken)throw Error('Persistencia no disponible');const before=structuredClone(db);try{const result=fn();save();return result;}catch(e){db=before;throw e;}}
+ function expire(){
+  const at=now();let changed=false;
+  for(const a of Object.values(db.appointments))if(['review','quoted'].includes(a.status)&&at>=Math.min(a.start,a.expiresAt)){a.status='expired';a.updated=at;changed=true;}
+  for(const [jid,d] of Object.entries(db.drafts))if(at-d.updated>DAY){delete db.drafts[jid];changed=true;}
+  if(changed)save();
+ }
+ function available(date,minutes,exclude=''){
+  if(!validDate(date)||date<today(now())||date>shift(today(now()),db.settings.horizon)||!Number.isInteger(minutes)||minutes<15||minutes>360)return [];
+  if(!db.settings.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay()))return [];
+  const first=instant(date,db.settings.open),last=instant(date,db.settings.close),out=[];
+  for(let start=first;start+minutes*MIN<=last;start+=db.settings.step*MIN){
+   if(start<now()+db.settings.lead*MIN)continue;
+   if(Object.values(db.appointments).some(a=>a.id!==exclude&&active(a)&&start<a.end&&start+minutes*MIN>a.start))continue;
+   out.push(clock(start));
+  }return out;
+ }
+ function serviceAt(i){return db.settings.services[i];}
+ function create(d,jid){
+  expire();
+  const svc=serviceAt(d.serviceIndex);
+  if(!svc||!d.photo||!d.owner||!phoneRE.test(d.phone)||!d.pet||!d.size||!d.date||!available(d.date,svc.minutes).includes(d.hour))throw Error('Datos incompletos o turno ya ocupado');
+  const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase(),start=instant(d.date,d.hour);
+  const a={id,jid,owner:d.owner,phone:d.phone,pet:d.pet,size:d.size,service:svc.name,observations:d.observations,photo:d.photo,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
+  write(()=>{db.appointments[id]=a;delete db.drafts[jid];});return a;
+ }
+ function queue(a,type,body){
+  const id=a.id+':'+type;
+  if(!db.outbox[id])db.outbox[id]={id,appointment:a.id,jid:a.jid,type,body,state:'queued',created:now()};
+ }
+ function cancel(a){if(!['review','quoted','confirmed'].includes(a.status)||a.start<=now())throw Error('No se puede cancelar por este medio; contacta a la peluquería');a.status='cancelled';a.updated=now();}
+ function publicRow(a){const {jid,photo,...rest}=a;return {...rest,hasPhoto:!!photo,hour:clock(a.start),endHour:clock(a.end),label:statusLabel[a.status]||a.status,notifications:Object.values(db.outbox).filter(o=>o.appointment===a.id).map(o=>({type:o.type,state:o.state}))};}
+ function list(date,filter='all'){
+  expire();if(!validDate(date))throw Error('Fecha inválida');
+  const rows=Object.values(db.appointments).filter(a=>a.date===date).sort((a,b)=>a.start-b.start),counts={};
+  for(const a of rows)counts[a.status]=(counts[a.status]||0)+1;
+  const appointments=rows.filter(a=>filter==='all'||a.status===filter).map(publicRow);
+  return {date,today:today(now()),timezone:ZONE,counts,total:rows.length,appointments,settings:structuredClone(db.settings)};
+ }
+ function admin(body){
+  expire();
+  if(body.action==='list')return list(body.date||today(now()),body.filter||'all');
+  if(body.action==='settings'){
+   if(!validSettings(body.settings))throw Error('Horarios o servicios inválidos');
+   write(()=>{db.settings=structuredClone(body.settings);});return {message:'Configuración guardada'};
+  }
+  if(body.action==='enabled'){
+   if(typeof body.enabled!=='boolean')throw Error('Estado inválido');
+   write(()=>{db.settings.enabled=body.enabled;});return {message:body.enabled?'Bot habilitado':'Bot pausado'};
+  }
+  const a=db.appointments[body.id];if(!a)throw Error('Cita no encontrada');
+  if(body.action==='photo'){
+   if(!/^[a-f0-9-]{36}\.jpg$/.test(a.photo))throw Error('Foto no disponible');
+   return {image:fs.readFileSync(path.join(photos,a.photo)).toString('base64')};
+  }
+  if(body.action==='quote'){
+   if(a.status!=='review'||!Number.isInteger(body.price)||body.price<0||body.price>10000000||!Number.isInteger(body.minutes)||body.minutes<15||body.minutes>360)throw Error('Revisa el precio y duración');
+   if(!available(a.date,body.minutes,a.id).includes(clock(a.start)))throw Error('Duración incompatible con la disponibilidad');
+   write(()=>{a.price=body.price;a.minutes=body.minutes;a.end=a.start+body.minutes*MIN;a.status='quoted';a.updated=now();queue(a,'quote','TARS Pet · '+a.id+'\n'+a.pet+' · '+a.service+'\n'+a.date+' '+clock(a.start)+' · '+a.minutes+' min\nPrecio propuesto: $'+a.price+' COP. Responde ACEPTAR '+a.id+' para confirmar o CANCELAR '+a.id+'.');});
+   return {message:'Cotización registrada; pendiente de envío y aceptación'};
+  }
+  if(body.action==='cancel'){write(()=>{cancel(a);queue(a,'cancel','Tu cita '+a.id+' fue cancelada por la peluquería. Escribe AGENDAR para solicitar otra.');});return {message:'Cita cancelada'};}
+  if(body.action==='state'){
+   const next={confirmed:'in_service',in_service:'completed'}[a.status];
+   if(body.status!==next)throw Error('Transición no permitida');
+   write(()=>{a.status=next;a.updated=now();});return {message:'Estado actualizado'};
+  }
+  throw Error('Acción no permitida');
+ }
+ function send(sock,jid,text){return sendMessage?sendMessage(sock,jid,text):sock.sendMessage(jid,{text});}
+ function draft(jid){return db.drafts[jid];}
+ const prompt={
+  owner:'¿Cuál es tu nombre completo?',
+  phone:'Indica tu número de contacto con prefijo internacional (ej. +57).',
+  pet:'¿Cómo se llama tu mascota?',
+  size:'¿Qué tamaño tiene? Responde pequeño, mediano o grande; puedes incluir raza, peso y estado del pelo.',
+  photo:'Envíame una foto actual de la mascota (como imagen de WhatsApp). La usaremos para valorar el servicio.',
+  observations:'Describe el corte que deseas, estado del pelo, nudos u otras observaciones. Si no hay, escribe Ninguna.',
+  date:'¿Para qué día deseas la cita? Escribe HOY, MAÑANA o una fecha AAAA-MM-DD.',
+  hour:'Escribe la hora en formato HH:MM.',
+  confirm:'Responde SI para solicitar esta cita o NO para cambiar el horario.'
+ };
+ function services(){return '¿Qué servicio deseas?\n'+db.settings.services.map((s,i)=>(i+1)+'. '+s.name).join('\n')+'\nResponde con el número.';}
+ function dates(text){const v=text.toUpperCase();return v==='HOY'?today(now()):['MAÑANA','MANANA'].includes(v)?shift(today(now()),1):text;}
+ async function handleInner(m,sock,body){
+  const jid=m.key?.remoteJid;if(m.key?.fromMe||!jidRE.test(jid||''))return false;
+  if(!db.settings.enabled)return true;
+  expire();
+  const text=clean(body,500),upper=text.toUpperCase(),mid=m.key.id?jid+'|'+m.key.id:'';
+  if(mid&&db.seen[mid])return true;
+  // Mark before sending: duplicate delivery cannot create duplicate appointments.
+  if(mid)write(()=>{db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];});
+  let reply='';
+  const command=upper.match(/^(ACEPTAR|CANCELAR)\s+(PET-[A-F0-9]{8})$/);
+  if(command){
+   const a=db.appointments[command[2]];
+   if(!a||a.jid!==jid)reply='No encontré esa cita para tu cuenta.';
+   else if(command[1]==='CANCELAR'){try{write(()=>cancel(a));reply='Cita '+a.id+' cancelada. El horario queda disponible.';}catch(e){reply=e.message;}}
+   else if(a.status==='confirmed')reply='Tu cita '+a.id+' ya está confirmada.';
+   else if(a.status!=='quoted'||a.start<=now())reply='La cotización no está disponible. Contacta a la peluquería.';
+   else {write(()=>{a.status='confirmed';a.updated=now();});reply='Cita confirmada: '+a.id+'\n'+a.pet+' · '+a.date+' '+clock(a.start)+'\nPrecio acordado: $'+a.price+' COP. Para cancelar: CANCELAR '+a.id+'.';}
+  }else if(upper==='MIS CITAS'||upper==='CANCELAR'){
+   const rows=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).sort((a,b)=>a.start-b.start);
+   reply=rows.length?rows.map(a=>a.id+' · '+a.pet+' · '+a.date+' '+clock(a.start)+' · '+statusLabel[a.status]+(a.status==='quoted'?'\n$'+a.price+' COP · ACEPTAR '+a.id:'')+'\nCANCELAR '+a.id).join('\n\n'):'No tienes citas activas.';
+  }else if(upper==='SALIR'){
+   write(()=>{delete db.drafts[jid];});reply='Solicitud cerrada. Escribe AGENDAR cuando quieras comenzar.';
+  }else if(upper==='AGENDAR'||!draft(jid)){
+   if(upper==='AGENDAR'||/^(HOLA|BUEN[OA]S.*|BUEN DIA|BUEN DÍA|CITA|CITAS)$/i.test(text)){
+    write(()=>{db.drafts[jid]={stage:'owner',updated:now()};});reply='¡Hola! 🐾 Bienvenido a TARS Pet. Te ayudaremos a solicitar una cita. Precio y duración sujetos a valoración. Escribe SALIR en cualquier momento.\n'+prompt.owner;
+   }else reply='Escribe AGENDAR para solicitar una cita o MIS CITAS para consultar o cancelar.';
+  }else{
+   const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
+   switch(d.stage){
+    case 'owner':if(text.length<2){reply=prompt.owner;break;}d.owner=clean(text,100);next('phone');reply=prompt.phone;break;
+    case 'phone':{const phone=text.replace(/[\s()+-]/g,'');if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;next('pet');reply=prompt.pet;break;}
+    case 'pet':if(text.length<1){reply=prompt.pet;break;}d.pet=clean(text,80);next('size');reply=prompt.size;break;
+    case 'size':if(text.length<3){reply=prompt.size;break;}d.size=clean(text,200);next('photo');reply=prompt.photo;break;
+    case 'photo':{
+     const media=m.message?.ephemeralMessage?.message||m.message||{};
+     if(!media.imageMessage||!downloadPhoto){reply=prompt.photo;break;}
+     try{const b=await downloadPhoto(m,sock,1000000);if(!Buffer.isBuffer(b)||b.length<4||b.length>1000000||b[0]!==255||b[1]!==216||b[b.length-2]!==255||b[b.length-1]!==217)throw Error('format');
+      d.photo=crypto.randomUUID()+'.jpg';fs.writeFileSync(path.join(photos,d.photo),b,{flag:'wx',mode:0o600});next('service');reply=services();
+     }catch{reply='No pude guardar la foto. Envíala como imagen JPG de hasta 1 MB, no como documento.';}break;}
+    case 'service':{const i=Number(text)-1;if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}d.serviceIndex=i;next('observations');reply=prompt.observations;break;}
+    case 'observations':d.observations=clean(text||'Ninguna',500);next('date');reply=prompt.date;break;
+    case 'date':{
+     const date=dates(text),svc=serviceAt(d.serviceIndex),slots=svc?available(date,svc.minutes):[];
+     if(!slots.length){reply='No hay horarios disponibles para esa fecha. '+prompt.date;break;}
+     d.date=date;next('hour');reply='Disponibilidad '+date+':\n'+slots.join(' · ')+'\n'+prompt.hour;break;}
+    case 'hour':{
+     const svc=serviceAt(d.serviceIndex);if(!svc||!available(d.date,svc.minutes).includes(text)){next('date');reply='Ese horario no está disponible. '+prompt.date;break;}
+     d.hour=text;next('confirm');reply='Revisa la solicitud:\n'+d.owner+' · '+d.pet+'\n'+d.size+'\n'+svc.name+' · '+d.date+' '+d.hour+'\nObservaciones: '+d.observations+'\nPrecio pendiente de valoración. '+prompt.confirm;break;}
+    case 'confirm':
+     if(['SI','SÍ'].includes(upper)){try{const a=create(d,jid);reply='Solicitud '+a.id+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{next('date');reply='Ese turno ya no está disponible. '+prompt.date;}}
+     else if(upper==='NO'){next('date');reply=prompt.date;}else reply=prompt.confirm;break;
+    default:write(()=>{delete db.drafts[jid];});reply='Escribe AGENDAR para volver a comenzar.';
+   }
+  }
+  await send(sock,jid,reply);return true;
+ }
+ function handle(m,sock,body){const task=chain.then(()=>handleInner(m,sock,body));chain=task.catch(()=>{});return task;}
+ async function tick(sock,getSocket=()=>sock){
+  if(busyTick||!sock||!db.settings.enabled)return;busyTick=true;
+  try{
+   expire();const at=now(),day=today(at);
+   // Schedule at configured local time one calendar day before. Do not send after start/cancellation.
+   for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.date===shift(day,1)&&at>=instant(day,db.settings.reminder)&&a.start>at&&!db.outbox[a.id+':reminder']){
+    write(()=>queue(a,'reminder','🐾 Recordatorio TARS Pet: mañana '+a.date+' a las '+clock(a.start)+' tienes la cita '+a.id+' de '+a.pet+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
+   }
+   for(const o of Object.values(db.outbox)){
+    if(o.state==='sending'){write(()=>{o.state='uncertain';});continue;}
+    if(o.state!=='queued')continue;
+    const a=db.appointments[o.appointment];
+    if(!a||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))){write(()=>{o.state='skipped';});continue;}
+    if(!getSocket())break;
+    write(()=>{o.state='sending';});
+    try{await send(sock,o.jid,o.body);write(()=>{o.state='sent';o.sentAt=now();});}
+    catch{write(()=>{o.state='uncertain';});}
+    break;
+   }
+  }finally{busyTick=false;}
+ }
+ return {handle,tick,admin,list,available,settings:()=>structuredClone(db.settings)};
+}
+module.exports={createPet,today,shift,instant,defaults};

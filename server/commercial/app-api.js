@@ -36,7 +36,7 @@ async function readBody(req, limit) {
   }
 }
 
-function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHealth=()=>({state:'unavailable'})}) {
+function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHealth=()=>({state:'unavailable'}),pet=null}) {
   access.read(root);
   if (!allowedPeer(host)) throw Error('La API requiere loopback o una IP de Tailscale');
   const authenticate = req => access.identify(root,req.headers.authorization);
@@ -64,6 +64,15 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
       if (mode !== 'real' && mode !== 'test') return send(400,{error:'Modo obligatorio'});
       const test = mode === 'test';
       const route = url.pathname;
+      if(route==='/api/pet-agenda'){
+        if(!pet)return send(404,{error:'Servidor TARS Pet no disponible'});
+        const selected=test?pet.test:pet.real;
+        if(req.method!=='POST')return send(405,{error:'Método inválido'});
+        const data=await readBody(req,16000);
+        if(!admin(req))return send(401,{error:'Acceso revocado'});
+        return send(200,selected.admin(data));
+      }
+      if(pet && !['/api/dashboard','/api/session-health','/api/business-settings'].includes(route))return send(404,{error:'Ruta no disponible en TARS Pet'});
       if (req.method === 'GET') {
         if (route === '/api/inbox') {
           contact(req,test);
@@ -79,7 +88,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         const get = name => url.searchParams.get(name) ?? undefined;
         const result = commercial.appPage({test,online:!test && !!getSocket(),view:get('view')??'dashboard',
           filter:get('filter')??'all',day:get('day'),offset:Number(get('offset')??0),limit:Number(get('limit')??100)});
-        const body = JSON.stringify({...result,pilot:true,deployment:'commercial'});
+        const body = JSON.stringify({...result,pilot:true,deployment:'commercial',...(pet?{petAvailable:true,enabled:(test?pet.test:pet.real).settings().enabled}:{})});
         const etag = '"' + createHash('sha256').update(body).digest('hex') + '"';
         const headers = {'Cache-Control':'private, no-cache',ETag:etag,'X-Content-Type-Options':'nosniff'};
         if (req.headers['if-none-match'] === etag) {

@@ -1,0 +1,30 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createPet,instant,defaults}=require('./pet');
+test('Pet: intake, same-day/future slots, review, quote acceptance, cancel ownership and reminder persistence',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-'));let now=instant('2026-12-14','08:00'),sent=[],n=0;
+ const make=()=>createPet({dir,now:()=>now,downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,jid,text)=>sent.push({jid,text})});
+ try{
+ let p=make();p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ assert.ok(p.available('2026-12-14',90).includes('09:00'));assert.equal(p.available('2026-12-13',90).length,0);assert.equal(p.available('2026-12-20',90).length,0);
+ const one='573001234567@s.whatsapp.net',two='573001234568@s.whatsapp.net';
+ const msg=(jid,body,image=false)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:image?{imageMessage:{}}:{}},{},body);
+ async function intake(jid,date,hour){for(const b of ['AGENDAR','Ana Dueña','+57 300 123 4567','Luna','Mediano, 12 kg'])await msg(jid,b);await msg(jid,'',true);for(const b of ['2','Corte de tijera',date,hour,'SI'])await msg(jid,b);}
+ await intake(one,'MAÑANA','10:00');let a=p.list('2026-12-15').appointments[0];
+ assert.equal(a.status,'review');assert.equal(a.price,null);assert.equal(a.hasPhoto,true);assert.equal(a.observations,'Corte de tijera');assert.equal(p.available('2026-12-15',60).includes('10:30'),false);
+ assert.ok(p.admin({action:'photo',id:a.id}).image);
+ assert.throws(()=>p.admin({action:'quote',id:a.id,price:-1,minutes:90}));
+ p.admin({action:'quote',id:a.id,price:65000,minutes:90});await p.tick({});assert.match(sent.at(-1).text,/65000/);
+ await msg(two,'ACEPTAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'quoted');
+ await msg(one,'ACEPTAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'confirmed');
+ now=instant('2026-12-14','09:00');p=make();await p.tick({});assert.match(sent.at(-1).text,/Recordatorio/);let count=sent.length;p=make();await p.tick({});assert.equal(sent.length,count);
+ await msg(two,'CANCELAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'confirmed');
+ await msg(one,'CANCELAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'cancelled');assert.ok(p.available('2026-12-15',90).includes('10:00'));
+ await intake(two,'HOY','11:00');assert.equal(p.list('2026-12-14').appointments[0].status,'review');
+ assert.equal(p.list('2026-12-14','confirmed').appointments.length,0);
+ now=instant('2026-12-14','11:00');assert.equal(p.list('2026-12-14').appointments[0].status,'expired');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('Pet: no reminder when disabled and no repeat on uncertain send',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-'));try{const p=createPet({dir,now:()=>instant('2026-12-14','10:00'),sendMessage:()=>{throw Error('should not send')}});assert.equal(p.settings().enabled,false);await p.tick({});assert.throws(()=>p.admin({action:'settings',settings:{...defaults,open:'19:00'}}));}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

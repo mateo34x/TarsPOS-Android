@@ -1,0 +1,13 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {createPet}=require('../server/commercial/pet');
+const {start}=require('../server/commercial/app-api');
+const access=require('../server/commercial/access');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-pet-lab-'));
+const key=access.issue(root,'lab');
+const real=createPet({dir:path.join(root,'real')}),test=createPet({dir:path.join(root,'test')});
+const commercial={appPage:({test})=>({test,schema:2,stateCounts:{},catalogRevision:0,products:[],businessName:'TARS Pet Lab',online:false}),printerMode:()=> 'off'};
+const server=start({commercial,getSocket:()=>null,root,port:0,pet:{real,test}});
+server.on('listening',()=>console.log('LAB ONLY · loopback '+server.address().port+'\nTemporary key: '+key));
+const finish=()=>server.close(()=>{fs.rmSync(root,{recursive:true,force:true});process.exit(0);});
+process.on('SIGINT',finish);process.on('SIGTERM',finish);

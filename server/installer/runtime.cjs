@@ -30,7 +30,8 @@ async function proof(message,s,limit){
  const run=async()=>{stream=await lib.downloadMediaMessage(message,'stream',{options:{timeout:12000}});if(expired){stream.destroy?.();throw Error('Tiempo agotado');}const chunks=[];let size=0;try{for await(const c of stream){size+=c.length;if(size>limit)throw Error('Comprobante demasiado grande');chunks.push(c);}return Buffer.concat(chunks,size);}finally{stream.destroy?.();}};
  try{return await Promise.race([run(),new Promise((_,reject)=>{timeout=setTimeout(()=>{expired=true;stream?.destroy?.();reject(Error('Tiempo agotado'));},15000);})]);}finally{clearTimeout(timeout);}
 }
-let commercial;
+let commercial,pet;
+const petMode=fs.existsSync(path.join(root,'pet-mode'));
 function getSocket(){return online&&!stopping?sock:undefined;}
 function suspendWhatsApp(message){
  online=false;generation++;clearTimeout(timer);health.close({requiresPairing:true});
@@ -105,6 +106,7 @@ async function connect(){
     if((m.key.fromMe&&sent.has(m.key.id))||(id&&seen.has(id)))continue;
     remember(seen,id);
     const body=m.message.conversation||m.message.extendedTextMessage?.text||'';
+    if(pet){await pet.real.handle(m,current,body);continue;}
     if(await commercial.handle(m,current,body,()=>m.key.fromMe&&sent.has(m.key.id)))continue;
     const self=[current.user?.id,current.user?.lid].filter(Boolean).map(x=>x.replace(/:\d+@/,'@'));
     if(m.key.fromMe&&self.includes(m.key.remoteJid.replace(/:\d+@/,'@'))&&['!ping','!estado'].includes(body.trim().toLowerCase()))await current.sendMessage(m.key.remoteJid,{text:'TARS POS · '+(body.trim().toLowerCase()==='!ping'?'Pong':health.snapshot().state)});
@@ -128,10 +130,12 @@ async function connect(){
   setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();
   await connect();return;
  }
- commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
+ commercial=createPOS({downloadProof:proof});
+ if(petMode){const {createPet}=require('./pet');pet={real:createPet({dir:path.join(root,'data-pet','real'),downloadPhoto:proof}),test:createPet({dir:path.join(root,'data-pet','test')})};}
+ server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot(),pet});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
  server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));
- if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
- heartbeat=setInterval(()=>{if(getSocket())void commercial.tick(sock,getSocket).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
+ if(!petMode&&fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
+ heartbeat=setInterval(()=>{if(getSocket())void (pet?pet.real.tick(sock,getSocket):commercial.tick(sock,getSocket)).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
  if(hasLinkedAuth())await connect();else console.log('Modo local: WhatsApp pendiente de vincular. API y ventas manuales disponibles.');
 })().catch(e=>flushExit(78,'Instalación incompleta: '+String(e.message).slice(0,180)));
