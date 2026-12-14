@@ -311,64 +311,12 @@ struct Detail:View {
       if let seen=b.lastSeen{HStack{Text("Última señal").foregroundStyle(.secondary);Spacer();Text(Date(timeIntervalSince1970:seen/1000),style:.relative)}.font(.subheadline)}
       if b.isPaused{Text("Último diagnóstico guardado. El POS sigue operativo localmente.").font(.caption).foregroundStyle(.orange)}
      }
-     if !b.revoked{
-      Panel{
-       Text("Vigilancia").font(.headline)
-       Picker("Intervalo",selection:Binding(get:{b.interval},set:{v in Task{await m.monitor(b,paused:b.isPaused,interval:v)}})){
-        ForEach(Brand.intervals,id:\.self){v in Text(Brand.intervalLabel(v)).tag(v)}
-       }.pickerStyle(.menu).disabled(!m.connected||m.editing.contains(id))
-       Button{Task{await m.monitor(b,paused:!b.isPaused,interval:b.interval)}}label:{Label(b.isPaused ? "Reanudar vigilancia":"Pausar vigilancia",systemImage:b.isPaused ? "play.fill":"pause.fill")}.buttonStyle(PrimaryButton()).disabled(!m.connected||m.editing.contains(id))
-       Text("Los cambios llegan en la próxima consulta del agente. Al pausar, consulta solo el control cada 5 min.").font(.caption).foregroundStyle(.secondary)
-       if let h=b.health,h.version != "0.0.4"{Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
-      }
-     }
+     if !b.revoked{monitorPanel(b)}
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada");statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{
-      Panel{
-       Text("Acceso privado").font(.headline)
-       if let r=b.remote{
-        statusRow("Estado",r.state=="ready" ? "Ruta preparada":r.state=="disabled" ? "Deshabilitado":r.state=="uncertain" || r.state=="creating" || r.state=="disabling" ? "Requiere revisión": "Preparación pendiente")
-        statusRow("IP",r.ip);statusRow("Correo autorizado",r.email)
-        Text(r.networkName).font(.caption.monospaced()).textSelection(.enabled)
-        if r.state != "ready" && r.state != "disabled"{
-         statusRow("Etapa",r.stageLabel)
-         if let d=r.diagnostic{
-          Label(d.message,systemImage:"exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange)
-          if let status=d.status{statusRow("HTTP Cloudflare",String(status))}
-          if !d.codes.isEmpty{statusRow("Códigos API",d.codes.map{String($0)}.joined(separator:", "))}
-          Text(Date(timeIntervalSince1970:d.at/1000),style:.time).font(.caption).foregroundStyle(.secondary)
-         }
-         if r.recoverable == true{
-          Button{Task{await m.recoverRemote(id)}}label:{Label("Comprobar y recuperar",systemImage:"arrow.clockwise")}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||!m.connected)
-          Text("Consulta el túnel exacto sin crear ni eliminar recursos. Si no existe, podrás continuar la preparación.").font(.caption).foregroundStyle(.secondary)
-         }else if r.state=="uncertain" || r.state=="creating" || r.state=="disabling"{
-          Text("La recuperación automática de esta etapa no está disponible. Revisa los recursos existentes antes de continuar.").font(.caption).foregroundStyle(.orange)
-         }
-        }
-        if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(m.editing.contains(id))}
-        if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(m.editing.contains(id))}
-       }else{
-        Text("IP privada Wi-Fi").font(.subheadline.weight(.semibold))
-        TextField("192.168.1.2",text:$remoteIP)
-         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-         .font(.system(.body,design:.monospaced)).padding(14)
-         .background(Brand.bg,in:RoundedRectangle(cornerRadius:14))
-         .onChange(of:remoteIP){value in
-          let normalized=value.replacingOccurrences(of:",",with:".")
-          if normalized != value{remoteIP=normalized}
-         }
-         .accessibilityLabel("IP privada Wi-Fi del Android")
-        if !remoteIP.isEmpty && !validPrivateIP{Text("Introduce una IPv4 privada completa, por ejemplo 192.168.1.2.").font(.caption).foregroundStyle(.orange)}
-        TextField("Correo del propietario",text:$remoteEmail).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
-        Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||!validPrivateIP||remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-       }
-       if m.editing.contains(id){ProgressView()}
-       Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)
-      }
-     }
+     if !b.revoked{privateAccessPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
@@ -390,6 +338,87 @@ struct Detail:View {
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .sheet(isPresented:$show){CodeView(code:code)}
+ }
+
+ private var remoteBusy:Bool{m.editing.contains(id) || !m.connected}
+ private var remoteFormDisabled:Bool{
+  remoteBusy || !validPrivateIP || remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+ }
+ private func remoteStateLabel(_ state:String)->String{
+  switch state{
+  case "ready":return "Ruta preparada"
+  case "disabled":return "Deshabilitado"
+  case "uncertain","creating","disabling":return "Requiere revisión"
+  default:return "Preparación pendiente"
+  }
+ }
+ private func monitorPanel(_ b:Business)->some View{
+      Panel{
+       Text("Vigilancia").font(.headline)
+       Picker("Intervalo",selection:Binding(get:{b.interval},set:{v in Task{await m.monitor(b,paused:b.isPaused,interval:v)}})){
+        ForEach(Brand.intervals,id:\.self){v in Text(Brand.intervalLabel(v)).tag(v)}
+       }.pickerStyle(.menu).disabled(!m.connected||m.editing.contains(id))
+       Button{Task{await m.monitor(b,paused:!b.isPaused,interval:b.interval)}}label:{Label(b.isPaused ? "Reanudar vigilancia":"Pausar vigilancia",systemImage:b.isPaused ? "play.fill":"pause.fill")}.buttonStyle(PrimaryButton()).disabled(!m.connected||m.editing.contains(id))
+       Text("Los cambios llegan en la próxima consulta del agente. Al pausar, consulta solo el control cada 5 min.").font(.caption).foregroundStyle(.secondary)
+       if let h=b.health,h.version != "0.0.4"{Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
+      }
+
+ }
+ private func privateAccessPanel(_ b:Business)->some View{
+  Panel{
+   Text("Acceso privado").font(.headline)
+   if let r=b.remote{existingRemote(r)}else{remoteForm}
+       if m.editing.contains(id){ProgressView()}
+       Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)
+
+  }
+ }
+ private func existingRemote(_ r:RemoteSetup)->some View{
+  VStack(alignment:.leading,spacing:14){
+        statusRow("Estado",remoteStateLabel(r.state))
+        statusRow("IP",r.ip);statusRow("Correo autorizado",r.email)
+        Text(r.networkName).font(.caption.monospaced()).textSelection(.enabled)
+        if r.state != "ready" && r.state != "disabled"{remoteDiagnostics(r)}
+        if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(remoteBusy)}
+        if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(remoteBusy)}
+
+  }
+ }
+ private func remoteDiagnostics(_ r:RemoteSetup)->some View{
+  VStack(alignment:.leading,spacing:10){
+         statusRow("Etapa",r.stageLabel)
+         if let d=r.diagnostic{
+          Label(d.message,systemImage:"exclamationmark.triangle").font(.subheadline).foregroundStyle(.orange)
+          if let status=d.status{statusRow("HTTP Cloudflare",String(status))}
+          if !d.codes.isEmpty{statusRow("Códigos API",d.codes.map{String($0)}.joined(separator:", "))}
+          Text(Date(timeIntervalSince1970:d.at/1000),style:.time).font(.caption).foregroundStyle(.secondary)
+         }
+         if r.recoverable == true{
+          Button{Task{await m.recoverRemote(id)}}label:{Label("Comprobar y recuperar",systemImage:"arrow.clockwise")}.buttonStyle(PrimaryButton()).disabled(remoteBusy)
+          Text("Consulta el túnel exacto sin crear ni eliminar recursos. Si no existe, podrás continuar la preparación.").font(.caption).foregroundStyle(.secondary)
+         }else if r.state=="uncertain" || r.state=="creating" || r.state=="disabling"{
+          Text("La recuperación automática de esta etapa no está disponible. Revisa los recursos existentes antes de continuar.").font(.caption).foregroundStyle(.orange)
+         }
+
+  }
+ }
+ private var remoteForm:some View{
+  VStack(alignment:.leading,spacing:14){
+        Text("IP privada Wi-Fi").font(.subheadline.weight(.semibold))
+        TextField("192.168.1.2",text:$remoteIP)
+         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+         .font(.system(.body,design:.monospaced)).padding(14)
+         .background(Brand.bg,in:RoundedRectangle(cornerRadius:14))
+         .onChange(of:remoteIP){value in
+          let normalized=value.replacingOccurrences(of:",",with:".")
+          if normalized != value{remoteIP=normalized}
+         }
+         .accessibilityLabel("IP privada Wi-Fi del Android")
+        if !remoteIP.isEmpty && !validPrivateIP{Text("Introduce una IPv4 privada completa, por ejemplo 192.168.1.2.").font(.caption).foregroundStyle(.orange)}
+        TextField("Correo del propietario",text:$remoteEmail).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
+        Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(remoteFormDisabled)
+
+  }
  }
  func statusRow(_ title:String,_ value:String)->some View{
   HStack{Text(title).foregroundStyle(.secondary);Spacer();Text(value).multilineTextAlignment(.trailing)}.font(.subheadline)
