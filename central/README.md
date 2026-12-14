@@ -54,3 +54,6 @@ Retirada: admite configuración privada explícita del túnel sin el campo opcio
 
 ## R13 / Central iOS 0.0.10
 El instalador confirma la API local autenticada y verifica directamente la credencial de agente mediante poll controlOnly (sin publicar diagnóstico, ejecutar trabajos ni cambiar política); el servicio del agente debe arrancar según install-agent.sh. No depende de archivos de señal periódica, PID ni intervalo. Compatible con backend 0.0.13; un retry conserva negocio, sesión, permisos y claves. Central iOS conserva sesión y último estado ante cancelaciones o fallos de red, y solo muestra login ante autorización rechazada o logout explícito; marca datos no actualizados. Pendientes pruebas físicas. No se cambia WhatsApp ni se intenta eludir restricciones de vinculación.
+
+## Central iOS 0.0.11
+Presenta la hoja de activación con un objeto identificable que contiene el código validado, en lugar de estados separados de texto y presentación. Bloquea solicitudes duplicadas durante la generación y muestra progreso. No persiste ni registra códigos. Generar otro código invalida el anterior. Compatible con backend 0.0.13, sin modificar POS ni WhatsApp. Pendiente prueba física de primera apertura.

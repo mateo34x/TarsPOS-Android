@@ -80,7 +80,21 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   }
  }
  func register(_ name:String)async->String?{do{let r:Activation=try await request("/v1/businesses",body:["name":name]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
- func activate(_ id:String)async->String?{do{let r:Activation=try await request("/v1/businesses/"+id+"/activation",body:[:]);return r.code}catch{self.error=error.localizedDescription;return nil}}
+ func activate(_ id:String)async->String?{
+  guard connected,!editing.contains(id) else{return nil}
+  let generation=sessionGeneration
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   let r:Activation=try await request("/v1/businesses/"+id+"/activation",body:[:])
+   guard generation==sessionGeneration,!Task.isCancelled else{return nil}
+   guard r.code.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
+   error="";return r.code
+  }catch{
+   guard generation==sessionGeneration else{return nil}
+   if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return nil}
+   self.error="No se confirmó el código. Comprueba la conexión y genera uno nuevo.";return nil
+  }
+ }
  @discardableResult func action(_ id:String,_ op:String)async->Bool{
   guard connected,!editing.contains(id) else{return false}
   editing.insert(id);defer{editing.remove(id)}
@@ -243,7 +257,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.10").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.11").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -317,6 +331,7 @@ struct RegisterBusinessView:View{
   }
  }
 }
+struct PresentedActivation: Identifiable { let id=UUID(); let code:String }
 struct CodeView:View{
  let code:String
  @Environment(\.dismiss) var dismiss
@@ -328,9 +343,9 @@ struct Detail:View {
  let id:String
  @State private var events:[AuditEvent]=[]
  @State private var op=""
- @State private var code=""
+ @State private var presentedActivation:PresentedActivation?
+ @State private var generatingActivation=false
  @State private var confirm=false
- @State private var show=false
  @State private var remoteIP=""
  @State private var remoteEmail=""
  @State private var confirmRemote=false
@@ -362,7 +377,18 @@ struct Detail:View {
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
-      if !b.enrolled && !b.revoked{Button("Generar nuevo código"){Task{if let c=await m.activate(id){code=c;show=true}}}}
+      if !b.enrolled && !b.revoked{
+       Button{
+        guard !generatingActivation else{return}
+        generatingActivation=true
+        Task{
+         defer{generatingActivation=false}
+         if let c=await m.activate(id){presentedActivation=PresentedActivation(code:c)}
+        }
+       }label:{
+        if generatingActivation{HStack{ProgressView();Text("Generando código…")}}else{Label("Generar nuevo código",systemImage:"key")}
+       }.disabled(generatingActivation || !m.connected || m.editing.contains(id))
+      }
       Button("Revocar negocio",role:.destructive){op="revoke";confirm=true}.disabled(!m.connected||b.revoked||m.editing.contains(id))
      }
      Panel{
@@ -380,7 +406,7 @@ struct Detail:View {
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Retirar infraestructura privada de este negocio revocado",isPresented:$confirmCleanup){Button("Eliminar recursos Cloudflare",role:.destructive){Task{await m.cleanupRemote(id);events=await m.events(id)}};Button("Cancelar",role:.cancel){}} message:{Text("Se retiran únicamente el túnel, las aplicaciones Access y la red registrados. No se borran pedidos ni WhatsApp del Android. Detén antes el conector de este negocio.")}
-   .sheet(isPresented:$show){CodeView(code:code)}
+   .sheet(item:$presentedActivation){activation in CodeView(code:activation.code)}
  }
 
  private func cleanupPanel(_ b:Business)->some View{
