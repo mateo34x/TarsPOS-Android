@@ -27,6 +27,8 @@ final class ServerControlPage extends InstallerPage {
     private String deferredPhone;
     private final Runnable poll=this::tick;
     private final View recovery;
+    private final LinearLayout centralCard;
+    private final TextView centralLabel, centralButton;
 
     ServerControlPage(MainActivity activity) {
         super(activity,"Control del servidor",activity::closeInstallerPage);
@@ -54,6 +56,12 @@ final class ServerControlPage extends InstallerPage {
         pairing.setTextIsSelectable(true);
         body.addView(pairing);
 
+        centralCard=card();
+        centralLabel=detail(centralCard);
+        centralButton=activity.text("Vincular con Central",16,activity.PALE,true);
+        centralButton.setMinHeight(activity.dp(48));centralButton.setGravity(Gravity.CENTER_VERTICAL);
+        centralButton.setOnClickListener(v->centralDialog());centralCard.addView(centralButton);
+        centralCard.setVisibility(View.GONE);
         LinearLayout row = row();
         tile(row,"Iniciar","start",R.drawable.ic_server_play,0xff173928,GREEN,() -> command("Iniciar","start"));
         tile(row,"Detener","stop",R.drawable.ic_server_stop,0xff40272c,RED,() -> command("Detener","stop"));
@@ -104,6 +112,9 @@ final class ServerControlPage extends InstallerPage {
 
     private void display(JSONObject value) {
         latest=value;
+        JSONObject central=value==null?null:value.optJSONObject("central");
+        centralCard.setVisibility(central==null?View.GONE:View.VISIBLE);
+        if(central!=null){centralLabel.setText(central.optBoolean("linked")?"Central · Vinculado":"Central · Sin vincular");centralButton.setText(central.optBoolean("linked")?"Verificar / recuperar agente":"Vincular con Central");}
         if(value==null){
             headline.setText("No disponible");
             headline.setTextColor(RED);
@@ -164,11 +175,33 @@ final class ServerControlPage extends InstallerPage {
             entry.getValue().setEnabled(allowed);entry.getValue().setAlpha(allowed?1f:.64f);
         }
         startup.setEnabled(!working&&latest!=null);
+        JSONObject central=latest==null?null:latest.optJSONObject("central");
+        centralButton.setEnabled(!working&&central!=null&&central.optBoolean("available"));
     }
 
     private void command(String title,String action) {
         String message="printerTest".equals(action)?"Se enviará un comprobante de prueba sin registrar una venta.":"Esta operación se aplica al servidor del negocio.";
         activity.confirm(title,message,() -> send(action));
+    }
+
+    private void centralDialog(){
+        LinearLayout panel=activity.vertical();panel.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(8));
+        android.widget.EditText origin=new com.google.android.material.textfield.TextInputEditText(activity),code=new com.google.android.material.textfield.TextInputEditText(activity);
+        origin.setSingleLine(true);origin.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        JSONObject c=latest==null?null:latest.optJSONObject("central");if(c!=null)origin.setText(c.optString("origin"));
+        code.setSingleLine(true);code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        panel.addView(activity.field("URL HTTPS de Central",origin));panel.addView(activity.field("Código de activación PET",code));
+        androidx.appcompat.app.AlertDialog dialog=new com.google.android.material.dialog.MaterialAlertDialogBuilder(activity).setTitle("Vincular TARS PET").setView(panel).setNegativeButton("Cancelar",null).setPositiveButton("Vincular",null).create();
+        dialog.show();dialog.getButton(-1).setOnClickListener(v->{
+            String url=origin.getText().toString().trim(),secret=code.getText().toString().trim();
+            if(!url.startsWith("https://")){origin.setError("Origen HTTPS requerido");return;}
+            if(!secret.matches("[a-f0-9]{64}")){code.setError("Código de 64 caracteres");return;}
+            if(submitting)return;submitting=true;enableActions();
+            boolean accepted=call("server-control",activity.obj("action","centralEnroll","origin",url,"code",secret),value->{
+                submitting=false;if(value!=null){try{if(latest!=null)latest.put("job",value.optJSONObject("job"));}catch(org.json.JSONException ignored){}load();}enableActions();
+            });
+            if(accepted){code.setText("");dialog.dismiss();}else{submitting=false;enableActions();origin.setError("Consulta en curso. Intenta de nuevo.");}
+        });
     }
 
     private void pairDialog() {
