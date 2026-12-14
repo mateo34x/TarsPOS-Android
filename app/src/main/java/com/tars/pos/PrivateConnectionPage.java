@@ -13,16 +13,22 @@ final class PrivateConnectionPage extends InstallerPage {
 
     PrivateConnectionPage(MainActivity activity){
         super(activity,"Conexión privada HTTPS",activity::closeInstallerPage);
-        origin=activity.assistedInput(body,"URL privada · https://IP:8766",session.host.startsWith("https://")?session.host:"",
+        body.addView(activity.text("Configura el acceso seguro a un servidor autorizado.",15,activity.MUTED,false));
+        android.widget.LinearLayout.LayoutParams cardPosition=new android.widget.LinearLayout.LayoutParams(-1,-2);cardPosition.topMargin=activity.dp(12);cardPosition.bottomMargin=activity.dp(12);
+        android.widget.LinearLayout form=activity.cardInto(body,activity.PANEL,cardPosition,null);
+        form.addView(activity.text("Datos de conexión",18,activity.INK,true));
+        origin=activity.assistedInput(form,"URL privada · https://IP:8766",session.host.startsWith("https://")?session.host:"",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        fingerprint=activity.assistedInput(body,"Huella SHA-256 del Android servidor",session.pin,InputType.TYPE_CLASS_TEXT);
-        password=activity.assistedInput(body,"Clave individual de acceso","",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        certificate=new androidx.appcompat.widget.AppCompatEditText(activity);
+        fingerprint=activity.assistedInput(form,"Huella SHA-256 del Android servidor",session.pin,InputType.TYPE_CLASS_TEXT);
+        password=activity.assistedInput(form,"Clave individual de acceso","",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        certificate=new com.google.android.material.textfield.TextInputEditText(activity);
         certificate.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         certificate.setMinLines(2);
-        body.addView(activity.field("Certificado PEM verificado (opcional)",certificate));
+        form.addView(activity.field("Certificado PEM (opcional)",certificate));
         body.addView(activity.text("Copia el certificado o la huella desde Termux. Ambos deben coincidir si se proporcionan.",14,activity.MUTED,false));
-        activity.button(body,"Probar conectividad",this::probe);
+        com.google.android.material.button.MaterialButton probeButton=activity.control("Probar conectividad",this::probe);
+        probeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(activity.PANEL));probeButton.setTextColor(activity.PALE);probeButton.setStrokeWidth(activity.dp(1));probeButton.setStrokeColor(android.content.res.ColorStateList.valueOf(activity.PALE));
+        android.widget.LinearLayout.LayoutParams probePosition=new android.widget.LinearLayout.LayoutParams(-1,activity.dp(52));probePosition.bottomMargin=activity.dp(10);body.addView(probeButton,probePosition);
         activity.button(body,"Guardar y conectar",this::save);
         result=activity.text("",15,activity.INK,false);body.addView(result);
         body.addView(status);

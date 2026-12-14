@@ -31,6 +31,8 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
 }
 @MainActor final class Model:ObservableObject {
  @Published var businesses:[Business]=[]
+ private var locallyRevoked:Set<String> = []
+ private func visible(_ rows:[Business])->[Business]{rows.filter{!$0.revoked && !locallyRevoked.contains($0.id)}}
  @Published var error=""
  @Published var busy=false
  @Published var connected=false
@@ -45,11 +47,19 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");businesses=result.businesses;connected=true;error=""}catch{self.error=error.localizedDescription}}
- func refresh()async {guard !busy,!key.isEmpty else{return};busy=true;defer{busy=false};do{let r:Listing=try await request("/v1/businesses");businesses=r.businesses;connected=true;error=""}catch{connected=false;self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");locallyRevoked=[];businesses=visible(result.businesses);connected=true;error=""}catch{self.error=error.localizedDescription}}
+ func refresh()async {guard !busy,!key.isEmpty else{return};busy=true;defer{busy=false};do{let r:Listing=try await request("/v1/businesses");businesses=visible(r.businesses);connected=true;error=""}catch{connected=false;self.error=error.localizedDescription}}
  func register(_ name:String)async->String?{do{let r:Activation=try await request("/v1/businesses",body:["name":name]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
  func activate(_ id:String)async->String?{do{let r:Activation=try await request("/v1/businesses/"+id+"/activation",body:[:]);return r.code}catch{self.error=error.localizedDescription;return nil}}
- func action(_ id:String,_ op:String)async{do{let _:Empty=try await request("/v1/businesses/"+id+"/"+op,body:[:]);await refresh()}catch{self.error=error.localizedDescription}}
+ @discardableResult func action(_ id:String,_ op:String)async->Bool{
+  guard connected,!editing.contains(id) else{return false}
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   let _:Empty=try await request("/v1/businesses/"+id+"/"+op,body:[:])
+   if op=="revoke"{locallyRevoked.insert(id);businesses.removeAll{$0.id==id}}
+   await refresh();return true
+  }catch{self.error=error.localizedDescription;return false}
+ }
  func events(_ id:String)async->[AuditEvent]{do{let r:Events=try await request("/v1/businesses/"+id+"/events");return r.events}catch{self.error=error.localizedDescription;return []}}
  func monitor(_ b:Business,paused:Bool,interval:Int)async{
   guard connected,!editing.contains(b.id) else{return}
@@ -75,7 +85,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   editing.insert(id);defer{editing.remove(id)}
   do{let _:RemoteResponse=try await request("/v1/businesses/"+id+"/disable-remote",body:[:]);await refresh()}catch{self.error=error.localizedDescription}
  }
- func logout(){Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];connected=false}
+ func logout(){Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];locallyRevoked=[];connected=false}
 }
 
 enum Brand {
@@ -109,13 +119,10 @@ struct Root:View {
  @EnvironmentObject var m:Model
  @State private var host=""
  @State private var secret=""
- @State private var name=""
- @State private var code=""
  @State private var search=""
- @State private var showCode=false
  @State private var register=false
  @Environment(\.scenePhase) private var phase
- var filtered:[Business]{m.businesses.filter{search.isEmpty||$0.name.localizedCaseInsensitiveContains(search)}}
+ var filtered:[Business]{m.businesses.filter{!$0.revoked && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
  var estimate:Int{m.businesses.filter{!$0.revoked && $0.enrolled}.reduce(0){$0+86400/($1.isPaused ? 300:$1.interval)}}
  var body:some View {
   NavigationStack{
@@ -180,17 +187,78 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.5").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.6").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
     .task{host=m.origin;await m.refresh();while !Task.isCancelled{try? await Task.sleep(nanoseconds:30_000_000_000);if !Task.isCancelled && phase == .active{await m.refresh()}}}
-    .alert("Registrar negocio",isPresented:$register){TextField("Nombre",text:$name);Button("Crear"){Task{if let c=await m.register(name){name="";code=c;showCode=true}}};Button("Cancelar",role:.cancel){}}
-    .sheet(isPresented:$showCode){CodeView(code:code)}
+    .sheet(isPresented:$register){RegisterBusinessView().environmentObject(m)}
   }
  }
  func metric(_ title:String,_ count:Int,_ color:Color)->some View{
   VStack(alignment:.leading,spacing:5){Text(String(count)).font(.system(size:28,weight:.bold,design:.rounded)).foregroundStyle(color);Text(title).font(.caption).foregroundStyle(.secondary)}.frame(maxWidth:.infinity,alignment:.leading)
+ }
+}
+struct RegisterBusinessView:View{
+ @EnvironmentObject var m:Model
+ @Environment(\.dismiss) private var dismiss
+ @FocusState private var focused:Bool
+ @State private var name=""
+ @State private var code:String?
+ @State private var submitting=false
+ @State private var message=""
+ private var trimmed:String{name.trimmingCharacters(in:.whitespacesAndNewlines)}
+ private var valid:Bool{trimmed.count>=2 && trimmed.count<=80}
+ var body:some View{
+  NavigationStack{
+   ScrollView{
+    VStack(alignment:.leading,spacing:20){
+     Image(systemName:code == nil ? "storefront":"checkmark.shield.fill").font(.title.weight(.semibold)).foregroundStyle(Brand.accent).frame(width:60,height:60).background(Brand.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:20))
+     if let code{
+      Text("Negocio registrado").font(.largeTitle.bold())
+      Text("Guarda este código de activación de un solo uso. Vence en 24 horas.").foregroundStyle(.secondary)
+      Panel{
+       Text(code).font(.system(.body,design:.monospaced)).textSelection(.enabled)
+       ShareLink(item:code){Label("Compartir código",systemImage:"square.and.arrow.up")}
+      }
+      Button("Finalizar"){dismiss()}.buttonStyle(PrimaryButton())
+     }else{
+      Text("Nuevo negocio").font(.largeTitle.bold())
+      Text("Registra un establecimiento para administrar su instalación y supervisar sus servicios.").foregroundStyle(.secondary)
+      VStack(alignment:.leading,spacing:8){
+       Text("Nombre del negocio").font(.subheadline.weight(.semibold))
+       HStack(spacing:12){
+        Image(systemName:"storefront").foregroundStyle(Brand.accent)
+        TextField("Ej. Arroz Paichin",text:$name)
+         .font(.system(size:19,weight:.medium)).foregroundStyle(.white)
+         .textInputAutocapitalization(.words).autocorrectionDisabled()
+         .focused($focused).submitLabel(.done).onSubmit{if valid && !submitting{create()}}
+         .accessibilityLabel("Nombre del negocio")
+       }.padding(16).background(Brand.surface,in:RoundedRectangle(cornerRadius:18))
+        .overlay{RoundedRectangle(cornerRadius:18).strokeBorder(focused ? Brand.accent:Brand.border,lineWidth:focused ? 1.5:1)}
+       Text("\(trimmed.count) / 80").font(.caption).foregroundStyle(trimmed.count>80 ? Color.orange:Color.secondary)
+      }
+      Panel{Label("Se generará un código de activación individual.",systemImage:"info.circle").font(.subheadline).foregroundStyle(.secondary)}
+      if !message.isEmpty{Text(message).font(.subheadline).foregroundStyle(.orange)}
+      Button{create()}label:{if submitting{ProgressView().tint(Brand.bg)}else{Text("Crear negocio")}}.buttonStyle(PrimaryButton()).disabled(!valid || submitting).opacity(valid ? 1:0.5)
+      Button("Cancelar"){dismiss()}.frame(maxWidth:.infinity).disabled(submitting)
+     }
+    }.padding(22)
+   }.scrollDismissesKeyboard(.interactively)
+    .background(Brand.bg.ignoresSafeArea()).navigationTitle("Registrar negocio").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button{dismiss()}label:{Image(systemName:"xmark")}.accessibilityLabel("Cerrar").disabled(submitting)}}
+    .interactiveDismissDisabled(submitting)
+  }
+ }
+ private func create(){
+  guard valid,!submitting else{return}
+  focused=false;submitting=true;message=""
+  let candidate=trimmed
+  Task{
+   if let activation=await m.register(candidate){code=activation}
+   else{message=m.error.isEmpty ? "No se confirmó el registro. Actualiza la lista antes de repetir.":m.error}
+   submitting=false
+  }
  }
 }
 struct CodeView:View{
@@ -200,6 +268,7 @@ struct CodeView:View{
 }
 struct Detail:View {
  @EnvironmentObject var m:Model
+ @Environment(\.dismiss) private var dismiss
  let id:String
  @State private var events:[AuditEvent]=[]
  @State private var op=""
@@ -256,7 +325,7 @@ struct Detail:View {
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
       if !b.enrolled && !b.revoked{Button("Generar nuevo código"){Task{if let c=await m.activate(id){code=c;show=true}}}}
-      Button("Revocar agente",role:.destructive){op="revoke";confirm=true}.disabled(!m.connected||b.revoked)
+      Button("Revocar negocio",role:.destructive){op="revoke";confirm=true}.disabled(!m.connected||b.revoked||m.editing.contains(id))
      }
      Panel{
       Text("Auditoría").font(.headline)
@@ -269,7 +338,7 @@ struct Detail:View {
   }.background(Brand.bg.ignoresSafeArea()).navigationTitle("Negocio").navigationBarTitleDisplayMode(.inline)
    .task{events=await m.events(id)}
    .refreshable{await m.refresh();events=await m.events(id)}
-   .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar acceso del agente",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{await m.action(id,op);events=await m.events(id)}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:remoteIP.trimmingCharacters(in:.whitespacesAndNewlines),email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .sheet(isPresented:$show){CodeView(code:code)}

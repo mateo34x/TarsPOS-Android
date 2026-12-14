@@ -29,7 +29,10 @@ abstract class InstallerPage {
         });
         LinearLayout header = new LinearLayout(activity);
         header.setPadding(activity.dp(12), activity.dp(12), activity.dp(12), activity.dp(8));
-        header.addView(activity.control("Volver", back));
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageButton backButton=new android.widget.ImageButton(activity);
+        backButton.setImageResource(android.R.drawable.ic_menu_revert);backButton.setColorFilter(activity.PALE);backButton.setBackground(activity.bg(0xff29243E,14));backButton.setContentDescription("Volver");backButton.setOnClickListener(v->back.run());
+        android.widget.LinearLayout.LayoutParams backPosition=new android.widget.LinearLayout.LayoutParams(activity.dp(46),activity.dp(46));backPosition.rightMargin=activity.dp(12);header.addView(backButton,backPosition);
         TextView heading = activity.text(title, 20, activity.INK, true);
         androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
