@@ -337,7 +337,10 @@ struct ManageProductsView:View{
  @EnvironmentObject var m:Model
  @Environment(\.dismiss) private var dismiss
  @State private var products:[ProductDefinition]=[]
- @State private var id="",name="",port="",error=""
+ @State private var id=""
+ @State private var name=""
+ @State private var port=""
+ @State private var error=""
  @State private var busy=false
  var body:some View{
   NavigationStack{
