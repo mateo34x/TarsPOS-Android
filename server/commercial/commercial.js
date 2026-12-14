@@ -100,12 +100,12 @@ function receipt(o,copy=false,correction=false,brand=null){
   const phone=brand?.whatsapp??process.env.POS_PUBLIC_PHONE;
   if(/^\d{8,15}$/.test(phone||''))line('WhatsApp: '+phone);
   align(0);
-  const id=String(o.id??'').replace(/\D/g,'').padStart(3,'0');
+  const id=clean(o.id).slice(0,64)||'---';
   const date=new Date(o.confirmedAt??o.createdAt??Date.now());
   const stamp=new Intl.DateTimeFormat('es-CO',{timeZone:'America/Bogota',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
   const pos=o.source==='pos',delivery=o.delivery==='delivery';
   line(rule);emphasis((pos?'VENTA #':'PEDIDO #')+id,stamp);
-  line(delivery?'DOMICILIO · '+(pos?'PUNTO':'WHATSAPP'):pos?'PUNTO FISICO':'RECOGE · WHATSAPP');
+  line(delivery?'DOMICILIO / '+(pos?'PUNTO':'WHATSAPP'):pos?'PUNTO FISICO':'RECOGE / WHATSAPP');
   const recipient=clean(o.recipientName||o.name||'');
   const tel=String(o.recipientPhone||'').match(/^\d{10,12}$/);
   if(recipient&&!/^(consumidor final|cliente)$/i.test(recipient))field('Cliente: ',recipient);
@@ -117,7 +117,7 @@ function receipt(o,copy=false,correction=false,brand=null){
   line(rule);
   const sum=total(o);
   bold(true);cmd(29,33,1);pair('TOTAL',moneyValue(sum));cmd(29,33,0);bold(false);
-  const collected=pos||!!o.cashCollectedAt||(o.payment==='cash'&&o.fulfillment==='delivered');
+  const collected=pos||!!o.cashCollectedAt||o.fulfillment==='delivered';
   const collect=(n)=>{bold(true);line(delivery?'COBRAR AL ENTREGAR':'COBRAR AL RECOGER');cmd(29,33,1);pair('EFECTIVO',moneyValue(n));cmd(29,33,0);bold(false);};
   if(o.payment==='mixed'){
     const p=split(o,sum);
@@ -128,7 +128,7 @@ function receipt(o,copy=false,correction=false,brand=null){
   }else if(o.payment==='cash'){
     bold(true);line('PAGO EN EFECTIVO');bold(false);
     if(collected){if(pos&&Number.isSafeInteger(o.cash)){pair('Recibido',moneyValue(o.cash));pair('Cambio',moneyValue(o.cash-sum));}else pair('Efectivo cobrado',moneyValue(sum));}
-    else{collect(Math.max(0,sum-(o.amountReceived||0)));if(Number.isSafeInteger(o.cash)&&o.cash>=sum){pair('Cliente paga con',moneyValue(o.cash));pair('Llevar cambio',moneyValue(o.cash-sum));}}
+    else{const pending=Math.max(0,sum-(o.amountReceived||0));if(pending>0)collect(pending);else line('EFECTIVO COBRADO');if(pending>0&&Number.isSafeInteger(o.cash)&&o.cash>=sum){pair('Cliente paga con',moneyValue(o.cash));pair('Llevar cambio',moneyValue(o.cash-sum));}}
   }else{
     bold(true);line('PAGO POR TRANSFERENCIA');line(o.verified?'PAGO VERIFICADO':'PAGO POR VERIFICAR');bold(false);
   }
