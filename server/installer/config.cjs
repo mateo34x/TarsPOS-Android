@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 function validate(c){
  if(!c||typeof c!=='object'||!['name','address','phone'].every(k=>Object.hasOwn(c,k)))throw Error('Configuración incompleta');
  for(const [k,min,max] of [['name',2,60],['address',0,200]])if(typeof c[k]!=='string'||c[k].trim()!==c[k]||c[k].length<min||c[k].length>max||/[\x00-\x1f\x7f]/.test(c[k]))throw Error('Revisa '+k);
- if(!/^\d{8,15}$/.test(c.phone))throw Error('Teléfono inválido');
+ if(typeof c.phone!=='string'||!/^(?:\d{8,15})?$/.test(c.phone))throw Error('Teléfono inválido');
  if(c.delivery!==undefined)validateDelivery(c.delivery);
  return c;
 }

@@ -8,6 +8,9 @@ struct ServerControlView: View {
     @State private var submitting = false
     @State private var selected: String?
     @State private var showingLogs = false
+    @State private var showingPair = false
+    @State private var pairPhone = "+57 "
+    @State private var pairError = ""
     @State private var operationRevision = 0
 
     private let background = Color(red:21/255,green:22/255,blue:27/255)
@@ -16,6 +19,7 @@ struct ServerControlView: View {
     private let green = Color(red:81/255,green:214/255,blue:138/255)
     private let red = Color(red:251/255,green:171/255,blue:177/255)
     private let light = Color(red:222/255,green:217/255,blue:246/255)
+    private let brand = Color(red:176/255,green:156/255,blue:1)
     private var running: Bool { state.flag("running") }
     private var working: Bool { submitting || state.obj("job").str("state")=="running" }
     private var disabled: Bool { state.isEmpty || working }
@@ -30,8 +34,14 @@ struct ServerControlView: View {
                 if !error.isEmpty { Text(error).foregroundStyle(red) }
                 let code=state.obj("pairing")
                 if !code.isEmpty {
-                    LabeledContent("Código de vinculación",value:code.str("code").isEmpty ? "Esperando…" : code.str("code"))
-                        .textSelection(.enabled).padding(12).background(cardColor,in:RoundedRectangle(cornerRadius:16))
+                    VStack(alignment:.leading,spacing:12){
+                        Text("2 de 2 · Código de vinculación").font(.subheadline.bold()).foregroundStyle(brand)
+                        if code.str("code").isEmpty { ProgressView("Generando código…") }
+                        else {
+                            Text(code.str("code")).font(.system(size:30,weight:.semibold,design:.monospaced)).textSelection(.enabled)
+                            Text("Abre WhatsApp → Dispositivos vinculados → Vincular dispositivo → Vincular con número de teléfono. No compartas el código.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(cardColor,in:RoundedRectangle(cornerRadius:16))
                 }
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible())],spacing:10) {
                     tile("Iniciar","play.circle",Color(red:23/255,green:57/255,blue:40/255),green,disabled:disabled||running){selected="start"}
@@ -40,7 +50,7 @@ struct ServerControlView: View {
                     tile("Consultar estado","waveform.path",neutral,light,disabled:reading){Task{await load()}}
                     tile("Crear respaldo","externaldrive.badge.plus",neutral,light,disabled:disabled){selected="backup"}
                     tile("Ver registros","terminal",neutral,light,disabled:false){showingLogs=true}
-                    tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){selected="pair"}
+                    tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){pairPhone="+57 ";pairError="";showingPair=true}
                     tile("Comprobar impresora","printer",neutral,light,disabled:disabled){selected="printer"}
                 }
                 Button { selected="printerTest" } label: {
@@ -70,6 +80,7 @@ struct ServerControlView: View {
                 }
             }.navigationTitle("Registros del supervisor").task{await load()}.refreshable{await load()}
         }
+        .sheet(isPresented:$showingPair){pairForm}
         .confirmationDialog(selected=="printerTest" ? "Imprimir comprobante de prueba" : "Confirmar operación del servidor",
                             isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){
             Button("Continuar"){if let op=selected{selected=nil;Task{await execute(op)}}}
@@ -83,6 +94,32 @@ struct ServerControlView: View {
         }
     }
 
+    private var pairForm: some View {
+        NavigationStack {
+            ScrollView{
+                VStack(alignment:.leading,spacing:18){
+                    Image(systemName:"link.circle.fill").font(.system(size:42)).foregroundStyle(brand)
+                    Text("1 de 2 · Número de WhatsApp").font(.subheadline.bold()).foregroundStyle(brand)
+                    Text("Introduce el número de la cuenta con su prefijo internacional. El servidor se reiniciará al finalizar el intento.").foregroundStyle(.secondary)
+                    TextField("+57 300 123 4567",text:$pairPhone).keyboardType(.phonePad)
+                        .textContentType(.telephoneNumber).padding(14).background(cardColor,in:RoundedRectangle(cornerRadius:14))
+                    if !pairError.isEmpty {Text(pairError).font(.footnote).foregroundStyle(red)}
+                    Button {
+                        let cleaned=pairPhone.trimmingCharacters(in:.whitespacesAndNewlines)
+                            .replacingOccurrences(of:"[\\s()-]",with:"",options:.regularExpression)
+                            .replacingOccurrences(of:"^\\+",with:"",options:.regularExpression)
+                        guard cleaned.range(of:"^[1-9][0-9]{7,14}$",options:.regularExpression) != nil else {pairError="Número internacional de 8 a 15 dígitos.";return}
+                        showingPair=false;pairPhone="+57 ";Task{await execute("pair",phone:cleaned)}
+                    }label:{
+                        Label("Generar código",systemImage:"arrow.right.circle.fill").font(.headline)
+                            .frame(maxWidth:.infinity).padding(14).foregroundStyle(Color.black).background(brand,in:RoundedRectangle(cornerRadius:14))
+                    }.buttonStyle(.plain)
+                }.padding(22)
+            }.background(background.ignoresSafeArea()).navigationTitle("Vincular WhatsApp").navigationBarTitleDisplayMode(.inline)
+                .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showingPair=false}.foregroundStyle(brand)}}
+        }.preferredColorScheme(.dark)
+    }
+
     private var statusCard: some View {
         VStack(alignment:.leading,spacing:9) {
             Text("Estado del servidor").font(.subheadline).foregroundStyle(.secondary)
@@ -94,6 +131,7 @@ struct ServerControlView: View {
             if !state.isEmpty {
                 let usb=state.obj("printer")
                 indicator("WhatsApp",["receiving","connected_unverified"].contains(state.str("whatsapp")),"conectado","desconectado")
+                if !state.str("linkedPhone").isEmpty {Text("Número vinculado: "+state.str("linkedPhone")).font(.footnote).foregroundStyle(.secondary)}
                 indicator("Base de datos",state.flag("database"),"disponible","no disponible")
                 indicator("Servidor API",state.flag("api"),"activo","no disponible")
                 indicator("Impresora",usb.flag("detected"),"USB detectada","por comprobar")
@@ -138,11 +176,11 @@ struct ServerControlView: View {
         }catch{if revision==operationRevision && !Task.isCancelled && !submitting {self.error=error.localizedDescription;state=[:]}}
     }
 
-    private func execute(_ op: String) async {
+    private func execute(_ op: String,phone:String?=nil) async {
         guard !working else{return}
         submitting=true
         operationRevision+=1
-        do{let response=try await pos.request("server-control",["action":op]);state["job"]=response.obj("job");error=""}
+        do{var payload:JSON=["action":op];if let phone{payload["phone"]=phone};let response=try await pos.request("server-control",payload);state["job"]=response.obj("job");error=""}
         catch{self.error=error.localizedDescription}
         submitting=false
         if error.isEmpty { await load() }

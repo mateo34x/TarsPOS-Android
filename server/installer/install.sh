@@ -43,7 +43,7 @@ case "$cmd" in
   read -r -p 'Nombre del negocio [TARS POS]: ' business
   business="${business:-TARS POS}"
   read -r -p 'Dirección de recogida (opcional, se puede completar en la app): ' address
-  read -r -p 'WhatsApp nuevo (código país, solo dígitos): ' phone
+  phone='' # Contacto comercial opcional: se configura en la aplicación.
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
   for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer; do cp "$repo/server/commercial/$n.js" "$stage/"; done
@@ -60,7 +60,10 @@ JS
  pair)
   guard;ready;need flock
   [[ ! -e "$svc/$name" && ! -L "$svc/$name" ]] || fail 'Servicio ya instalado. No vuelvas a vincular sin diagnóstico.'
-  exec flock -n -E 73 --no-fork "$root/.lock" node "$root/runtime.cjs" --pair
+  read -r -p 'Número WhatsApp (prefijo internacional, solo dígitos): ' pair_phone
+  [[ "$pair_phone" =~ ^[1-9][0-9]{7,14}$ ]] || fail 'Número internacional inválido.'
+  printf '%s\n' "$pair_phone" | flock -n -E 73 --no-fork "$root/.lock" node "$root/runtime.cjs" --pair
+  unset pair_phone
   ;;
  service)
   guard;ready;need sv svlogd flock

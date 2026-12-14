@@ -4,10 +4,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const root=__dirname, config=require('./config.cjs');
 const business=config.read(root);config.apply({...business,delivery:undefined});
 const auth=path.join(root,'baileys_auth_info'),pair=process.argv.includes('--pair'),check=process.argv.includes('--check');
+let pairPhone='',pairDir=null,pairCodeIssued=false;
 const pino=require('pino');
 const {decision,delayFor}=require('./reconnect-policy');
 const health=require('./session-guard').createSessionGuard();
-const {openAuth}=require('./auth-store');
+const {openAuth,atomicWrite}=require('./auth-store');
 const {createPOS,startUsbMonitor}=require('./commercial');
 const {start}=require('./app-api');
 const {inspect}=require('./recovery-store');
@@ -15,8 +16,9 @@ let lib,sock,server,timer,heartbeat,currentStore,stopping=false,online=false,att
 const sent=new Set(),seen=new Set();
 const remember=(set,id)=>{if(!id)return;set.add(id);if(set.size>2000)set.delete(set.values().next().value);};
 const logger=pino({level:'warn',hooks:{logMethod(args){health.error(args[0]?.err?.message||args[0]?.error?.message||(typeof args[0]==='string'?args[0]:'')||'');}}});
-function flushExit(code,msg){if(stopping)return;stopping=true;online=false;clearTimeout(timer);clearInterval(heartbeat);try{sock?.end();}catch{}try{server?.close();}catch{}console.log(msg);void Promise.race([Promise.allSettled([saved,queue,currentStore?.flush()]),new Promise(r=>setTimeout(r,5000))]).then(()=>process.exit(code));}
-process.on('SIGTERM',()=>flushExit(0,'Servicio detenido. Datos conservados.'));
+function discardUnregisteredAttempt(){if(!pairDir)return;try{const d=JSON.parse(fs.readFileSync(path.join(pairDir,'creds.json'),'utf8'));if(d.registered||d.account)return;}catch(e){if(e.code!=='ENOENT')return;}try{fs.rmSync(pairDir,{recursive:true,force:true});}catch{}}
+function flushExit(code,msg){if(stopping)return;stopping=true;online=false;clearTimeout(timer);clearInterval(heartbeat);try{sock?.end();}catch{}try{server?.close();}catch{}console.log(msg);void Promise.race([Promise.allSettled([saved,queue,currentStore?.flush()]),new Promise(r=>setTimeout(r,5000))]).then(()=>{if(pair&&code!==0)discardUnregisteredAttempt();process.exit(code);});}
+process.on('SIGTERM',()=>flushExit(pair?1:0,'Servicio detenido. Datos conservados.'));
 process.on('SIGINT',()=>flushExit(pair?1:0,'Proceso detenido. Datos conservados.'));
 process.on('uncaughtException',()=>flushExit(75,'Error fatal; revisar servicio.'));
 process.on('unhandledRejection',()=>flushExit(75,'Operación interrumpida; revisar servicio.'));
@@ -36,12 +38,12 @@ function suspendWhatsApp(message){
  console.log(message+' El POS y la API siguen disponibles.');
 }
 function hasLinkedAuth(){try{const c=JSON.parse(fs.readFileSync(path.join(auth,'creds.json'),'utf8'));return !!(c.registered||c.account);}catch{return false;}}
-function reconnect(code){if(stopping)return;const wait=decision(code)==='restart'?1500:delayFor(attempt++);if(pair&&attempt>5)return flushExit(78,'Vinculación no completada; conserva los archivos y revisa Dispositivos vinculados.');timer=setTimeout(()=>void connect(),wait);}
+function reconnect(code){if(stopping)return;if(pair&&code!==515&&pairCodeIssued)return flushExit(78,'Vinculación interrumpida. Revisa WhatsApp antes de otro intento.');const wait=decision(code)==='restart'?1500:delayFor(attempt++);if(pair&&attempt>5)return flushExit(78,'Vinculación no completada; conserva los archivos y revisa Dispositivos vinculados.');timer=setTimeout(()=>void connect(),wait);}
 async function connect(){
  if(stopping)return;
  const g=++generation;
  try{
-  const store=await openAuth(auth,lib);currentStore=store;const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
+  const store=await openAuth(pair?pairDir:auth,lib);currentStore=store;const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
   if(!pair&&!linked())return suspendWhatsApp('WhatsApp sin vincular. Usa Control del servidor para vincularlo.');
   const current=lib.default({auth:{creds:store.state.creds,keys:lib.makeCacheableSignalKeyStore(store.state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,markOnlineOnConnect:true,syncFullHistory:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,keepAliveIntervalMs:20000,getMessage:async()=>undefined});
   sock=current;
@@ -53,12 +55,31 @@ async function connect(){
    if(g!==generation||stopping)return;
    if(u.qr&&!pair)return suspendWhatsApp('La sesión de WhatsApp requiere revisión manual; credenciales conservadas.');
    if(u.qr&&pair&&!linked()&&!requested){
-    requested=true;
-    void current.requestPairingCode(business.phone).then(code=>console.log('Código de vinculación (solo local): '+code)).catch(()=>flushExit(78,'No se pudo generar código. Revisa el número internacional y conexión.'));
+    if(pairCodeIssued)return flushExit(78,'Código anterior no confirmado. Revisa WhatsApp antes de otro intento.');
+    requested=true;pairCodeIssued=true;
+    void current.requestPairingCode(pairPhone).then(code=>console.log('Código de vinculación (solo local): '+code)).catch(()=>flushExit(78,'No se pudo generar código. Revisa el número internacional y conexión.'));
    }
    if(u.connection==='open'){
     online=true;attempt=0;health.open();
-    if(pair){void saved.then(async()=>{await store.saveCreds();await store.flush();if(!linked())throw Error('unlinked');flushExit(0,'VINCULACION COMPLETADA. Comprueba el dispositivo en WhatsApp.');}).catch(()=>flushExit(78,'No se confirmó el guardado de la vinculación.'));return;}
+    if(pair){
+     // Finish only after authenticated connection, persist separately from business profile.
+     stopping=true;online=false;generation++;clearTimeout(timer);
+     try{current.end();}catch{}
+     void (async()=>{
+      await saved;await store.saveCreds();await store.flush();
+      if(!linked()||hasLinkedAuth())throw Error('session conflict');
+      await atomicWrite(path.join(pairDir,'tars-linked.json'),JSON.stringify({phone:pairPhone,confirmedAt:Date.now()}));
+      if(fs.existsSync(auth)){
+       const backup=fs.mkdtempSync(path.join(root,'.wa-previous-'));
+       fs.renameSync(auth,path.join(backup,'auth'));
+       try{fs.renameSync(pairDir,auth);}catch(e){fs.renameSync(path.join(backup,'auth'),auth);throw e;}
+      }else fs.renameSync(pairDir,auth);
+      pairDir=null;
+      console.log('VINCULACION COMPLETADA. Comprueba el dispositivo en WhatsApp.');
+      process.exit(0);
+     })().catch(()=>{console.error('No se confirmó el guardado de la vinculación; revisa Dispositivos vinculados.');process.exit(78);});
+     return;
+    }
     console.log('WhatsApp conectado. Recepción pendiente de verificar.');
    }
    if(u.connection==='close'){
@@ -96,7 +117,17 @@ async function connect(){
  lib=await import('@whiskeysockets/baileys');
  assert.equal(typeof lib.default,'function');
  if(check){require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
- if(pair){if(fs.existsSync(path.join(auth,'creds.json'))){const old=await openAuth(auth,lib);if(old.state.creds.registered||old.state.creds.account)throw Error('Sesión ya vinculada; no se reemplaza.');}setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();await connect();return;}
+ if(pair){
+  if(hasLinkedAuth())throw Error('Sesión ya vinculada; no se reemplaza.');
+  // Refuse corrupted or partially unreadable existing credentials instead of overwriting.
+  if(fs.existsSync(path.join(auth,'creds.json')))JSON.parse(fs.readFileSync(path.join(auth,'creds.json'),'utf8'));
+  for await(const chunk of process.stdin){pairPhone+=chunk.toString();if(pairPhone.length>32)throw Error('Número inválido');}
+  pairPhone=pairPhone.trim();
+  if(!/^[1-9]\d{7,14}$/.test(pairPhone))throw Error('Número internacional inválido');
+  pairDir=fs.mkdtempSync(path.join(root,'.wa-attempt-'));fs.chmodSync(pairDir,0o700);
+  setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();
+  await connect();return;
+ }
  commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
  server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));

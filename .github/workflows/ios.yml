@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [installer-v100]
+    branches: [installer-v100, central-cloud-free]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'

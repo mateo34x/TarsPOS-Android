@@ -387,3 +387,27 @@ test('delivery capture: customer location then address, auto quote, fallback, sa
   const result=JSON.parse(fs.readFileSync(file));assert.equal(result.next,6);assert.equal(Object.keys(result.orders).length,1);assert.equal(pos.appSnapshot(false,true).sales,36000);
  }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('R15 no commercial phone required; pairing payload requires explicit international number and admin key',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-r15-pair-'));let server;
+ try{
+  cfg.create(root,{name:'QA sin WhatsApp',address:'',phone:''});
+  assert.equal(cfg.read(root).phone,'');
+  assert.equal(fs.existsSync(path.join(root,'baileys_auth_info')),false);
+  for(const n of ['access.js','recovery-store.js','catalog.js','usb-printer.js'])fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
+  fs.copyFileSync(path.join(__dirname,'control.cjs'),path.join(root,'control.cjs'));
+  const key=require(path.join(root,'access')).issue(root,'qa');
+  let chosen='';
+  server=require(path.join(root,'control.cjs')).createControl({root,home:root,prefix:root,port:0,ops:{pair:async(auth,phone)=>{assert.equal(auth,'Bearer '+key);chosen=phone;}}});
+  await new Promise(r=>server.once('listening',r));
+  const url='http://127.0.0.1:'+server.address().port+'/api/server-control';
+  const post=(body,token=key)=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  for(const body of [{action:'pair'},{action:'pair',phone:'123'},{action:'pair',phone:'+573001234567'},{action:'pair',phone:573001234567},{action:'pair',phone:'573001234567',extra:true}])assert.equal((await post(body)).status,400);
+  assert.equal((await post({action:'pair',phone:'573001234567'},'a'.repeat(64))).status,401);
+  assert.equal(chosen,'');
+  assert.equal((await post({action:'pair',phone:'573001234567'})).status,202);
+  for(let i=0;i<20&&!chosen;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(chosen,'573001234567');
+  assert.equal(cfg.read(root).phone,'');
+ }finally{if(server)await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
+});

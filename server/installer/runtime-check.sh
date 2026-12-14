@@ -13,7 +13,7 @@ cp "$here/../commercial/"*.js "$root/"
 (
  cd "$root"
  npm ci --omit=dev --ignore-scripts --no-audit --no-fund
- node -e 'require("./config.cjs").create(process.cwd(),{name:"TARS POS",address:"",phone:"570000000000"});'
+ node -e 'require("./config.cjs").create(process.cwd(),{name:"TARS POS",address:"",phone:""});'
  node runtime.cjs --check
  test ! -e baileys_auth_info
  # Full runtime smoke test: no credentials and no network pairing attempt.

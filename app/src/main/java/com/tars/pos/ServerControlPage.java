@@ -24,6 +24,7 @@ final class ServerControlPage extends InstallerPage {
     private JSONObject latest;
     private boolean changingStartup, submitting;
     private String deferredCommand;
+    private String deferredPhone;
     private final Runnable poll=this::tick;
     private final View recovery;
 
@@ -63,7 +64,7 @@ final class ServerControlPage extends InstallerPage {
         tile(row,"Crear respaldo","backup",R.drawable.ic_server_backup,TILE,NEUTRAL,() -> command("Crear respaldo","backup"));
         tile(row,"Ver registros","logs",R.drawable.ic_server_logs,TILE,NEUTRAL,this::openLogs);
         row = row();
-        tile(row,"Vincular WhatsApp","pair",R.drawable.ic_server_link,TILE,NEUTRAL,() -> command("Vincular WhatsApp","pair"));
+        tile(row,"Vincular WhatsApp","pair",R.drawable.ic_server_link,TILE,NEUTRAL,this::pairDialog);
         tile(row,"Comprobar impresora","printer",R.drawable.ic_print,TILE,NEUTRAL,() -> command("Comprobar impresora","printer"));
 
         LinearLayout print = card();
@@ -133,12 +134,18 @@ final class ServerControlPage extends InstallerPage {
                 "done".equals(phase)?"Última operación completada":"");
             JSONObject pair=value.optJSONObject("pairing");
             String code=pair==null?"":pair.optString("code");
-            pairing.setText(pair==null?"":code.isEmpty()?"Esperando código…":"Código de vinculación: "+code);
+            pairing.setVisibility(pair==null?View.GONE:View.VISIBLE);
+            pairing.setText(pair==null?"":code.isEmpty()?"Generando código de WhatsApp…":"CÓDIGO DE VINCULACIÓN\n"+code+"\n\nEn WhatsApp: Dispositivos vinculados → Vincular dispositivo → Vincular con número de teléfono. No compartas el código.");
+            pairing.setBackground(activity.bg(CARD,16));pairing.setPadding(activity.dp(16),activity.dp(14),activity.dp(16),activity.dp(14));
+            pairing.setTextColor(activity.PALE);
+            String linkedPhone=value.optString("linkedPhone");
+            if(!linkedPhone.isEmpty())whatsapp.append(" · "+linkedPhone);
             changingStartup=true;startup.setChecked(value.optBoolean("auto"));changingStartup=false;
         }
         String queued=deferredCommand;
-        deferredCommand=null;
-        if(queued!=null&&value!=null)send(queued);
+        String queuedPhone=deferredPhone;
+        deferredCommand=null;deferredPhone=null;
+        if(queued!=null&&value!=null)send(queued,queuedPhone);
         else enableActions();
     }
 
@@ -164,10 +171,34 @@ final class ServerControlPage extends InstallerPage {
         activity.confirm(title,message,() -> send(action));
     }
 
-    private void send(String command) {
+    private void pairDialog() {
+        LinearLayout panel=activity.vertical();
+        panel.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(8));
+        TextView lead=activity.text("1 de 2 · Número de WhatsApp",14,activity.PALE,true);
+        panel.addView(lead);
+        panel.addView(activity.text("Introduce el número de la cuenta con su prefijo internacional. El servidor se reiniciará al finalizar el intento.",15,activity.INK,false));
+        android.widget.EditText phone=new com.google.android.material.textfield.TextInputEditText(activity);
+        phone.setSingleLine(true);phone.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        phone.setText("+57 ");phone.setSelection(phone.length());
+        phone.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        panel.addView(activity.field("Número de WhatsApp",phone));
+        androidx.appcompat.app.AlertDialog dialog=new com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+            .setTitle("Vincular WhatsApp").setView(panel).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Generar código",null).create();
+        dialog.show();
+        dialog.getButton(-1).setTextColor(activity.PALE);
+        dialog.getButton(-1).setOnClickListener(v->{
+            String number=phone.getText().toString().trim().replaceAll("[\\s()-]","").replaceFirst("^\\+","");
+            if(!number.matches("[1-9][0-9]{7,14}")){phone.setError("Número internacional de 8 a 15 dígitos");return;}
+            dialog.dismiss();send("pair",number);
+        });
+    }
+
+    private void send(String command) { send(command,null); }
+    private void send(String command,String phone) {
         if (!active()||submitting||deferredCommand!=null) return;
         submitting=true;enableActions();
-        if (!call("server-control",activity.obj("action",command),value -> {
+        if (!call("server-control",phone==null?activity.obj("action",command):activity.obj("action",command,"phone",phone),value -> {
             submitting=false;
             if(value!=null){try{if(latest!=null)latest.put("job",value.optJSONObject("job"));}catch(org.json.JSONException ignored){}
                 job.setText("Operación iniciada");load();}
@@ -175,7 +206,7 @@ final class ServerControlPage extends InstallerPage {
                 changingStartup=true;startup.setChecked(latest.optBoolean("auto"));changingStartup=false;
             }
             enableActions();
-        })) { submitting=false;deferredCommand=command;enableActions(); }
+        })) { submitting=false;deferredCommand=command;deferredPhone=phone;enableActions(); }
     }
 
     private void openLogs(){

@@ -14,7 +14,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  };
  const isRunning=async()=>await serviceState(svc)==='running';
  const apiHealth=async(authorization)=>{try{const r=await fetch('http://127.0.0.1:'+upstream+'/api/session-health?mode=real',{headers:{Authorization:authorization},signal:AbortSignal.timeout(2000)});return r.ok?await r.json():null;}catch{return null;}};
- let job=null,pairing=null,lastEvents=[],databaseCheck,usbCheck,usbPermission,lastPrint='';
+ let job=null,pairing=null,pairOwner=null,lastEvents=[],databaseCheck,usbCheck,usbPermission,lastPrint='';
  const journal=path.join(root,'.control-events.json');
  try{const events=JSON.parse(fs.readFileSync(journal,'utf8'));if(Array.isArray(events))lastEvents=events.filter(x=>Number.isFinite(x.at)&&typeof x.message==='string'&&x.message.length<=200).slice(-30);}catch{}
  function log(message){
@@ -73,7 +73,8 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   const {at,...printer}=usb;
   return {running,serverState,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
    tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
-   job,events:lastEvents,pairing:pairing?{code:pairing.code||'',state:pairing.state}:null};
+   job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
+   linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
  }
  const implementations={
   async start(){await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
@@ -109,17 +110,19 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
     throw new ControlError(operationErrors.printerTest);
    }finally{usbCheck=null;}
   },
-  async pair(){
+  async pair(authorization,phone){
+   if(typeof phone!=='string'||!/^[1-9]\d{7,14}$/.test(phone))throw new ControlError('Introduce un número internacional válido.');
    if(linked())throw new ControlError('Ya hay credenciales vinculadas. No se reemplazan sin revisar Dispositivos vinculados.');
    await implementations.stop();
-   pairing={state:'waiting',code:''};
+   pairing={state:'waiting',code:''};pairOwner=authorization;
    try{
-    const p=spawn(bin('flock'),['-n','-E','73','--no-fork',path.join(root,'.lock'),bin('node'),path.join(root,'runtime.cjs'),'--pair'],{env,stdio:['ignore','pipe','ignore']});
+    const p=spawn(bin('flock'),['-n','-E','73','--no-fork',path.join(root,'.lock'),bin('node'),path.join(root,'runtime.cjs'),'--pair'],{env,stdio:['pipe','pipe','ignore']});
+    p.stdin.on('error',()=>{});p.stdin.end(phone+'\n');
     let buffer='';
-    p.stdout.on('data',b=>{buffer=(buffer+b.toString()).slice(-2048);const m=buffer.match(/Código de vinculación \(solo local\): ([A-Z0-9-]{8,12})/i);if(m)pairing.code=m[1];});
+    p.stdout.on('data',b=>{buffer=(buffer+b.toString()).slice(-2048);const m=buffer.match(/Código de vinculación \(solo local\): ([A-Z0-9-]{8,12})/i);if(m){pairing.code=m[1];pairing.state='code';}});
     await new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',c=>c===0&&linked()?resolve():reject(new ControlError('Vinculación no completada. Comprueba WhatsApp; el POS se iniciará de nuevo.')));});
    }finally{
-    pairing=null;
+    pairing=null;pairOwner=null;
     // Pairing owns the same runtime lock, so restart POS even if the attempt fails.
     await implementations.start();
    }
@@ -137,12 +140,15 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   if(req.method!=='POST')return send(res,405,{error:'Método inválido'});
   try{
    let chunks=[],len=0;for await(const chunk of req){len+=chunk.length;if(len>1024)return send(res,413,{error:'Solicitud demasiado grande'});chunks.push(chunk);}
-   const data=JSON.parse(Buffer.concat(chunks));if(!data||Object.keys(data).length!==1||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
+   const data=JSON.parse(Buffer.concat(chunks));if(!data||Array.isArray(data)||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
+   if(data.action==='pair'){
+    if(Object.keys(data).length!==2||typeof data.phone!=='string'||!/^[1-9]\d{7,14}$/.test(data.phone))return send(res,400,{error:'Introduce un número internacional válido (8–15 dígitos).'});
+   }else if(Object.keys(data).length!==1)return send(res,400,{error:'Acción no permitida'});
    if(!authorized(req))return send(res,401,{error:'Clave revocada'});
    if(job?.state==='running')return send(res,409,{error:'Hay una operación en curso'});
    const action=data.action;job={action,state:'running',at:Date.now()};log('Inicio: '+action);
    const authorization=req.headers.authorization;
-   Promise.resolve().then(()=>actions[action](authorization)).then(()=>{
+   Promise.resolve().then(()=>actions[action](authorization,data.phone)).then(()=>{
     job.state='done';log('Completado: '+action);
    },error=>{
     job.state='error';job.message=error instanceof ControlError?error.message:operationErrors[action]||'Operación no confirmada.';
