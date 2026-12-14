@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers';
-import {hex64,initial,transition} from './core.mjs';
+import {hex64,initial,transition,productOf} from './core.mjs';
 import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverRemote,checkRecoveryAbsent} from './provision.mjs';
 import {cleanupStep,cleanupStages,cleanupMessage,validateCleanup} from './cleanup.mjs';
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -23,6 +23,7 @@ export class CentralStore extends DurableObject {
   if(route==='/v1/agent/tunnel'){
    const b=db.businesses.find(x=>!x.revoked&&hex64(authHash)&&x.agentHash===authHash);
    if(!b||method!=='POST')return json({error:'No autorizado'},401);
+   if(productOf(b)==='pet')return json({error:'Acceso remoto Pet aún no habilitado'},409);
    if(!configured(this.env))return json({error:'Aprovisionamiento no habilitado'},503);
    if(!privateIP(body.ip)||b.remote?.state!=='ready'||b.remote.ip!==body.ip)return json({error:'Prepara acceso privado del negocio en Central con esta IP'},409);
    try{const token=await connectorToken(b.remote,api(),body.ip);
@@ -37,6 +38,7 @@ export class CentralStore extends DurableObject {
   if(!configured(this.env))return json({error:'Configura autorización Cloudflare en el Worker'},503);
   const id=m[1],b=db.businesses.find(x=>x.id===id&&(m[2]==='cleanup-remote'||!x.revoked));
   if(!b||!uuid(id))return json({error:'Negocio no encontrado'},404);
+  if(productOf(b)==='pet')return json({error:'Acceso remoto Pet aún no habilitado'},409);
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
   this.provisioning.add(id);
   try{
@@ -101,9 +103,9 @@ export class CentralStore extends DurableObject {
    if(!hex64(adminKey))return json({error:'Central sin configurar'},503);
    const route=new URL(req.url).pathname,method=req.method;
    const auth=req.headers.get('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-   if(route!=='/v1/enroll'&&!auth)return json({error:'Acceso no autorizado'},401);
+   if(!['/v1/enroll','/v1/enroll/pet'].includes(route)&&!auth)return json({error:'Acceso no autorizado'},401);
    let body;try{body=await parse(req);}catch{return json({error:'Solicitud inválida'},400);}
-   if(route==='/v1/enroll'&&!hex64(body.code))return json({error:'Activación inválida'},401);
+   if(['/v1/enroll','/v1/enroll/pet'].includes(route)&&!hex64(body.code))return json({error:'Activación inválida'},401);
    const newToken=token();
    const [authHash,adminHash,codeHash,newHash]=await Promise.all([auth?digest(auth):null,digest(adminKey),hex64(body.code)?digest(body.code):null,digest(newToken)]);
    if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote|recover-remote|cleanup-remote)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}

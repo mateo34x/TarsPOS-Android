@@ -7,6 +7,7 @@ const health=x=>({server:choice(x.server,['running','stopped','unavailable','not
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
 const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b)});
+export const productOf=b=>b.product==='pet'?'pet':'pos';
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
 export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now}){
  const response=(status,data,changed=false)=>({status,data,changed});
@@ -14,15 +15,18 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
  const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(180000,interval(b)*3000)&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
+ const view=b=>({id:b.id,name:b.name,product:productOf(b),created:b.created,lastSeen:b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
- if(route==='/v1/enroll'&&method==='POST'){
-  const b=db.businesses.find(x=>!x.revoked&&!x.agentHash&&x.activationExpires>now&&equal(x.activationHash,codeHash));
+ if(['/v1/enroll','/v1/enroll/pet'].includes(route)&&method==='POST'){
+  const product=route==='/v1/enroll/pet'?'pet':'pos';
+  const b=db.businesses.find(x=>!x.revoked&&!x.agentHash&&productOf(x)===product&&x.activationExpires>now&&equal(x.activationHash,codeHash));
   if(!b)return fail(401,'Activación inválida o vencida');
-  b.agentHash=newHash;delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');return response(200,{id:b.id,key:newToken},true);
+  b.agentHash=newHash;delete b.activationHash;delete b.activationExpires;audit(b.id,'enrolled');return response(200,{id:b.id,key:newToken,product},true);
  }
  if(route==='/v1/agent/poll'&&method==='POST'&&agent){
+  if(productOf(agent)==='pet'&&body.product!=='pet')return fail(409,'Agente Pet incompatible');
+  if(productOf(agent)==='pos'&&body.product!==undefined&&body.product!=='pos')return fail(409,'Agente POS incompatible');
   // Paused clients only receive control policy; no new diagnostics or jobs are stored.
   if(agent.paused===true)return response(200,{job:null,...policy(agent),reported:false});
   if(body.controlOnly===true)return response(200,{job:null,...policy(agent),reported:false,reportRequired:true});
@@ -41,12 +45,14 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   j.state=body.state;audit(agent.id,'restart_'+j.state);return response(200,{ok:true},true);
  }
  if(!admin)return fail(401,'Acceso no autorizado');
- if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view)});
+ if(route==='/v1/businesses'&&method==='GET')return response(200,{businesses:db.businesses.map(view),products:['pos','pet']});
  if(route==='/v1/businesses'&&method==='POST'){
   const name=typeof body.name==='string'?body.name.trim():'';
+  const product=body.product===undefined?'pos':body.product;
+  if(!['pos','pet'].includes(product))return fail(400,'Producto inválido');
   if(name.length<2||name.length>80||/[\x00-\x1f]/.test(name))return fail(400,'Nombre inválido');
   if(db.businesses.filter(b=>!b.revoked).length>=40||db.businesses.length>=100)return fail(409,'Límite piloto Free alcanzado');
-  const b={id:newId,name,created:now,activationHash:newHash,activationExpires:now+86400000};
+  const b={id:newId,name,product,created:now,activationHash:newHash,activationExpires:now+86400000};
   db.businesses.push(b);audit(b.id,'registered');return response(201,{business:view(b),code:newToken},true);
  }
  const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(restart|revoke|activation|events|monitor)$/);

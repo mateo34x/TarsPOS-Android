@@ -25,6 +25,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  function databaseStatus(){
   try{
+   if(petMode){return ['test','real'].every(mode=>{const d=JSON.parse(fs.readFileSync(path.join(root,'data-pet',mode,'agenda.json'),'utf8'));return d.version===1&&d.appointments&&d.settings&&d.outbox;});}
    const file=path.join(root,'data-pos','orders.json');
    const stat=fs.statSync(file);
    if(databaseCheck?.ino===stat.ino&&databaseCheck.mtime===stat.mtimeMs)return databaseCheck.valid;
@@ -82,7 +83,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   async start(){await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
-  async backup(){const was=await isRunning();await implementations.stop();try{const folder=path.join(home,'tars-respaldos');fs.mkdirSync(folder,{recursive:true,mode:0o700});const out=fs.mkdtempSync(path.join(folder,'installer-'));await run('flock',['-n',path.join(root,'.lock'),bin('tar'),'--exclude=node_modules','--exclude=.lock','--exclude=.access-lock','-C',root,'-cf',path.join(out,'pos.tar'),'.'],180000);const hash=(await run('sha256sum',[path.join(out,'pos.tar')],180000)).stdout.split(/\s+/)[0];fs.writeFileSync(path.join(out,'SHA256SUMS'),hash+'  pos.tar\n',{mode:0o600});log('Respaldo privado: '+path.basename(out));}finally{if(was)await implementations.start();}},
+  async backup(){const was=await isRunning();await implementations.stop();try{const folder=path.join(home,petMode?'tars-pet-respaldos':'tars-respaldos');fs.mkdirSync(folder,{recursive:true,mode:0o700});const out=fs.mkdtempSync(path.join(folder,'installer-'));await run('flock',['-n',path.join(root,'.lock'),bin('tar'),'--exclude=node_modules','--exclude=.lock','--exclude=.access-lock','-C',root,'-cf',path.join(out,'pos.tar'),'.'],180000);const hash=(await run('sha256sum',[path.join(out,'pos.tar')],180000)).stdout.split(/\s+/)[0];fs.writeFileSync(path.join(out,'SHA256SUMS'),hash+'  pos.tar\n',{mode:0o600});log('Respaldo privado: '+path.basename(out));}finally{if(was)await implementations.start();}},
   async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,petMode?'tars-pet':'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});fs.rmSync(path.join(svdir,svc,'down'),{force:true});},
   async autoOff(){fs.writeFileSync(path.join(svdir,svc,'down'),'',{mode:0o600});},
   async printer(){

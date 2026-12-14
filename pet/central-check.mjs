@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+const [dir,root]=process.argv.slice(2),cfg=JSON.parse(fs.readFileSync(path.join(dir,'config.json'))),key=fs.readFileSync(path.join(root,'.setup-android-key'),'utf8').trim();
+if(cfg.product!=='pet'||!fs.existsSync(path.join(root,'pet-mode'))||!/^[a-f0-9]{64}$/.test(key)||!/^[a-f0-9]{64}$/.test(cfg.key))throw Error('Configuración Pet inválida');
+const u=new URL(cfg.origin);if(u.protocol!=='https:'||u.origin!==cfg.origin)throw Error('Origen Central inválido');
+const local=await fetch('http://127.0.0.1:8866/api/server-control',{headers:{Authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.timeout(10000)});
+if(!local.ok)throw Error('Supervisor local no disponible');
+const state=await local.json();if(!state.petAvailable||!state.api)throw Error('API Pet no confirmada');
+const r=await fetch(u.origin+'/v1/agent/poll',{method:'POST',headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body:JSON.stringify({product:'pet',controlOnly:true}),redirect:'error',signal:AbortSignal.timeout(10000)});
+if(!r.ok)throw Error('Central HTTP '+r.status);
+const p=await r.json();if(p.job!==null||p.reported!==false||typeof p.paused!=='boolean'||(!p.paused&&p.reportRequired!==true))throw Error('Control no confirmado');
+console.log('Central y API Pet autenticados; vigilancia '+(p.paused?'pausada':'habilitada'));
