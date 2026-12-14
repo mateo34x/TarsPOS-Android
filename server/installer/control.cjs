@@ -77,10 +77,31 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   const {at,...printer}=usb;
   return {running,serverState,petAvailable:petMode,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
    tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
-   job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
+   ...(petMode?{central:centralStatus()}:{}),job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
    linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
  }
+ const centralDir=path.join(home,'.tars-pet-central-agent');
+ function centralStatus(){
+  if(!petMode)return null;
+  const available=fs.existsSync(path.join(root,'central','central-setup.sh'));
+  try{
+   const c=JSON.parse(fs.readFileSync(path.join(centralDir,'config.json'),'utf8'));
+   if(c.product!=='pet'||!(/^[a-f0-9-]{36}$/.test(c.id))||!(/^[a-f0-9]{64}$/.test(c.key)))throw Error('invalid');
+   let ack=null;try{ack=JSON.parse(fs.readFileSync(path.join(centralDir,'last-control-ack.json'),'utf8'));}catch{}
+   return {available,linked:true,id:c.id,origin:c.origin,lastAck:ack?.id===c.id?ack.at:null};
+  }catch{return {available,linked:false};}
+ }
  const implementations={
+  async centralEnroll(authorization,phone,data){
+   if(!petMode||!centralStatus()?.available)throw new ControlError('Instalador Central Pet no disponible.');
+   const p=spawn(bin('bash'),[path.join(root,'central','central-setup.sh'),'--app',data.origin],{env,stdio:['pipe','ignore','ignore']});
+   p.stdin.on('error',()=>{});p.stdin.end(data.code+'\n');
+   await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{p.kill();reject(new ControlError('Activación no confirmada. Consulta el estado antes de reintentar.'));},240000);
+    p.once('error',()=>{clearTimeout(timer);reject(new ControlError('No se pudo iniciar la vinculación.'));});
+    p.once('close',c=>{clearTimeout(timer);c===0?resolve():reject(new ControlError('Vinculación no confirmada. Consulta el estado antes de reintentar.'));});
+   });
+  },
   async start(){await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
@@ -149,12 +170,17 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
    const data=JSON.parse(Buffer.concat(chunks));if(!data||Array.isArray(data)||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
    if(data.action==='pair'){
     if(Object.keys(data).length!==2||typeof data.phone!=='string'||!/^[1-9]\d{7,14}$/.test(data.phone))return send(res,400,{error:'Introduce un número internacional válido (8–15 dígitos).'});
+   }else if(data.action==='centralEnroll'){
+    if(!petMode||Object.keys(data).length!==3||typeof data.origin!=='string'||typeof data.code!=='string'||!/^[a-f0-9]{64}$/.test(data.code))return send(res,400,{error:'Activación Pet inválida'});
+    let u;try{u=new URL(data.origin);}catch{return send(res,400,{error:'Origen inválido'});}
+    if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)return send(res,400,{error:'Origen HTTPS requerido'});
+    data.origin=u.origin;
    }else if(Object.keys(data).length!==1)return send(res,400,{error:'Acción no permitida'});
    if(!authorized(req))return send(res,401,{error:'Clave revocada'});
    if(job?.state==='running')return send(res,409,{error:'Hay una operación en curso'});
    const action=data.action;job={action,state:'running',at:Date.now()};log('Inicio: '+action);
    const authorization=req.headers.authorization;
-   Promise.resolve().then(()=>actions[action](authorization,data.phone)).then(()=>{
+   Promise.resolve().then(()=>actions[action](authorization,data.phone,data)).then(()=>{
     job.state='done';log('Completado: '+action);
    },error=>{
     job.state='error';job.message=error instanceof ControlError?error.message:operationErrors[action]||'Operación no confirmada.';
