@@ -17,8 +17,8 @@ pkg install git nodejs-lts termux-services termux-api cloudflared openssl-tool c
 exec 9>"$HOME/.tars-setup.lock"
 flock -n 9 || { echo 'Ya hay un instalador ejecutándose.';exit 1; }
 step '2/7 Negocio y base de datos vacía'
-if [[ -f "$root/runtime.cjs" && ! -f "$root/business-settings.js" && -L "$SVDIR/$name" ]]; then
- echo 'Instalación existente. Se utilizará la actualización privada con respaldo.'
+if [[ -f "$root/runtime.cjs" ]] && { ! cmp -s "$root/runtime.cjs" "$here/runtime.cjs" || ! cmp -s "$root/control.cjs" "$here/control.cjs"; }; then
+ echo 'Instalación existente. Se actualizará el código con respaldo, sin cambiar pedidos ni WhatsApp.'
  flock -u 9
  run upgrade
  flock -n 9
@@ -46,10 +46,17 @@ const fs=require('fs');try{const c=JSON.parse(fs.readFileSync(process.argv[2]+'/
 JS
 }
 if ! linked;then
- echo 'WhatsApp > Dispositivos vinculados > Vincular con número de teléfono. Introduce el código que aparece a continuación.'
- run pair
+ if [[ -e "$SVDIR/$name" || -L "$SVDIR/$name" ]];then
+  echo 'Servidor ya preparado. WhatsApp se vincula desde TARS POS > Control del servidor.'
+ else
+  read -r -p '¿Vincular WhatsApp ahora? [s/N; N = más tarde] ' link_now
+  if [[ "$link_now" == s || "$link_now" == S ]];then
+   echo 'WhatsApp > Dispositivos vinculados > Vincular con número de teléfono.'
+   if ! run pair;then echo 'WhatsApp no confirmado; el POS puede continuar sin conexión.';fi
+  fi
+ fi
 fi
-linked || { echo 'Vinculación no confirmada; vuelve a ejecutar este mismo comando tras revisar WhatsApp.';exit 1; }
+if linked;then echo 'Credenciales WhatsApp presentes; falta confirmar conexión real.';else echo 'WhatsApp pendiente. Puedes vincularlo desde Control del servidor. Continuando sin WhatsApp.';fi
 step '4/7 Impresora y supervisor'
 if [[ ! -x "$HOME/TarsPOS/printer_dynamic" ]];then run printer-install;fi
 if [[ ! -e "$SVDIR/$name" ]];then run service;fi

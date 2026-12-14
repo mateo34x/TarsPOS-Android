@@ -11,14 +11,16 @@ flock -n 9
 node - "$root" <<'JS'
 const fs=require('node:fs'),p=process.argv[2];
 const d=JSON.parse(fs.readFileSync(p+'/data-pos/orders.json'));
-if(!d.catalog||!Array.isArray(d.catalog.slots))throw Error('Solo actualizaciones con catálogo dinámico R2–R4');
+if(!d.catalog||!Array.isArray(d.catalog.slots))throw Error('Solo actualizaciones con catálogo dinámico');
 JS
 
 stage="$(mktemp -d "$HOME/.tars-update.XXXXXX")"
 name=tars-installer-pos
 control=tars-installer-control
 was=0; control_was=0; control_enabled=0; maintenance=0; installed=0; completed=0
-if sv status "$name" | grep -q '^run:'; then was=1; fi
+has_service=0
+if [[ -e "$SVDIR/$name" ]];then has_service=1;fi
+if [[ "$has_service" == 1 ]] && sv status "$name" | grep -q '^run:'; then was=1; fi
 if sv status "$control" 2>/dev/null | grep -q '^run:'; then control_was=1; fi
 if [[ -e "$SVDIR/$control" && ! -e "$SVDIR/$control/down" ]]; then control_enabled=1; fi
 finish(){
@@ -28,7 +30,7 @@ finish(){
  if [[ "$maintenance" == 1 && "$completed" == 0 ]]; then
   echo 'Actualización interrumpida. Restaurando únicamente el código anterior.' >&2
   if [[ "$installed" == 1 ]]; then
-   sv -w 30 stop "$name"
+   if [[ "$has_service" == 1 ]];then sv -w 30 stop "$name";fi
    if [[ -e "$SVDIR/$control" ]]; then
     sv -w 30 stop "$control"
     if [[ "$control_enabled" == 0 ]]; then sv-disable "$control"; fi
@@ -57,7 +59,7 @@ for f in "$stage/new/"*.js "$stage/new/"*.cjs; do node --check "$f"; done
 bash -n "$stage/new/recover-control.sh"
 
 maintenance=1
-sv -w 30 stop "$name"
+if [[ "$has_service" == 1 ]];then sv -w 30 stop "$name";fi
 if [[ -e "$SVDIR/$control" ]]; then sv -w 30 stop "$control"; fi
 mkdir -p -m 700 "$HOME/tars-respaldos"
 backup="$(mktemp -d "$HOME/tars-respaldos/pre-r5.XXXXXX")"
@@ -76,6 +78,11 @@ for f in "$stage/new/"*; do
  mv -T "$root/$file.new" "$root/$file"
 done
 node "$root/runtime.cjs" --check
+if [[ "$has_service" == 0 ]];then
+ completed=1
+ echo "Preparación parcial actualizada; continuar con el instalador."
+ exit 0
+fi
 bash "$here/control-service.sh" 9>&-
 if [[ "$was" == 1 ]]; then bash "$here/install.sh" start 9>&-; fi
 for _ in $(seq 1 25); do
@@ -83,7 +90,7 @@ for _ in $(seq 1 25); do
  pos_code="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 'http://127.0.0.1:8768/api/dashboard?mode=test' || true)"
  if [[ "$control_code" == 401 && ( "$was" == 0 || "$pos_code" == 401 ) ]]; then
   completed=1
-  echo 'R5 actualizado. Datos, credenciales y sesión conservados.'
+  echo 'POS actualizado. Datos, credenciales y sesión conservados.'
   exit 0
  fi
  sleep 1

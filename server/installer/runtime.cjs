@@ -30,13 +30,19 @@ async function proof(message,s,limit){
 }
 let commercial;
 function getSocket(){return online&&!stopping?sock:undefined;}
+function suspendWhatsApp(message){
+ online=false;generation++;clearTimeout(timer);health.close({requiresPairing:true});
+ const current=sock;sock=undefined;try{current?.end();}catch{}
+ console.log(message+' El POS y la API siguen disponibles.');
+}
+function hasLinkedAuth(){try{const c=JSON.parse(fs.readFileSync(path.join(auth,'creds.json'),'utf8'));return !!(c.registered||c.account);}catch{return false;}}
 function reconnect(code){if(stopping)return;const wait=decision(code)==='restart'?1500:delayFor(attempt++);if(pair&&attempt>5)return flushExit(78,'Vinculación no completada; conserva los archivos y revisa Dispositivos vinculados.');timer=setTimeout(()=>void connect(),wait);}
 async function connect(){
  if(stopping)return;
  const g=++generation;
  try{
   const store=await openAuth(auth,lib);currentStore=store;const linked=()=>!!(store.state.creds.registered||store.state.creds.account);
-  if(!pair&&!linked())return flushExit(78,'Sesión no vinculada. Ejecuta el asistente pair.');
+  if(!pair&&!linked())return suspendWhatsApp('WhatsApp sin vincular. Usa Control del servidor para vincularlo.');
   const current=lib.default({auth:{creds:store.state.creds,keys:lib.makeCacheableSignalKeyStore(store.state.keys,logger)},browser:lib.Browsers.ubuntu('Chrome'),logger,markOnlineOnConnect:true,syncFullHistory:false,connectTimeoutMs:60000,defaultQueryTimeoutMs:60000,keepAliveIntervalMs:20000,getMessage:async()=>undefined});
   sock=current;
   const send=current.sendMessage.bind(current);
@@ -45,7 +51,7 @@ async function connect(){
   current.ev.on('creds.update',()=>{if(g!==generation||stopping)return;saved=saved.then(()=>store.saveCreds()).catch(()=>flushExit(78,'No fue posible guardar credenciales; detener y revisar.'));});
   current.ev.on('connection.update',u=>{
    if(g!==generation||stopping)return;
-   if(u.qr&&!pair)return flushExit(78,'La sesión requiere revisión manual.');
+   if(u.qr&&!pair)return suspendWhatsApp('La sesión de WhatsApp requiere revisión manual; credenciales conservadas.');
    if(u.qr&&pair&&!linked()&&!requested){
     requested=true;
     void current.requestPairingCode(business.phone).then(code=>console.log('Código de vinculación (solo local): '+code)).catch(()=>flushExit(78,'No se pudo generar código. Revisa el número internacional y conexión.'));
@@ -59,7 +65,10 @@ async function connect(){
     online=false;sock=undefined;generation++;
     const code=u.lastDisconnect?.error?.output?.statusCode??u.lastDisconnect?.error?.statusCode;
     const terminal=decision(code)==='stop';health.close({requiresPairing:terminal});
-    if(terminal)return flushExit(78,'WhatsApp requiere intervención manual; credenciales conservadas.');
+    if(terminal){
+     if(pair)return flushExit(78,'WhatsApp rechazó la vinculación; credenciales conservadas. Código '+(Number.isInteger(code)?code:'desconocido'));
+     return suspendWhatsApp('WhatsApp requiere intervención manual; credenciales conservadas. Código '+(Number.isInteger(code)?code:'desconocido'));
+    }
     void saved.then(()=>store.flush()).then(()=>reconnect(code)).catch(()=>flushExit(78,'No se confirmó la persistencia de la sesión.'));
    }
   });
@@ -88,11 +97,10 @@ async function connect(){
  assert.equal(typeof lib.default,'function');
  if(check){require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){if(fs.existsSync(path.join(auth,'creds.json'))){const old=await openAuth(auth,lib);if(old.state.creds.registered||old.state.creds.account)throw Error('Sesión ya vinculada; no se reemplaza.');}setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();await connect();return;}
- if(!fs.existsSync(path.join(auth,'creds.json')))throw Error('Sesión no vinculada');
  commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
  server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));
  if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
  heartbeat=setInterval(()=>{if(getSocket())void commercial.tick(sock,getSocket).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
- await connect();
+ if(hasLinkedAuth())await connect();else console.log('Modo local: WhatsApp pendiente de vincular. API y ventas manuales disponibles.');
 })().catch(e=>flushExit(78,'Instalación incompleta: '+String(e.message).slice(0,180)));

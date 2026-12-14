@@ -55,7 +55,7 @@ JS
   cp "$here/runtime-deps/"{package.json,package-lock.json} "$stage/"
   (cd "$stage"; npm ci --omit=dev --ignore-scripts --no-audit --no-fund; node runtime.cjs --check)
   mv -T "$stage" "$root"
-  echo 'Instalación limpia preparada. Bot desactivado. Ejecuta pair.'
+  echo 'Instalación limpia preparada. Bot desactivado. WhatsApp puede vincularse más tarde.'
   ;;
  pair)
   guard;ready;need flock
@@ -64,9 +64,6 @@ JS
   ;;
  service)
   guard;ready;need sv svlogd flock
-  node - "$root" <<'JS'
-const fs=require('fs');const p=process.argv[2];const c=JSON.parse(fs.readFileSync(p+'/baileys_auth_info/creds.json','utf8'));if(!c.registered&&!c.account)throw Error('Completa pair primero');
-JS
   mkdir -p -m 700 "$state" "$state/log/$name" "$svc"
   dest="$state/$name"
   if [[ -e "$svc/$name" || -L "$svc/$name" ]]; then

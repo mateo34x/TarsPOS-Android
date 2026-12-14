@@ -57,3 +57,6 @@ El instalador confirma la API local autenticada y verifica directamente la crede
 
 ## Central iOS 0.0.11
 Presenta la hoja de activación con un objeto identificable que contiene el código validado, en lugar de estados separados de texto y presentación. Bloquea solicitudes duplicadas durante la generación y muestra progreso. No persiste ni registra códigos. Generar otro código invalida el anterior. Compatible con backend 0.0.13, sin modificar POS ni WhatsApp. Pendiente prueba física de primera apertura.
+
+## R14: POS independiente de WhatsApp
+Paso 3 permite omitir la vinculación, incluso si un intento falla. El servicio POS arranca API y ventas manuales sin credenciales, mantiene la API al perder sesión WhatsApp por error terminal y no intenta vincular automáticamente. Control del servidor permite vincular el número configurado posteriormente; detiene el runtime para adquirir el lock y lo inicia de nuevo incluso si la vinculación falla. No borra ni reemplaza credenciales registradas, ni cambia número, ni elude restricciones. Actualiza instalaciones parciales y existentes con respaldo de datos y rollback de código; prueba CI arranca runtime sin WhatsApp y verifica API autenticada y catálogo. Pendiente ensayo físico en Android y acceso remoto. No cambia backend ni IPA Central.

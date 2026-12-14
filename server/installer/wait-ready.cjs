@@ -27,7 +27,7 @@ async function waitReady({key,origin='http://127.0.0.1:8766',attempts=60,interva
 async function checkWhatsApp(key){
  for(let i=0;i<25;i++){
   try{const r=await fetch('http://127.0.0.1:8766/api/session-health?mode=real',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(2000),redirect:'error'});
-   if(r.ok){const h=await r.json();if(['connected_unverified','receiving'].includes(h.state))return true;if(h.state==='degraded')return false;}
+   if(r.ok){const h=await r.json();if(['connected_unverified','receiving'].includes(h.state))return true;if(['degraded','disconnected','pairing_required'].includes(h.state))return false;}
   }catch{}
   await sleep(1000);
  }
@@ -40,6 +40,6 @@ if(require.main===module)(async()=>{
  if(access.identify(root,'Bearer '+key)?.role!=='admin')throw Error('La clave guardada no está autorizada en el registro local. No se sustituyó.');
  const d=await waitReady({key,report:console.log});
  console.log('API autenticada. Productos activos: '+d.products.filter(p=>p.active!==false).length);
- console.log(await checkWhatsApp(key)?'WhatsApp conectado; falta prueba de mensaje real.':'WhatsApp aún no confirmado. Revisa el estado antes de activar el bot.');
+ console.log(await checkWhatsApp(key)?'WhatsApp conectado; falta prueba de mensaje real.':'WhatsApp pendiente o desconectado. POS disponible; vincula o verifica WhatsApp antes de activar el bot.');
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={waitReady};

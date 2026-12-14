@@ -42,7 +42,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  class ControlError extends Error {}
  const operationErrors={
-  start:'No se pudo iniciar el POS. Revisa la vinculación y el estado del servicio.',
+  start:'No se pudo iniciar el POS. Revisa el estado del servicio.',
   stop:'No se confirmó la parada del POS.',
   restart:'No se confirmó el reinicio del POS.',
   backup:'No se completó el respaldo privado.',
@@ -76,7 +76,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
    job,events:lastEvents,pairing:pairing?{code:pairing.code||'',state:pairing.state}:null};
  }
  const implementations={
-  async start(){if(!linked())throw new ControlError('WhatsApp no vinculado. Usa Vincular WhatsApp.');await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
+  async start(){await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
   async backup(){const was=await isRunning();await implementations.stop();try{const folder=path.join(home,'tars-respaldos');fs.mkdirSync(folder,{recursive:true,mode:0o700});const out=fs.mkdtempSync(path.join(folder,'installer-'));await run('flock',['-n',path.join(root,'.lock'),bin('tar'),'--exclude=node_modules','--exclude=.lock','--exclude=.access-lock','-C',root,'-cf',path.join(out,'pos.tar'),'.'],180000);const hash=(await run('sha256sum',[path.join(out,'pos.tar')],180000)).stdout.split(/\s+/)[0];fs.writeFileSync(path.join(out,'SHA256SUMS'),hash+'  pos.tar\n',{mode:0o600});log('Respaldo privado: '+path.basename(out));}finally{if(was)await implementations.start();}},
@@ -109,7 +109,21 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
     throw new ControlError(operationErrors.printerTest);
    }finally{usbCheck=null;}
   },
-  async pair(){if(linked())throw new ControlError('Ya hay una sesión vinculada. Revisa Dispositivos vinculados.');await implementations.stop();pairing={state:'waiting',code:''};const p=spawn(bin('flock'),['-n','-E','73','--no-fork',path.join(root,'.lock'),bin('node'),path.join(root,'runtime.cjs'),'--pair'],{env,stdio:['ignore','pipe','ignore']});let buffer='';p.stdout.on('data',b=>{buffer=(buffer+b.toString()).slice(-2048);const m=buffer.match(/Código de vinculación \(solo local\): ([A-Z0-9-]{8,12})/i);if(m)pairing.code=m[1];});await new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',c=>c===0&&linked()?resolve():reject(Error('Vinculación no completada')));}).finally(()=>{pairing=null;});await implementations.start();}
+  async pair(){
+   if(linked())throw new ControlError('Ya hay credenciales vinculadas. No se reemplazan sin revisar Dispositivos vinculados.');
+   await implementations.stop();
+   pairing={state:'waiting',code:''};
+   try{
+    const p=spawn(bin('flock'),['-n','-E','73','--no-fork',path.join(root,'.lock'),bin('node'),path.join(root,'runtime.cjs'),'--pair'],{env,stdio:['ignore','pipe','ignore']});
+    let buffer='';
+    p.stdout.on('data',b=>{buffer=(buffer+b.toString()).slice(-2048);const m=buffer.match(/Código de vinculación \(solo local\): ([A-Z0-9-]{8,12})/i);if(m)pairing.code=m[1];});
+    await new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',c=>c===0&&linked()?resolve():reject(new ControlError('Vinculación no completada. Comprueba WhatsApp; el POS se iniciará de nuevo.')));});
+   }finally{
+    pairing=null;
+    // Pairing owns the same runtime lock, so restart POS even if the attempt fails.
+    await implementations.start();
+   }
+  }
  };
  const actions=ops||implementations;
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
