@@ -1,7 +1,7 @@
 name: Central Free validation
 on:
   push:
-    branches: [central-cloud-free]
+    branches: [central-cloud-free, pet-v001]
     paths: ['central/**', 'server/installer/setup-all.sh', '.github/workflows/central-free.yml']
   workflow_dispatch:
 permissions:
@@ -20,5 +20,8 @@ jobs:
           node --check central/fetch-tunnel.mjs
           bash -n server/installer/setup-remote.sh
           node --check central/agent.mjs
+          node --check pet/central-agent.mjs
+          node --check pet/central-check.mjs
+          bash -n pet/central-setup.sh
           bash -n central/install-agent.sh
           bash -n server/installer/setup-all.sh

@@ -12,13 +12,15 @@ struct RemoteSetup: Codable {
  }
 }
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
-struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?
+struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?
+ var isPet:Bool{product=="pet"}
+ var productLabel:String{isPet ? "TARS Pet":"TARS POS"}
  var isPaused:Bool { paused == true }
  var interval:Int { intervalSeconds ?? 60 }
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? "En línea" : "Sin señal" }
  var statusColor:Color { revoked ? .red : isPaused ? .orange : online ? .green : .secondary }
 }
-struct Listing: Codable { let businesses:[Business] }
+struct Listing: Codable { let businesses:[Business]; let products:[String]? }
 struct Activation: Codable { let code:String }
 struct AuditEvent: Codable { let business:String; let event:String; let at:Double }
 struct Events: Codable { let events:[AuditEvent] }
@@ -39,6 +41,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
 }
 @MainActor final class Model:ObservableObject {
  @Published var businesses:[Business]=[]
+ @Published private(set) var supportsPet=false
  private var locallyRevoked:Set<String> = []
  private func visible(_ rows:[Business])->[Business]{rows.filter{!locallyRevoked.contains($0.id) || $0.revoked}}
  @Published var error=""
@@ -57,7 +60,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
  func refresh()async {
   guard !busy,!key.isEmpty,!Task.isCancelled else{return}
   let generation=sessionGeneration
@@ -65,7 +68,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   do{
    let r:Listing=try await request("/v1/businesses")
    guard generation==sessionGeneration,!Task.isCancelled else{return}
-   businesses=visible(r.businesses);connected=true;refreshWarning="";error=""
+   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;connected=true;refreshWarning="";error=""
   }catch{
    guard generation==sessionGeneration else{return}
    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return}
@@ -79,7 +82,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }
  }
- func register(_ name:String)async->String?{do{let r:Activation=try await request("/v1/businesses",body:["name":name]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
+ func register(_ name:String,product:String="pos")async->String?{guard product=="pos" || (product=="pet" && supportsPet) else{error="Central necesita un backend compatible con TARS Pet.";return nil};do{let r:Activation=try await request("/v1/businesses",body:["name":name,"product":product]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
  func activate(_ id:String)async->String?{
   guard connected,!editing.contains(id) else{return nil}
   let generation=sessionGeneration
@@ -152,7 +155,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }catch{await refresh();self.error=error.localizedDescription}
  }
- func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];locallyRevoked=[];connected=false}
+ func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];supportsPet=false;locallyRevoked=[];connected=false}
 }
 
 enum Brand {
@@ -189,8 +192,9 @@ struct Root:View {
  @State private var search=""
  @State private var register=false
  @State private var showRevoked=false
+ @State private var productFilter="all"
  @Environment(\.scenePhase) private var phase
- var filtered:[Business]{m.businesses.filter{$0.revoked == showRevoked && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
+ var filtered:[Business]{m.businesses.filter{$0.revoked == showRevoked && (productFilter=="all" || ($0.isPet ? "pet":"pos")==productFilter) && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
  var estimate:Int{m.businesses.filter{!$0.revoked && $0.enrolled}.reduce(0){$0+86400/($1.isPaused ? 300:$1.interval)}}
  var body:some View {
   NavigationStack{
@@ -233,6 +237,7 @@ struct Root:View {
        Text("Solo agentes; las pausas consultan control cada 5 min. No incluye otras solicitudes.").font(.caption).foregroundStyle(.secondary)
       }
       HStack{Text("Negocios").font(.title2.bold());Spacer();Button{Task{await m.refresh()}}label:{Image(systemName:"arrow.clockwise")}.accessibilityLabel("Actualizar")}
+      Picker("Producto",selection:$productFilter){Text("Todos").tag("all");Text("POS").tag("pos");Text("Pet").tag("pet")}.pickerStyle(.segmented)
       Toggle("Mostrar negocios revocados",isOn:$showRevoked).font(.subheadline)
       TextField("Buscar negocio",text:$search).padding(13).background(Brand.surface,in:RoundedRectangle(cornerRadius:16))
       if filtered.isEmpty{Panel{Text("No hay negocios para mostrar").foregroundStyle(.secondary)}}
@@ -240,8 +245,8 @@ struct Root:View {
        Panel{
         NavigationLink{Detail(id:b.id)}label:{
          HStack(spacing:12){
-          Image(systemName:"storefront").font(.title3).foregroundStyle(Brand.accent).frame(width:44,height:44).background(Brand.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
-          VStack(alignment:.leading,spacing:4){Text(b.name).font(.headline).foregroundStyle(.white);Text(b.status).font(.caption.weight(.medium)).foregroundStyle(b.statusColor)}
+          Image(systemName:b.isPet ? "pawprint.fill":"storefront").font(.title3).foregroundStyle(Brand.accent).frame(width:44,height:44).background(Brand.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+          VStack(alignment:.leading,spacing:4){Text(b.name).font(.headline).foregroundStyle(.white);Text(b.productLabel).font(.caption).foregroundStyle(Brand.accent);Text(b.status).font(.caption.weight(.medium)).foregroundStyle(b.statusColor)}
           Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
          }
         }.buttonStyle(.plain)
@@ -257,7 +262,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.11").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.12").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -274,6 +279,7 @@ struct RegisterBusinessView:View{
  @Environment(\.dismiss) private var dismiss
  @FocusState private var focused:Bool
  @State private var name=""
+ @State private var product="pos"
  @State private var code:String?
  @State private var submitting=false
  @State private var message=""
@@ -295,6 +301,11 @@ struct RegisterBusinessView:View{
      }else{
       Text("Nuevo negocio").font(.largeTitle.bold())
       Text("Registra un establecimiento para administrar su instalación y supervisar sus servicios.").foregroundStyle(.secondary)
+      Panel{
+       Text("Producto").font(.headline)
+       Picker("Producto",selection:$product){Text("TARS POS · Comercio").tag("pos");if m.supportsPet{Text("TARS Pet · Peluquería").tag("pet")}}.pickerStyle(.inline)
+       if !m.supportsPet{Text("TARS Pet requiere el nuevo backend de Central. Los negocios POS siguen disponibles.").font(.caption).foregroundStyle(.orange)}
+      }
       VStack(alignment:.leading,spacing:8){
        Text("Nombre del negocio").font(.subheadline.weight(.semibold))
        HStack(spacing:12){
@@ -325,7 +336,7 @@ struct RegisterBusinessView:View{
   focused=false;submitting=true;message=""
   let candidate=trimmed
   Task{
-   if let activation=await m.register(candidate){code=activation}
+   if let activation=await m.register(candidate,product:product){code=activation}
    else{message=m.error.isEmpty ? "No se confirmó el registro. Actualiza la lista antes de repetir.":m.error}
    submitting=false
   }
@@ -365,18 +376,19 @@ struct Detail:View {
     VStack(alignment:.leading,spacing:16){
      Panel{
       HStack{Text(b.name).font(.title2.bold());Spacer();Text(b.status).font(.caption.weight(.semibold)).foregroundStyle(b.statusColor)}
+      Label(b.productLabel,systemImage:b.isPet ? "pawprint.fill":"storefront").font(.subheadline).foregroundStyle(Brand.accent)
       if let seen=b.lastSeen{HStack{Text("Última señal").foregroundStyle(.secondary);Spacer();Text(Date(timeIntervalSince1970:seen/1000),style:.relative)}.font(.subheadline)}
       if b.isPaused{Text("Último diagnóstico guardado. El POS sigue operativo localmente.").font(.caption).foregroundStyle(.orange)}
      }
      if !b.revoked{monitorPanel(b)}
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
-      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada");statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
+      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);if !b.isPet{statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{privateAccessPanel(b)}else{cleanupPanel(b)}
+     if !b.revoked{if b.isPet{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; la agenda sigue en el servidor local.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if !b.isPet{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
-      Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
+      Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
       if !b.enrolled && !b.revoked{
        Button{
         guard !generatingActivation else{return}
@@ -402,7 +414,7 @@ struct Detail:View {
   }.background(Brand.bg.ignoresSafeArea()).navigationTitle("Negocio").navigationBarTitleDisplayMode(.inline)
    .task{events=await m.events(id)}
    .refreshable{await m.refresh();events=await m.events(id)}
-   .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog(op=="restart" ? "Reiniciar servidor autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Retirar infraestructura privada de este negocio revocado",isPresented:$confirmCleanup){Button("Eliminar recursos Cloudflare",role:.destructive){Task{await m.cleanupRemote(id);events=await m.events(id)}};Button("Cancelar",role:.cancel){}} message:{Text("Se retiran únicamente el túnel, las aplicaciones Access y la red registrados. No se borran pedidos ni WhatsApp del Android. Detén antes el conector de este negocio.")}
@@ -449,7 +461,7 @@ struct Detail:View {
        }.pickerStyle(.menu).disabled(!m.connected||m.editing.contains(id))
        Button{Task{await m.monitor(b,paused:!b.isPaused,interval:b.interval)}}label:{Label(b.isPaused ? "Reanudar vigilancia":"Pausar vigilancia",systemImage:b.isPaused ? "play.fill":"pause.fill")}.buttonStyle(PrimaryButton()).disabled(!m.connected||m.editing.contains(id))
        Text("Los cambios llegan en la próxima consulta del agente. Al pausar, consulta solo el control cada 5 min.").font(.caption).foregroundStyle(.secondary)
-       if let h=b.health,h.version != "0.0.4"{Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
+       if let h=b.health,!(b.isPet ? ["0.0.6-pet"]:["0.0.4","0.0.5"]).contains(h.version){Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
       }
 
  }
