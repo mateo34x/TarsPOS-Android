@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify Termux service layout
         run: |
-          node --test server/commercial/pet-test.cjs
+          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
           bash -n pet/install.sh
           bash -n pet/recover-control.sh
           node --check pet/tls.cjs
