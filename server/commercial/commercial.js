@@ -86,12 +86,10 @@ function receipt(o,copy=false,correction=false,brand=null){
   const align=n=>cmd(27,97,n);
   const wrap=(s,w)=>{let words=clean(s).split(' '),out=[],row='';for(let word of words){if(!word)continue;if(row&&row.length+word.length+1>w){out.push(row);row='';}while(word.length>w){out.push(word.slice(0,w));word=word.slice(w);}if(word)row+=(row?' ':'')+word;}if(row)out.push(row);return out.length?out:[''];};
   const field=(label,value)=>{const rows=wrap(value,41-label.length-1);line(' '+label+rows[0]);for(const r of rows.slice(1))line(' '+ ' '.repeat(label.length)+r);};
-  const amount=(label,value)=>{txt(' ');bold(true);txt(label);bold(false);line(' '+value);};
   const moneyValue=n=>'$ '+Number(n).toLocaleString('es-CO');
   const rule='-'.repeat(41);
-  const widths=[17,11,9];
-  const border=(a,b,c)=>a+widths.map(w=>'─'.repeat(w)).join(b)+c;
-  const cells=(a,b,c)=>'│'+a.padEnd(widths[0])+'│'+b.padStart(widths[1])+'│'+c.padStart(widths[2])+'│';
+  const pair=(label,value)=>{const v=clean(value),w=Math.max(1,40-v.length),rows=wrap(label,w);for(const r of rows.slice(0,-1))line(r);const last=rows[rows.length-1];line(last+' '.repeat(Math.max(1,41-last.length-v.length))+v);};
+  const emphasis=(label,value)=>{bold(true);pair(label,value);bold(false);};
   cmd(27,64,27,116,2,27,50,27,77,0);align(1);bold(true);cmd(29,33,17);
   cmd(29,33,0);
   const logo=path.join(__dirname,'pos-logo.bin');
@@ -103,50 +101,36 @@ function receipt(o,copy=false,correction=false,brand=null){
   if(/^\d{8,15}$/.test(phone||''))line('WhatsApp: '+phone);
   align(0);
   const id=String(o.id??'').replace(/\D/g,'').padStart(3,'0');
-  field('P.O.S:#',id);
   const date=new Date(o.confirmedAt??o.createdAt??Date.now());
-  const stamp=new Intl.DateTimeFormat('es-CO',{timeZone:'America/Bogota',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
-  field('Fecha: ',stamp);
-  // PAICHIN_CONTACT_V1: font B keeps recipient and phone on one line.
+  const stamp=new Intl.DateTimeFormat('es-CO',{timeZone:'America/Bogota',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
+  const pos=o.source==='pos',delivery=o.delivery==='delivery';
+  line(rule);emphasis((pos?'VENTA #':'PEDIDO #')+id,stamp);
+  line(delivery?'DOMICILIO · '+(pos?'PUNTO':'WHATSAPP'):pos?'PUNTO FISICO':'RECOGE · WHATSAPP');
+  const recipient=clean(o.recipientName||o.name||'');
   const tel=String(o.recipientPhone||'').match(/^\d{10,12}$/);
-  const recipient=clean(o.recipientName||o.name||'Consumidor Final');
-  const contact='Cliente: '+recipient+' | '+(tel?tel[0]:'Sin tel.');
-  // PAICHIN_COMPACT_V2
-  cmd(27,77,0);
-  if(contact.length<=48)line(contact);
-  else {for(const r of wrap(contact,48))line(r);}
-
-
-  line(' Productos comprados');
-  line(border('┌','┬','┐'));line(cells('Nombre','Precio','Cantidad'));line(border('├','┼','┤'));
-  const items=o.items||[];
-  items.forEach((item,index)=>{const product=PRODUCTS[item.i];const name=wrap(product.name,widths[0]);name.forEach((r,i)=>line(cells(r,i?'':moneyValue(product.price),i?'':'x '+item.q)));if(index<items.length-1)line(border('├','┼','┤'));});
-  line(border('└','┴','┘'));
-  field(o.delivery==='delivery'?'DOMICILIO: ':'RECOGE: ',o.delivery==='delivery'?o.address:(brand?.address??ADDRESS));
-  if(o.delivery==='delivery'){
-
-
-    amount('Domicilio:',moneyValue(o.deliveryFee||0));
-  }
+  if(recipient&&!/^(consumidor final|cliente)$/i.test(recipient))field('Cliente: ',recipient);
+  if(tel)field('Tel: ',tel[0]);
+  if(delivery)field('Direccion: ',o.address);
   line(rule);
-  const left=' TOTAL: '+moneyValue(total(o));
-  const right=o.payment==='mixed'?'MIXTO':o.payment==='cash'?'EFECTIVO':'TRANSFERENCIA';
-  bold(true);
-  line(right?left+' '.repeat(Math.max(1,41-left.length-right.length))+right:left);
-  bold(false);
-  if(o.payment==='cash'){
-    amount('RECIBIDO:',o.cash!=null?(o.source==='pos'?'':'Por recibir ')+moneyValue(o.cash):'Pendiente');
-    amount('CAMBIO:',o.cash!=null?moneyValue(o.cash-total(o)):'Por definir');
-
-  }else if(o.payment==='mixed'){
-    const p=split(o,total(o));
-    amount(o.verified?'TRANSFERENCIA:':'TRANSF. PENDIENTE:',moneyValue(p.transferAmount));
-    amount(o.source==='pos'||o.cashCollectedAt?'EFECTIVO:':'EFECTIVO POR COBRAR:',moneyValue(p.cashAmount));
-    if(o.source==='pos')amount('CAMBIO:',moneyValue(o.cash-p.cashAmount));
+  for(const item of o.items||[]){const product=PRODUCTS[item.i];pair(item.q+' x '+product.name,moneyValue(product.price*item.q));}
+  if(delivery)pair('Domicilio',moneyValue(o.deliveryFee||0));
+  line(rule);
+  const sum=total(o);
+  bold(true);cmd(29,33,1);pair('TOTAL',moneyValue(sum));cmd(29,33,0);bold(false);
+  const collected=pos||!!o.cashCollectedAt||(o.payment==='cash'&&o.fulfillment==='delivered');
+  const collect=(n)=>{bold(true);line(delivery?'COBRAR AL ENTREGAR':'COBRAR AL RECOGER');cmd(29,33,1);pair('EFECTIVO',moneyValue(n));cmd(29,33,0);bold(false);};
+  if(o.payment==='mixed'){
+    const p=split(o,sum);
+    bold(true);line('PAGO MIXTO');bold(false);
+    pair(o.verified?'Transferencia verificada':'Transferencia por verificar',moneyValue(p.transferAmount));
+    if(collected){pair('Efectivo aplicado',moneyValue(p.cashAmount));if(pos&&Number.isSafeInteger(o.cash)){pair('Efectivo recibido',moneyValue(o.cash));pair('Cambio',moneyValue(o.cash-p.cashAmount));}}
+    else collect(p.cashAmount);
+  }else if(o.payment==='cash'){
+    bold(true);line('PAGO EN EFECTIVO');bold(false);
+    if(collected){if(pos&&Number.isSafeInteger(o.cash)){pair('Recibido',moneyValue(o.cash));pair('Cambio',moneyValue(o.cash-sum));}else pair('Efectivo cobrado',moneyValue(sum));}
+    else{collect(Math.max(0,sum-(o.amountReceived||0)));if(Number.isSafeInteger(o.cash)&&o.cash>=sum){pair('Cliente paga con',moneyValue(o.cash));pair('Llevar cambio',moneyValue(o.cash-sum));}}
   }else{
-    amount('RECIBIDO:',o.verified?moneyValue(total(o)):'Por verificar');
-    amount('CAMBIO:',o.verified?moneyValue(0):'No aplica');
-    bold(true);for(const r of wrap(o.verified?'PAGO VERIFICADO':'COMPROBANTE RECIBIDO - PAGO POR VERIFICAR',40))line(' '+r);bold(false);
+    bold(true);line('PAGO POR TRANSFERENCIA');line(o.verified?'PAGO VERIFICADO':'PAGO POR VERIFICAR');bold(false);
   }
   line(rule);align(1);
   if(correction)line('CAMBIO DE PEDIDO - REEMPLAZA ANTERIOR');
