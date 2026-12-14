@@ -51,3 +51,6 @@ Negocios revocados visibles mediante filtro. Retirada de infraestructura requier
 
 ## Backend 0.0.13
 Retirada: admite configuración privada explícita del túnel sin el campo opcional ingress, o con lista vacía, solo si el tunnel_id coincide. Configuración ausente, ingress malformado, servicios publicados, túnel activo o dependencias siguen bloqueados. Compatible con IPA 0.0.9. Reintentar desde Central tras despliegue; prueba real pendiente.
+
+## R13 / Central iOS 0.0.10
+El instalador confirma la API local autenticada y verifica directamente la credencial de agente mediante poll controlOnly (sin publicar diagnóstico, ejecutar trabajos ni cambiar política); el servicio del agente debe arrancar según install-agent.sh. No depende de archivos de señal periódica, PID ni intervalo. Compatible con backend 0.0.13; un retry conserva negocio, sesión, permisos y claves. Central iOS conserva sesión y último estado ante cancelaciones o fallos de red, y solo muestra login ante autorización rechazada o logout explícito; marca datos no actualizados. Pendientes pruebas físicas. No se cambia WhatsApp ni se intenta eludir restricciones de vinculación.

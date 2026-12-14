@@ -44,6 +44,8 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  @Published var error=""
  @Published var busy=false
  @Published var connected=false
+ @Published var refreshWarning=""
+ private var sessionGeneration=0
  @Published var editing: Set<String> = []
  @Published var origin=UserDefaults.standard.string(forKey:"central.origin") ?? ""
  private var key=Vault.read()
@@ -55,8 +57,28 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");locallyRevoked=[];businesses=visible(result.businesses);connected=true;error=""}catch{self.error=error.localizedDescription}}
- func refresh()async {guard !busy,!key.isEmpty else{return};busy=true;defer{busy=false};do{let r:Listing=try await request("/v1/businesses");businesses=visible(r.businesses);connected=true;error=""}catch{connected=false;self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
+ func refresh()async {
+  guard !busy,!key.isEmpty,!Task.isCancelled else{return}
+  let generation=sessionGeneration
+  busy=true;defer{busy=false}
+  do{
+   let r:Listing=try await request("/v1/businesses")
+   guard generation==sessionGeneration,!Task.isCancelled else{return}
+   businesses=visible(r.businesses);connected=true;refreshWarning="";error=""
+  }catch{
+   guard generation==sessionGeneration else{return}
+   if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return}
+   if let e=error as? CentralError,case .rejected(let code)=e,[401,403].contains(code){
+    connected=false;refreshWarning="";self.error="Autorización rechazada. Verifica la clave de administrador."
+   }else{
+    // Preserve authenticated session and last known list on transient errors.
+    // Never display cached information as freshly verified.
+    refreshWarning="No se pudo actualizar. Mostrando el último estado guardado."
+    if !connected{self.error="Central no responde. Intenta actualizar."}
+   }
+  }
+ }
  func register(_ name:String)async->String?{do{let r:Activation=try await request("/v1/businesses",body:["name":name]);await refresh();return r.code}catch{self.error=error.localizedDescription;return nil}}
  func activate(_ id:String)async->String?{do{let r:Activation=try await request("/v1/businesses/"+id+"/activation",body:[:]);return r.code}catch{self.error=error.localizedDescription;return nil}}
  @discardableResult func action(_ id:String,_ op:String)async->Bool{
@@ -116,7 +138,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }catch{await refresh();self.error=error.localizedDescription}
  }
- func logout(){Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];locallyRevoked=[];connected=false}
+ func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];locallyRevoked=[];connected=false}
 }
 
 enum Brand {
@@ -167,10 +189,11 @@ struct Root:View {
       if m.connected{Button{m.logout()}label:{Image(systemName:"rectangle.portrait.and.arrow.right").padding(10)}.accessibilityLabel("Cerrar sesión")}
      }
      HStack{
-      Circle().fill(m.connected ? Color.green:Color.orange).frame(width:8,height:8)
-      Text(m.connected ? "Central conectada":"Sin conexión").font(.subheadline.weight(.medium))
+      Circle().fill(m.connected && m.refreshWarning.isEmpty ? Color.green:Color.orange).frame(width:8,height:8)
+      Text(m.connected ? (m.refreshWarning.isEmpty ? "Central conectada":"Último estado guardado"):"Sin conexión").font(.subheadline.weight(.medium))
       Spacer();if m.busy{ProgressView()}
      }.padding(.horizontal,4)
+     if !m.refreshWarning.isEmpty{Panel{Label(m.refreshWarning,systemImage:"clock.arrow.circlepath").foregroundStyle(.orange)}}
      if !m.error.isEmpty{Panel{Label(m.error,systemImage:"exclamationmark.circle").foregroundStyle(.orange)}}
      if !m.connected{
       Panel{
@@ -220,7 +243,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.9").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.10").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
