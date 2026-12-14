@@ -54,3 +54,31 @@ test('per-business policy, pause suppresses diagnostics and queued restart, resu
  now+=1000;r=req('/v1/agent/poll',agent,{api:true,remoteRestart:true});assert.equal(r.data.reported,true);assert.equal(r.data.nextPollSeconds,120);
  assert.equal(req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0].online,true);
 });
+
+test('POS event updates diagnostic independently of signal and jobs; authorization and pause preserved',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);
+ let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const b=req('/v1/businesses',adminHash,{name:'POS'},{newHash:code,newToken:code}).data.business;
+ req('/v1/enroll',null,{}, {codeHash:code,newHash:key,newToken:key});
+ const list=()=>req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0];
+ assert.equal(req('/v1/agent/poll',key,{server:'running',api:true,remoteRestart:true}).data.healthEvents,true);
+ const seen=list().lastSeen;
+ const op='/v1/businesses/'+b.id;
+ assert.equal(req(op+'/restart',adminHash).status,202);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped',api:false}).status,200);
+ assert.equal(db.jobs[0].state,'queued');
+ assert.equal(list().health.server,'stopped');assert.equal(list().health.api,false);assert.equal(list().lastSeen,seen);assert.equal(list().healthAt,now);assert.equal(list().online,true);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true}).status,429);
+ now+=6000;
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',api:true}).status,409);
+ assert.equal(req('/v1/agent/health','f'.repeat(64),{product:'pos',server:'running'}).status,401);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',api:true,remoteRestart:true}).status,200);
+ assert.equal(list().health.api,true);
+ now=seen+134999;assert.equal(list().online,true);now++;assert.equal(list().online,false);
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).status,409);
+ req(op+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).data.reported,false);
+ assert.equal(list().health.server,'running');
+});
