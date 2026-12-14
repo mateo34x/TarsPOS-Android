@@ -33,6 +33,9 @@ JS
  cp "$repo/server/installer/"{runtime.cjs,config.cjs,control.cjs} "$stage/"
  cp "$repo/server/installer/runtime-deps/"{package.json,package-lock.json} "$stage/"
  cp "$here/tls.cjs" "$stage/pet-tls.cjs"
+ mkdir -m 700 "$stage/central"
+ cp "$here/"{central-setup.sh,central-agent.mjs,central-check.mjs} "$stage/central/"
+ cp "$repo/server/installer/supervisor-ready.sh" "$stage/central/"
  touch "$stage/pet-mode"
  node - "$stage" "$business" "$address" <<'JS'
  const [root,name,address]=process.argv.slice(2);require(root+'/config.cjs').create(root,{name,address,phone:''});
@@ -106,4 +109,4 @@ if [[ "$lan" == s || "$lan" == S ]];then
  printf 'Huella SHA-256: ';openssl x509 -in "$root/tls/cert.pem" -outform DER | sha256sum | cut -d' ' -f1
 fi
 echo 'TARS Pet listo para pruebas locales. Bot desactivado inicialmente. Vincula una cuenta distinta del POS desde Control del servidor.'
-echo 'No hay acceso por Internet ni vinculación Central en esta versión.'
+echo 'Central: vinculación disponible desde el controlador compatible; acceso remoto aún requiere validación.'
