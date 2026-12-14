@@ -187,7 +187,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.6").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.7").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -279,6 +279,14 @@ struct Detail:View {
  @State private var remoteEmail=""
  @State private var confirmRemote=false
  @State private var confirmDisable=false
+ private var normalizedIP:String{remoteIP.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")}
+ private var validPrivateIP:Bool{
+  let parts=normalizedIP.split(separator:".",omittingEmptySubsequences:false)
+  guard parts.count==4 else{return false}
+  let octets=parts.compactMap{Int($0)}
+  guard octets.count==4,octets.allSatisfy({(0...255).contains($0)}),zip(parts,octets).allSatisfy({String($0.0)==String($0.1)}),octets[3] != 0,octets[3] != 255 else{return false}
+  return octets[0]==10 || (octets[0]==172 && (16...31).contains(octets[1])) || (octets[0]==192 && octets[1]==168)
+ }
  var body:some View{
   ScrollView{
    if let b=m.businesses.first(where:{$0.id==id}){
@@ -313,9 +321,19 @@ struct Detail:View {
         if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(m.editing.contains(id))}
         if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(m.editing.contains(id))}
        }else{
-        TextField("IP Wi-Fi del Android",text:$remoteIP).keyboardType(.decimalPad).padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
+        Text("IP privada Wi-Fi").font(.subheadline.weight(.semibold))
+        TextField("192.168.1.2",text:$remoteIP)
+         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+         .font(.system(.body,design:.monospaced)).padding(14)
+         .background(Brand.bg,in:RoundedRectangle(cornerRadius:14))
+         .onChange(of:remoteIP){value in
+          let normalized=value.replacingOccurrences(of:",",with:".")
+          if normalized != value{remoteIP=normalized}
+         }
+         .accessibilityLabel("IP privada Wi-Fi del Android")
+        if !remoteIP.isEmpty && !validPrivateIP{Text("Introduce una IPv4 privada completa, por ejemplo 192.168.1.2.").font(.caption).foregroundStyle(.orange)}
         TextField("Correo del propietario",text:$remoteEmail).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
-        Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||remoteIP.isEmpty||remoteEmail.isEmpty)
+        Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(m.editing.contains(id)||!validPrivateIP||remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
        }
        if m.editing.contains(id){ProgressView()}
        Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)
@@ -339,7 +357,7 @@ struct Detail:View {
    .task{events=await m.events(id)}
    .refreshable{await m.refresh();events=await m.events(id)}
    .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
-   .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:remoteIP.trimmingCharacters(in:.whitespacesAndNewlines),email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .sheet(isPresented:$show){CodeView(code:code)}
  }
