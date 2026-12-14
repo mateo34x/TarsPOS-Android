@@ -16,7 +16,7 @@ func money(_ n: Int) -> String {
     let f = NumberFormatter(); f.locale = Locale(identifier: "es_CO"); f.numberStyle = .decimal
     return "$" + (f.string(from: NSNumber(value:n)) ?? String(n))
 }
-struct APIError: LocalizedError { let message: String; var errorDescription: String? { message } }
+struct APIError: LocalizedError { let message: String; var status: Int? = nil; var errorDescription: String? { message } }
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private let pinned:AccessProfile?
     init(pinned:AccessProfile?=nil){self.pinned=pinned;super.init()}
@@ -353,7 +353,7 @@ enum Vault {
             throw APIError(message:reason)
         }
         guard data.count<=5*1024*1024,let result=try JSONSerialization.jsonObject(with:data) as? JSON else {throw APIError(message:"Respuesta inválida")}
-        guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"))}
+        guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"),status:response.statusCode)}
         return result
     }
     func streamInbox() async {
@@ -468,6 +468,12 @@ enum Vault {
     @discardableResult func send(_ path:String,_ body:JSON) async -> Bool {
         guard connected,!busy else{return false};busy=true
         do {let result=try await request(path,body);notice=result.str("message","Guardado");busy=false;await refresh();return true}
-        catch {notice=error.localizedDescription+" · Comprueba el estado antes de repetir.";busy=false;return false}
+        catch {
+            if path == "action", body.str("action") == "create", let record=pendingSale, record.request?.str("requestId") == body.str("requestId"), let apiError=error as? APIError, apiError.status == 409, apiError.message == "Método inválido" {
+                do {try PendingSale.clear();pendingSale=nil;notice="El servidor rechazó el método de pago. Actualiza el servidor antes de registrar una nueva venta."}
+                catch {notice="No se pudo limpiar la recuperación local. Revisa el historial."}
+            } else {notice=error.localizedDescription+" · Comprueba el estado antes de repetir."}
+            busy=false;return false
+        }
     }
 }
