@@ -6,7 +6,7 @@ const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
-const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:productOf(b)==='pos'});
+const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:true});
 export const productOf=b=>b.product??'pos';
 export const productIdOK=v=>typeof v==='string'&&/^[a-z][a-z0-9]{1,15}$/.test(v);
 export const productsOf=db=>[{id:'pos',name:'TARS POS',port:8766},{id:'pet',name:'TARS PET',port:8866},...(db.products||[])];
@@ -43,7 +43,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
   return response(200,{job:j?{id:j.id,action:'restart'}:null,...policy(agent),reported:true},true);
  }
  if(route==='/v1/agent/health'&&method==='POST'&&agent){
-  if(productOf(agent)!=='pos'||body.product!=='pos')return fail(409,'Agente incompatible');
+  if(body.product!==productOf(agent))return fail(409,'Agente incompatible');
   if(agent.paused===true)return response(200,{...policy(agent),reported:false});
   if(!online(agent))return response(409,{error:'Se requiere señal periódica vigente'});
   const next=health(body);
