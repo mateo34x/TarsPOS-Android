@@ -19,6 +19,8 @@ jobs:
           node --check pet/central-agent.mjs
           node --check pet/central-check.mjs
           bash -n pet/central-setup.sh
+          bash -n pet/remote-setup.sh
+          node --check pet/fetch-tunnel.mjs
           bash -n central/install-agent.sh
           node --test central/cloudflare/core-test.mjs central/agent-ready-test.mjs central/cloudflare/provision-test.mjs central/cloudflare/cleanup-test.mjs
   ios:

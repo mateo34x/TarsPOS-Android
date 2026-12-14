@@ -20,7 +20,7 @@ struct Business: Codable,Identifiable { let id:String; let name:String; let onli
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? "En línea" : "Sin señal" }
  var statusColor:Color { revoked ? .red : isPaused ? .orange : online ? .green : .secondary }
 }
-struct Listing: Codable { let businesses:[Business]; let products:[String]? }
+struct Listing: Codable { let businesses:[Business]; let products:[String]?; let petRemoteReady:Bool? }
 struct Activation: Codable { let code:String }
 struct AuditEvent: Codable { let business:String; let event:String; let at:Double }
 struct Events: Codable { let events:[AuditEvent] }
@@ -42,6 +42,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
 @MainActor final class Model:ObservableObject {
  @Published var businesses:[Business]=[]
  @Published private(set) var supportsPet=false
+ @Published private(set) var petRemoteReady=false
  private var locallyRevoked:Set<String> = []
  private func visible(_ rows:[Business])->[Business]{rows.filter{!locallyRevoked.contains($0.id) || $0.revoked}}
  @Published var error=""
@@ -60,7 +61,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
  func refresh()async {
   guard !busy,!key.isEmpty,!Task.isCancelled else{return}
   let generation=sessionGeneration
@@ -68,7 +69,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   do{
    let r:Listing=try await request("/v1/businesses")
    guard generation==sessionGeneration,!Task.isCancelled else{return}
-   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;connected=true;refreshWarning="";error=""
+   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;petRemoteReady=r.petRemoteReady==true;connected=true;refreshWarning="";error=""
   }catch{
    guard generation==sessionGeneration else{return}
    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return}
@@ -155,7 +156,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }catch{await refresh();self.error=error.localizedDescription}
  }
- func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];supportsPet=false;locallyRevoked=[];connected=false}
+ func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];supportsPet=false;petRemoteReady=false;locallyRevoked=[];connected=false}
 }
 
 enum Brand {
@@ -262,7 +263,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.12").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.13").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -383,9 +384,9 @@ struct Detail:View {
      if !b.revoked{monitorPanel(b)}
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
-      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);if !b.isPet{statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
+      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if !b.isPet{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{if b.isPet{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; la agenda sigue en el servidor local.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if !b.isPet{cleanupPanel(b)}
+     if !b.revoked{if b.isPet && !m.petRemoteReady && b.remote == nil{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el proveedor aún no habilitó el acceso privado Pet.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
@@ -467,7 +468,7 @@ struct Detail:View {
  }
  private func privateAccessPanel(_ b:Business)->some View{
   Panel{
-   Text("Acceso privado").font(.headline)
+   Text("Acceso privado · "+(b.isPet ? "8866":"8766")).font(.headline)
    if let r=b.remote{existingRemote(r)}else{remoteForm}
        if m.editing.contains(id){ProgressView()}
        Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)

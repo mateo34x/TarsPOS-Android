@@ -23,5 +23,7 @@ jobs:
           node --check pet/central-agent.mjs
           node --check pet/central-check.mjs
           bash -n pet/central-setup.sh
+          bash -n pet/remote-setup.sh
+          node --check pet/fetch-tunnel.mjs
           bash -n central/install-agent.sh
           bash -n server/installer/setup-all.sh

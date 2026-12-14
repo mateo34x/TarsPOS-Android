@@ -59,15 +59,16 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  async function cloudflareEdge(connector){
   if(connector!=='running')return 'unavailable';
   try{
-   const launcher=fs.readFileSync(path.join(svdir,'tars-private-tunnel','run'),'utf8');
-   if(!launcher.includes('--metrics 127.0.0.1:20246 '))return 'unknown';
-   const r=await fetch('http://127.0.0.1:20246/ready',{redirect:'error',signal:AbortSignal.timeout(1200)});
+   const launcher=fs.readFileSync(path.join(svdir,petMode?'tars-pet-tunnel':'tars-private-tunnel','run'),'utf8');
+   const metricsPort=petMode?20256:20246;
+   if(!launcher.includes('--metrics 127.0.0.1:'+metricsPort+' '))return 'unknown';
+   const r=await fetch('http://127.0.0.1:'+metricsPort+'/ready',{redirect:'error',signal:AbortSignal.timeout(1200)});
    return r.ok?'connected':r.status===503?'disconnected':'unknown';
   }catch{return 'unknown';}
  }
  async function status(authorization){
   const [serverState,tunnel,tls,usb]=await Promise.all([
-   serviceState(svc),petMode?'not_configured':serviceState('tars-private-tunnel'),serviceState(petMode?'tars-pet-tls':'tars-private-tls'),petMode?{detected:false,driver:false,permission:'unknown'}:checkUsb()
+   serviceState(svc),serviceState(petMode?'tars-pet-tunnel':'tars-private-tunnel'),serviceState(petMode?'tars-pet-tls':'tars-private-tls'),petMode?{detected:false,driver:false,permission:'unknown'}:checkUsb()
   ]);
   const running=serverState==='running';
   const [h,edge]=await Promise.all([running?apiHealth(authorization):null,cloudflareEdge(tunnel)]);
