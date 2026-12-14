@@ -25,6 +25,7 @@ struct Activation: Codable { let code:String }
 struct AuditEvent: Codable { let business:String; let event:String; let at:Double }
 struct Events: Codable { let events:[AuditEvent] }
 struct Empty: Codable {}
+struct PublicHealth: Codable { let service:String; let version:String; let configured:Bool }
 struct MonitorResponse: Codable { let business:Business }
 enum CentralError: LocalizedError {
  case invalid, rejected(Int)
@@ -49,11 +50,53 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  @Published var busy=false
  @Published var connected=false
  @Published var refreshWarning=""
+ @Published private(set) var lastVerified:Date?
+ @Published private(set) var probeResult=""
+ @Published private(set) var probing=false
+ var snapshotFresh:Bool{connected && refreshWarning.isEmpty && lastVerified != nil}
+ func status(_ b:Business)->String{!snapshotFresh && !b.revoked ? "Estado sin verificar" : b.status}
+ func statusColor(_ b:Business)->Color{!snapshotFresh && !b.revoked ? .orange : b.statusColor}
  private var sessionGeneration=0
  @Published var editing: Set<String> = []
  @Published var origin=UserDefaults.standard.string(forKey:"central.origin") ?? ""
  private var key=Vault.read()
- private let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+ private let session:URLSession = {
+  let c=URLSessionConfiguration.ephemeral
+  c.urlCache=nil;c.requestCachePolicy = .reloadIgnoringLocalCacheData
+  return URLSession(configuration:c,delegate:NoRedirect(),delegateQueue:nil)
+ }()
+ private func networkReason(_ error:Error)->String{
+  if let e=error as? CentralError,case .rejected(let code)=e{return "HTTP "+String(code)}
+  if let e=error as? URLError{
+   switch e.code{
+    case .cannotFindHost,.dnsLookupFailed:return "DNS: no se pudo resolver el servidor"
+    case .timedOut:return "Tiempo de espera agotado"
+    case .notConnectedToInternet,.networkConnectionLost:return "Conexión de red interrumpida"
+    case .cannotConnectToHost:return "No se pudo abrir conexión al servidor"
+    case .secureConnectionFailed,.serverCertificateUntrusted,.serverCertificateHasBadDate,.serverCertificateHasUnknownRoot,.serverCertificateNotYetValid:return "Error TLS o certificado"
+    default:return "Error de red ("+String(e.errorCode)+")"
+   }
+  }
+  return "Respuesta incompatible o inválida"
+ }
+ func probeCentral()async{
+  guard !probing,!origin.isEmpty else{return}
+  let generation=sessionGeneration
+  probing=true;defer{probing=false}
+  do{
+   var r=URLRequest(url:try endpoint(origin,"/health"));r.timeoutInterval=10;r.cachePolicy = .reloadIgnoringLocalCacheData
+   let (data,response)=try await session.data(for:r)
+   guard let http=response as? HTTPURLResponse else{throw CentralError.invalid}
+   guard (200...299).contains(http.statusCode) else{throw CentralError.rejected(http.statusCode)}
+   let health=try JSONDecoder().decode(PublicHealth.self,from:data)
+   guard health.service=="TARS Central" else{throw CentralError.invalid}
+   guard generation==sessionGeneration,!Task.isCancelled else{return}
+   probeResult=health.configured ? "Worker accesible · "+health.version : "Worker accesible, sin configurar"
+  }catch{
+   guard generation==sessionGeneration,!Task.isCancelled else{return}
+   probeResult=networkReason(error)
+  }
+ }
  func endpoint(_ base:String,_ route:String)throws->URL { guard let c=URLComponents(string:base),c.scheme=="https",c.host != nil,c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,["","/"].contains(c.path),let u=URL(string:base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+route) else{throw CentralError.invalid};return u }
  func request<T:Decodable>(_ route:String,body:[String:String]?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
   let k=secret ?? key;guard k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
@@ -61,7 +104,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
- func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
+ func connect(_ candidate:String,_ secret:String)async {guard !busy else{return};busy=true;defer{busy=false};do{let result:Listing=try await request("/v1/businesses",using:secret,base:candidate);try Vault.save(secret);key=secret;origin=candidate;UserDefaults.standard.set(candidate,forKey:"central.origin");sessionGeneration+=1;locallyRevoked=[];businesses=visible(result.businesses);supportsPet=result.products?.contains("pet")==true;petRemoteReady=result.petRemoteReady==true;connected=true;lastVerified=Date();probeResult="";refreshWarning="";error=""}catch{self.error=error.localizedDescription}}
  func refresh()async {
   guard !busy,!key.isEmpty,!Task.isCancelled else{return}
   let generation=sessionGeneration
@@ -69,7 +112,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   do{
    let r:Listing=try await request("/v1/businesses")
    guard generation==sessionGeneration,!Task.isCancelled else{return}
-   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;petRemoteReady=r.petRemoteReady==true;connected=true;refreshWarning="";error=""
+   businesses=visible(r.businesses);supportsPet=r.products?.contains("pet")==true;petRemoteReady=r.petRemoteReady==true;connected=true;lastVerified=Date();refreshWarning="";error=""
   }catch{
    guard generation==sessionGeneration else{return}
    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{return}
@@ -78,7 +121,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }else{
     // Preserve authenticated session and last known list on transient errors.
     // Never display cached information as freshly verified.
-    refreshWarning="No se pudo actualizar. Mostrando el último estado guardado."
+    refreshWarning="Consulta a Central fallida: "+networkReason(error)+". Los estados no están verificados."
     if !connected{self.error="Central no responde. Intenta actualizar."}
    }
   }
@@ -156,7 +199,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    }
   }catch{await refresh();self.error=error.localizedDescription}
  }
- func logout(){sessionGeneration+=1;refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];supportsPet=false;petRemoteReady=false;locallyRevoked=[];connected=false}
+ func logout(){sessionGeneration+=1;lastVerified=nil;probeResult="";refreshWarning="";error="";Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];supportsPet=false;petRemoteReady=false;locallyRevoked=[];connected=false}
 }
 
 enum Brand {
@@ -214,6 +257,13 @@ struct Root:View {
      }.padding(.horizontal,4)
      if !m.refreshWarning.isEmpty{Panel{Label(m.refreshWarning,systemImage:"clock.arrow.circlepath").foregroundStyle(.orange)}}
      if !m.error.isEmpty{Panel{Label(m.error,systemImage:"exclamationmark.circle").foregroundStyle(.orange)}}
+     if !m.origin.isEmpty{Panel{
+      Text("Diagnóstico de conexión").font(.headline)
+      Text("Worker público · independiente del túnel privado POS/Pet.").font(.caption).foregroundStyle(.secondary)
+      if let verified=m.lastVerified{HStack{Text("Última consulta válida");Spacer();Text(verified,style:.relative)}.font(.caption)}
+      if !m.probeResult.isEmpty{Text(m.probeResult).font(.caption).textSelection(.enabled)}
+      Button{Task{await m.probeCentral();await m.refresh()}}label:{Label(m.probing ? "Comprobando…" : "Comprobar conexión",systemImage:"network")}.disabled(m.probing || m.busy)
+     }}
      if !m.connected{
       Panel{
        Text("Conectar administrador").font(.title3.bold())
@@ -224,12 +274,13 @@ struct Root:View {
      }else{
       Panel{
        Text("Centro de operaciones").font(.headline)
-       HStack(alignment:.top,spacing:10){
+       if m.snapshotFresh{HStack(alignment:.top,spacing:10){
         metric("Negocios",m.businesses.filter{!$0.revoked}.count,.white)
         metric("En línea",m.businesses.filter{$0.online && !$0.isPaused}.count,.green)
         metric("En pausa",m.businesses.filter{$0.isPaused && !$0.revoked}.count,.orange)
        }
        Text("\(m.businesses.filter{$0.enrolled && !$0.online && !$0.isPaused && !$0.revoked}.count) sin señal").font(.caption).foregroundStyle(.secondary)
+       }else{Text("No se puede confirmar el estado actual de los negocios.").font(.caption).foregroundStyle(.orange)}
        Button{register=true}label:{Label("Registrar negocio",systemImage:"plus")}.buttonStyle(PrimaryButton())
       }
       Panel{
@@ -247,7 +298,7 @@ struct Root:View {
         NavigationLink{Detail(id:b.id)}label:{
          HStack(spacing:12){
           Image(systemName:b.isPet ? "pawprint.fill":"storefront").font(.title3).foregroundStyle(Brand.accent).frame(width:44,height:44).background(Brand.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
-          VStack(alignment:.leading,spacing:4){Text(b.name).font(.headline).foregroundStyle(.white);Text(b.productLabel).font(.caption).foregroundStyle(Brand.accent);Text(b.status).font(.caption.weight(.medium)).foregroundStyle(b.statusColor)}
+          VStack(alignment:.leading,spacing:4){Text(b.name).font(.headline).foregroundStyle(.white);Text(b.productLabel).font(.caption).foregroundStyle(Brand.accent);Text(m.status(b)).font(.caption.weight(.medium)).foregroundStyle(m.statusColor(b))}
           Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
          }
         }.buttonStyle(.plain)
@@ -263,10 +314,11 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.13").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.14").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
+    .onChange(of:phase){value in if value == .active{Task{await m.refresh()}}}
     .task{host=m.origin;await m.refresh();while !Task.isCancelled{try? await Task.sleep(nanoseconds:30_000_000_000);if !Task.isCancelled && phase == .active{await m.refresh()}}}
     .sheet(isPresented:$register){RegisterBusinessView().environmentObject(m)}
   }
@@ -376,8 +428,9 @@ struct Detail:View {
    if let b=m.businesses.first(where:{$0.id==id}){
     VStack(alignment:.leading,spacing:16){
      Panel{
-      HStack{Text(b.name).font(.title2.bold());Spacer();Text(b.status).font(.caption.weight(.semibold)).foregroundStyle(b.statusColor)}
+      HStack{Text(b.name).font(.title2.bold());Spacer();Text(m.status(b)).font(.caption.weight(.semibold)).foregroundStyle(m.statusColor(b))}
       Label(b.productLabel,systemImage:b.isPet ? "pawprint.fill":"storefront").font(.subheadline).foregroundStyle(Brand.accent)
+      if !m.snapshotFresh{Text("Datos anteriores: no confirman el estado actual del negocio.").font(.caption).foregroundStyle(.orange)}
       if let seen=b.lastSeen{HStack{Text("Última señal").foregroundStyle(.secondary);Spacer();Text(Date(timeIntervalSince1970:seen/1000),style:.relative)}.font(.subheadline)}
       if b.isPaused{Text("Último diagnóstico guardado. El POS sigue operativo localmente.").font(.caption).foregroundStyle(.orange)}
      }
@@ -389,7 +442,7 @@ struct Detail:View {
      if !b.revoked{if b.isPet && !m.petRemoteReady && b.remote == nil{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el proveedor aún no habilitó el acceso privado Pet.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
-      Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
+      Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.snapshotFresh || !b.online || b.isPaused || b.health?.remoteRestart != true)
       if !b.enrolled && !b.revoked{
        Button{
         guard !generatingActivation else{return}
