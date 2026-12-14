@@ -37,7 +37,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 enum Vault {
-    static func query(_ remote:Bool) -> [String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.tars.pos.ios",kSecAttrAccount as String:remote ? "pilot" : "api"] }
+    static func query(_ remote:Bool) -> [String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.tars.pet.ios",kSecAttrAccount as String:remote ? "pilot" : "api"] }
     static func load(remote:Bool) -> String {
         var q = query(remote); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?; guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let data=result as? Data else {return ""}
@@ -52,7 +52,7 @@ enum Vault {
         guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else {throw APIError(message:"No se pudo guardar la clave")}
     }
     static func clear(remote:Bool) {SecItemDelete(query(remote) as CFDictionary)}
-    private static var accessQuery:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.tars.pos.ios",kSecAttrAccount as String:"commercial-access-v1"]}
+    private static var accessQuery:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.tars.pet.ios",kSecAttrAccount as String:"commercial-access-v1"]}
     static func loadAccess(_ host:String)->AccessProfile?{
         var q=accessQuery;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne
         var result:CFTypeRef?
@@ -425,7 +425,7 @@ enum Vault {
             do {
                 let d=try await request("dashboard",nil,[.init(name:"filter",value:f),.init(name:"view",value:"history"),.init(name:"limit",value:"50")])
                 let deployment = remote ? "isolated-demo" : "commercial"
-                guard d.str("deployment") == deployment, d["test"] is Bool, d.flag("test") == (mode=="test") else {
+                guard d.flag("petAvailable"), d.str("deployment") == deployment, d["test"] is Bool, d.flag("test") == (mode=="test") else {
                     throw APIError(message:"Identidad del servidor o entorno incorrecto")
                 }
                 guard g==generation,!busy else{return}

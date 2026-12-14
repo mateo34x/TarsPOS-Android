@@ -14,18 +14,14 @@ struct Root: View {
     @State private var tab=0
     var body: some View {
         TabView(selection:$tab) {
-            NavigationStack {Home(tab:$tab)}.tabItem{Label("Inicio",systemImage:"house")}.tag(0)
-            NavigationStack {Orders()}.tabItem{Label("Pedidos",systemImage:"list.clipboard")}.tag(1)
-            NavigationStack {Inbox()}.tabItem{Label("Inbox",systemImage:"bubble.left.and.bubble.right")}.tag(2)
-            NavigationStack {Cashier()}.tabItem{Label("Caja",systemImage:"cart")}.tag(3)
+            NavigationStack {PetAgendaView()}.tabItem{Label("Agenda",systemImage:"calendar")}.tag(0)
             NavigationStack {Settings()}.tabItem{Label("Ajustes",systemImage:"gearshape")}.tag(4)
         }
         .tint(TarsTheme.accent)
         .preferredColorScheme(.dark)
         .toolbarBackground(TarsTheme.surface,for:.tabBar)
         .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)"){if phase == .active{await pos.poll()}}
-        .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)-\(pos.mode)"){if phase == .active{await pos.streamInbox()}}
-        .alert("TARS POS",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
+        .alert("TARS Pet",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
     }
 }
 
@@ -793,11 +789,9 @@ struct Settings:View{
     @State private var tunnelStatus=""
     @State private var probing=false
     var body:some View{Form{
-        if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
             if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
-            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Configuración del negocio"){BusinessSettingsView()}}
-            NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
+            Text("Laboratorio TARS Pet. No instalar sobre un negocio POS. Despliegue independiente pendiente.").font(.footnote)
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
         Section("TARS AutoConnect / servidor privado"){
@@ -826,16 +820,6 @@ struct Settings:View{
             Button("Desconectar",role:.destructive){pos.disconnect()}.disabled(pos.busy)
         }
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if pos.commercialAvailable || pos.mode=="real"{Text("Real").tag("real")}}.disabled(pos.busy)}
-        if pos.mode=="real"&&pos.connected{
-            Section("Negocio"){let service=pos.dashboard.obj("businessService");ConfirmAction(title:pos.dashboard.flag("enabled") ? "Desactivar bot":"Activar bot",path:"action",payload:["action":"enabled","value":!pos.dashboard.flag("enabled")]);TextField("Mensaje de cierre",text:$closing,axis:.vertical);ConfirmAction(title:service.flag("open") ? "Cerrar negocio":"Abrir negocio",path:"action",payload:["action":"businessService","open":!service.flag("open"),"message":closing.isEmpty ? service.str("message"):closing]);ConfirmAction(title:"Domicilios automáticos",path:"action",payload:["action":"mode","value":"auto"]);ConfirmAction(title:"Domicilios manuales",path:"action",payload:["action":"mode","value":"manual"])}
-            NavigationLink("Personal y cargos"){StaffSettings()}
-            if pos.dashboard["catalogRevision"] == nil{NavigationLink("Menú y datos de transferencia"){MenuSettings()}}
-            NavigationLink("Aviso de emergencia"){EmergencySettings()}
-        }
-        Section("Notificaciones"){
-            Toggle("Avisos con TARS POS abierto",isOn:Binding(get:{pos.alertsEnabled},set:{value in Task{await pos.setAlerts(value)}}))
-            Text("Avisos genéricos en modo Real. Con la app suspendida, usa el aviso de emergencia de WhatsApp autorizado.").font(.footnote)
-        }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "Cloudflare Private: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
     }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}

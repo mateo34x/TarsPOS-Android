@@ -10,6 +10,7 @@ name=tars-installer-pos
 state="$HOME/.tars-services"
 export SVDIR="$svc"
 cmd="${1:-all}"
+if [[ "$cmd" == all || "$cmd" == prepare || "$cmd" == upgrade ]];then echo "TARS Pet Lab: instalación de producción bloqueada; no modificar el POS existente." >&2; exit 1;fi
 fail(){ echo "$*" >&2; exit 1; }
 need(){ for t in "$@"; do command -v "$t" >/dev/null || fail "Falta $t; instala los paquetes de la guía."; done; }
 guard(){ [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$svc/tars-commercial" && ! -L "$svc/tars-commercial" ]] || fail 'Detecté la instalación anterior. Usa un Android nuevo; no se sobrescribe.'; }

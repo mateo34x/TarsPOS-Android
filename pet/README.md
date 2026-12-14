@@ -3,3 +3,5 @@ Rama pet-v001 a partir de R15. No instalar sobre el Android POS actual ni ejecut
 Pruebas: node --test server/commercial/pet-test.cjs
 Prueba API local: node pet/lab.cjs
 Siguientes fases: instalador y servicios propios, prueba real de WhatsApp, gestión de capacidad múltiple, retención/eliminación de fotos y datos, validación de identidad de clientes, pruebas de reinicio y fallos en dispositivos, Central y acceso remoto.
+
+Apps de laboratorio con IDs propios com.tars.pet y com.tars.pet.ios. Pantalla de agenda por día/estado, detalle, foto, cotización, cancelación, progreso del servicio y ajustes de horario/bot. El instalador POS heredado no permite prepare/all/upgrade en esta rama. Las aplicaciones rechazan dashboards sin petAvailable. No hay despliegue comercial ni integración Central nueva aún.

@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [installer-v100, installer-remote-onboarding, central-cloud-free]
+    branches: [pet-v001]
   workflow_dispatch:
 jobs:
   apk:
@@ -12,6 +12,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix server && npm test --prefix server
+      - run: node --test server/commercial/pet-test.cjs
       - name: Verify fresh installer
         run: |
           bash -n server/installer/install.sh
@@ -54,12 +55,12 @@ jobs:
           expected_code="$(sed -n 's/.*versionCode \([0-9]*\);.*/\1/p' app/build.gradle)"
           expected_name="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
           test -n "$expected_code" && test -n "$expected_name"
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='$expected_code' versionName='$expected_name'"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pet' versionCode='$expected_code' versionName='$expected_name'"
           "$tools/apksigner" verify --print-certs "$apk"
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: TARS-POS-Android-v100-${{ github.sha }}
+          name: TARS-Pet-Android-${{ github.sha }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/SHA256SUMS
