@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cleanupStep,validateCleanup} from './cleanup.mjs';
+import {cleanupStep,validateCleanup,verifyPrivateTunnelConfig} from './cleanup.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 function fixture(){
  const b={id:id(1),revoked:true,remote:{state:'disabled',networkName:'tars-pos-'+id(1),ip:'192.168.1.2',tunnelId:id(2),networkId:id(3),vnetId:id(3),allowId:id(4),denyId:id(5),routeId:id(6)}};
@@ -8,7 +8,7 @@ function fixture(){
  const state={routes:[],tunnels:[{id:r.tunnelId,name:r.networkName,config_src:'cloudflare',status:'down'}],networks:[{id:r.vnetId,name:r.networkName,is_default_network:false}],apps:[true,false].map(a=>({id:a?r.allowId:r.denyId,name:r.networkName+(a?'-pos':'-deny'),type:'self_hosted',destinations:[{type:'private',cidr:r.ip+'/32',vnet_id:r.vnetId,...(a?{port_range:'8766',l4_protocol:'tcp'}:{})}]})),config:{ingress:[{service:'http_status:404'}]}};
  const deletes=[];
  const api=async(m,p)=>{
-  if(p.endsWith('/configurations'))return {config:state.config};
+  if(p.endsWith('/configurations'))return {tunnel_id:r.tunnelId,source:'cloudflare',config:state.config};
   const group=p.startsWith('/teamnet/routes')?'routes':p.startsWith('/teamnet/virtual_networks')?'networks':p.startsWith('/access/apps')?'apps':'tunnels';
   if(m==='GET')return {result:state[group],info:{page:1,total_count:state[group].length}};
   if(m==='DELETE'){deletes.push(p);state[group]=state[group].filter(x=>x.id!==p.split('/').at(-1));return {};}
@@ -36,4 +36,16 @@ test('no deletion of active, modified, shared or non-revoked infrastructure',asy
 test('retry reconciles already absent tunnel and incomplete list blocks deletion',async()=>{
  const f=fixture();f.state.tunnels=[];assert.deepEqual(await cleanupStep(f.b,[f.b],f.api),['tunnel']);assert.equal(f.deletes.length,0);
  await assert.rejects(cleanupStep(f.b,[f.b],async(m,p)=>p.startsWith('/teamnet/routes')?{result:[],info:{page:1,total_count:3}}:f.api(m,p)),/lista completa/);
+});
+
+test('Cloudflare private-only explicit config without optional ingress is safe',async()=>{
+ for(const config of [{},{'warp-routing':{enabled:true}},{ingress:[]}]){
+  const f=fixture();f.state.config=config;
+  assert.deepEqual(await cleanupStep(f.b,[f.b],f.api),['tunnel']);
+  assert.equal(f.deletes.length,1);
+ }
+});
+test('missing or malformed configuration and public service remain blocked',()=>{
+ const i=id(2);
+ for(const c of [null,{}, {tunnel_id:i},{tunnel_id:id(3),config:{}},{tunnel_id:i,source:'local',config:{}},{tunnel_id:i,config:[]},{tunnel_id:i,config:{ingress:null}},{tunnel_id:i,config:{ingress:{}}},{tunnel_id:i,config:{ingress:[null]}},{tunnel_id:i,config:{ingress:[{hostname:'example.com',service:'http_status:404'}]}},{tunnel_id:i,config:{ingress:[{service:'http://localhost:8766'}]}}])assert.throws(()=>verifyPrivateTunnelConfig(c,i));
 });

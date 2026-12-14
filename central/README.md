@@ -48,3 +48,6 @@ El mismo comando de la APK instala las siete etapas. La comprobación del agente
 
 ## Central iOS 0.0.9 / backend 0.0.12
 Negocios revocados visibles mediante filtro. Retirada de infraestructura requiere revocación y ruta deshabilitada, confirmación del ID, IDs exclusivos y listas completas de Cloudflare. Comprueba ausencia de rutas, destinos Access ajenos, red no predeterminada y túnel inactivo sin ingress público. Borra por ID registrado en cuatro etapas (túnel, Access allow, Access deny, red), verifica ausencia antes de persistir, reanuda ante errores sin forzar ni adoptar recursos. Mantiene auditoría y registro revocado; no elimina ventas, claves ni sesión WhatsApp local. Detener conector Android antes de ejecutar. Si falta evidencia del proveedor se bloquea; pendiente ensayo real. No altera recursos globales ni producción.
+
+## Backend 0.0.13
+Retirada: admite configuración privada explícita del túnel sin el campo opcional ingress, o con lista vacía, solo si el tunnel_id coincide. Configuración ausente, ingress malformado, servicios publicados, túnel activo o dependencias siguen bloqueados. Compatible con IPA 0.0.9. Reintentar desde Central tras despliegue; prueba real pendiente.

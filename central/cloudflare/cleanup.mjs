@@ -51,6 +51,19 @@ async function networks(r,api){
  if(n&&n.is_default_network!==false)stop('La red es predeterminada o no se confirmó su aislamiento.');
  return n;
 }
+// Cloudflare's GET configuration schema makes ingress optional. A private-only
+// tunnel can have an explicit empty config, without any public hostname rules.
+// Never equate missing whole response, malformed ingress or mismatched ID with absence.
+export function verifyPrivateTunnelConfig(c,id){
+ const cfg=c?.config;
+ if(!c||typeof c!=='object'||Array.isArray(c)||c.tunnel_id!==id||(c.source!==undefined&&c.source!=='cloudflare'))stop('Identidad de configuración del túnel no confirmada.');
+ if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))stop('Cloudflare no confirmó el objeto de configuración del túnel.');
+ const ingress=cfg.ingress;
+ if(ingress===undefined)return true;
+ if(!Array.isArray(ingress))stop('Formato de reglas ingress no verificable; no se elimina el túnel.');
+ if(ingress.some(x=>!x||typeof x!=='object'||Array.isArray(x)||x.hostname||x.path||x.service!=='http_status:404'))stop('El túnel contiene reglas de publicación o servicios distintos de HTTP 404; requiere revisión manual.');
+ return true;
+}
 // One delete at most per step. Always read back absence, including after lost response on retry.
 export async function cleanupStep(b,all,api){
  const done=validateCleanup(b,all),r=b.remote,stage=cleanupStages[done.length];
@@ -61,9 +74,7 @@ export async function cleanupStep(b,all,api){
  if(stage==='tunnel'&&t){
   if(t.config_src!=='cloudflare'||!['down','inactive'].includes(t.status))stop('Detén el conector del negocio en Android; el túnel todavía está activo o su estado no está confirmado.');
   const c=await api('GET','/cfd_tunnel/'+r.tunnelId+'/configurations');
-  const ingress=c?.config?.ingress;
-  if(c?.tunnel_id!==undefined&&c.tunnel_id!==r.tunnelId)stop('Configuración del túnel no coincide.');
-  if(!c?.config||!Array.isArray(ingress)||ingress.some(x=>x.hostname||x.path||x.service!=='http_status:404'))stop('El túnel tiene configuración pública o no verificable; requiere revisión manual.');
+  verifyPrivateTunnelConfig(c,r.tunnelId);
   await api('DELETE','/cfd_tunnel/'+r.tunnelId);
   if(await tunnels(r,api))stop('La eliminación del túnel no se confirmó.');
  }else if(stage==='allow'||stage==='deny'){
