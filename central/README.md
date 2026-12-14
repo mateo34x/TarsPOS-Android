@@ -36,3 +36,6 @@ Recuperación de red virtual: valida túnel previamente registrado y ausencia de
 
 ## Backend 0.0.9
 Consulta de redes virtuales sin filtros opcionales según el ejemplo oficial; exige total_count y página completa antes de permitir creación. Diagnóstico distingue consulta de túnel, lista de redes y creación de red, conserva código HTTP/API y solo campos permitidos del error. Sin cambios a recursos existentes, permisos, IPA ni APK. El motivo específico del 1030 sigue pendiente de confirmación real.
+
+## Backend 0.0.10
+Prueba de compatibilidad: creación de red con name, comment e is_default=false (forma de ejemplo documentada de API anterior); se sigue exigiendo is_default_network=false en la respuesta antes de aceptar. Diagnóstico conserva vocabulario permitido de mensajes de error de creación de red, omite valores arbitrarios y nunca muestra token ni respuesta cruda. Sin cambios a rutas existentes ni a aplicación instalada; causa de 1030 y aislamiento pendientes de prueba real.

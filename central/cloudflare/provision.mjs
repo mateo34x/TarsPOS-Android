@@ -37,6 +37,19 @@ function operationLabel(method,path){
  return 'Consultar Cloudflare';
 }
 function withOperation(error,operation){error.operation=operation;return error;}
+// Keep only diagnostic vocabulary from provider text for the network-create operation.
+// Unknown words, credentials, identifiers and other arbitrary values never reach the UI.
+function networkErrorDetail(errors){
+ const allowed=new Set(('invalid request body json malformed missing required field parameter name comment is_default is_default_network default network virtual networks boolean string true false expected must be not empty null cannot create failed to parse decode deserialize deserialise unmarshal unknown unsupported duplicate already exists maximum minimum length characters long short too many number limit exceeded reached quota account plan subscription permission denied authorized unauthorized forbidden provided value type syntax unexpected error validation problem with a an the of for in on and or is was are this only at least more than less first another present provided specified set allowed valid configuration conflict reserved unique exceeded found internal server please try again use instead deprecated').split(' '));
+ const summaries=[];
+ for(const e of errors.slice(0,3)){
+  if(typeof e?.message!=='string')continue;
+  const words=e.message.slice(0,600).toLowerCase().match(/[a-z0-9_]+(?:[-.@:/=][a-z0-9_]+)*/g)||[];
+  const safe=words.map(w=>allowed.has(w)?w:'[omitido]').join(' ').replace(/(?:\[omitido\] ){2,}/g,'[omitido] ').slice(0,250);
+  if(safe&&safe!=='[omitido]')summaries.push(safe);
+ }
+ return summaries.join('; ').slice(0,400);
+}
 function safeFieldHint(errors){
  const fields=['name','comment','is_default','is_default_network','is_deleted','page','per_page','tunnel_id','virtual_network_id','account_id','cidr','port_range','l4_protocol','destinations','type','policies'];
  for(const e of errors){
@@ -112,7 +125,7 @@ export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options
   // Manual mode never follows a redirect; reject all 3xx before reading response content.
   if(r.status>=300&&r.status<400)throw withOperation(new SetupError('redirect'),operation);
   let j;try{j=await r.json();}catch{if(!r.ok)throw withOperation(new ProviderError(r.status),operation);throw withOperation(new SetupError('invalid_response'),operation);}
-  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];throw withOperation(new ProviderError(r.status,errors.map(x=>x?.code),((providerHint(errors)||'')+safeFieldHint(errors)).trim()||null),operation);}
+  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];const detail=method==='POST'&&path==='/teamnet/virtual_networks'?networkErrorDetail(errors):'';throw withOperation(new ProviderError(r.status,errors.map(x=>x?.code),((providerHint(errors)||'')+safeFieldHint(errors)+(detail?' Detalle API (filtrado): '+detail:'' )).trim()||null),operation);}
   return withInfo?{result:j.result,info:j.result_info}:j.result;
  };
 }
@@ -137,8 +150,8 @@ export async function provisionStep(r,api){
  }
  if(stage==='network'){
   await checkNetworkAbsent(r,api);
-  // Official API defaults to non-default when only name is supplied.
-  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName});
+  // Legacy documented request form; explicitly prevent changing the default network.
+  const n=await api('POST','/teamnet/virtual_networks',{name:r.networkName,comment:'TARS POS private network',is_default:false});
   if(n.name!==r.networkName||n.is_default_network!==false)throw new Error('Red no aislada');
   return {networkId:resource(n),vnetId:n.id};
  }
