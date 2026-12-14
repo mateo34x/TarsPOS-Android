@@ -9,6 +9,9 @@ struct ServerControlView: View {
     @State private var selected: String?
     @State private var showingLogs = false
     @State private var showingPair = false
+    @State private var showingCentral = false
+    @State private var centralOrigin = ""
+    @State private var centralCode = ""
     @State private var pairPhone = "+57 "
     @State private var pairError = ""
     @State private var operationRevision = 0
@@ -29,6 +32,7 @@ struct ServerControlView: View {
         ScrollView {
             VStack(spacing: 10) {
                 statusCard
+                if !state.obj("central").isEmpty { centralCard }
                 if working { ProgressView("Operación en curso").frame(maxWidth:.infinity,alignment:.leading).padding(8) }
                 if job.str("state")=="error" { Text(job.str("message","Operación no confirmada")).foregroundStyle(red) }
                 if !error.isEmpty { Text(error).foregroundStyle(red) }
@@ -77,6 +81,7 @@ struct ServerControlView: View {
             }.navigationTitle("Registros del supervisor").task{await load()}.refreshable{await load()}
         }
         .sheet(isPresented:$showingPair){pairForm}
+        .sheet(isPresented:$showingCentral,onDismiss:{centralCode=""}){centralForm}
         .confirmationDialog(selected=="printerTest" ? "Imprimir comprobante de prueba" : "Confirmar operación del servidor",
                             isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){
             Button("Continuar"){if let op=selected{selected=nil;Task{await execute(op)}}}
@@ -88,6 +93,33 @@ struct ServerControlView: View {
                 do{try await Task.sleep(nanoseconds:3_000_000_000)}catch{return}
             }
         }
+    }
+
+    private var centralCard: some View {
+        let c=state.obj("central")
+        return VStack(alignment:.leading,spacing:10){
+            Label(c.flag("linked") ? "Central · Vinculado":"Central · Sin vincular",systemImage:"link.circle").font(.headline)
+            Button(c.flag("linked") ? "Verificar / recuperar agente":"Vincular con Central"){
+                centralOrigin=c.str("origin");centralCode="";showingCentral=true
+            }.disabled(disabled || !c.flag("available")).tint(brand)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(cardColor,in:RoundedRectangle(cornerRadius:16))
+    }
+
+    private var centralForm: some View {
+        NavigationStack {
+            Form {
+                Section("Activación PET"){
+                    TextField("URL HTTPS de Central",text:$centralOrigin).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Código de 64 caracteres",text:$centralCode).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Vincular"){
+                        let origin=centralOrigin.trimmingCharacters(in:.whitespacesAndNewlines), code=centralCode.trimmingCharacters(in:.whitespacesAndNewlines)
+                        showingCentral=false;centralCode=""
+                        Task{await execute("centralEnroll",extra:["origin":origin,"code":code])}
+                    }.disabled(working || !centralOrigin.hasPrefix("https://") || centralCode.trimmingCharacters(in:.whitespacesAndNewlines).range(of:"^[a-f0-9]{64}$",options:.regularExpression)==nil)
+                }
+                Text("Usa un código generado para TARS PET. El permiso de reinicio remoto permanece desactivado por defecto.").font(.footnote)
+            }.navigationTitle("Vincular TARS PET").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showingCentral=false}}}
+        }.preferredColorScheme(.dark)
     }
 
     private var pairForm: some View {
@@ -165,11 +197,11 @@ struct ServerControlView: View {
         }catch{if revision==operationRevision && !Task.isCancelled && !submitting {self.error=error.localizedDescription;state=[:]}}
     }
 
-    private func execute(_ op: String,phone:String?=nil) async {
+    private func execute(_ op: String,phone:String?=nil,extra:JSON=[:]) async {
         guard !working else{return}
         submitting=true
         operationRevision+=1
-        do{var payload:JSON=["action":op];if let phone{payload["phone"]=phone};let response=try await pos.request("server-control",payload);state["job"]=response.obj("job");error=""}
+        do{var payload:JSON=extra;payload["action"]=op;if let phone{payload["phone"]=phone};let response=try await pos.request("server-control",payload);state["job"]=response.obj("job");error=""}
         catch{self.error=error.localizedDescription}
         submitting=false
         if error.isEmpty { await load() }
