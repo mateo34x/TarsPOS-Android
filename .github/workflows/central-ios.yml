@@ -1,7 +1,7 @@
 name: TARS Central iOS
 on:
   push:
-    branches: [central-cloud-free]
+    branches: [central-cloud-free, central-fast-v016]
     paths: ['central/**', '.github/workflows/central-ios.yml']
   workflow_dispatch:
 permissions:
@@ -16,6 +16,7 @@ jobs:
           node-version: '22'
       - run: |
           node --check central/agent.mjs
+          node --check central/agent-process.mjs
           bash -n central/install-agent.sh
           node --test central/cloudflare/core-test.mjs central/agent-ready-test.mjs central/cloudflare/provision-test.mjs central/cloudflare/cleanup-test.mjs
   ios:

@@ -6,15 +6,18 @@ const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
-const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:true});
+export function controlInterval(count){return count<=4?10:count<=8?20:count<=12?30:count<=24?60:120;}
+
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
 export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now}){
+ const controlPollSeconds=controlInterval(db.businesses.filter(b=>b.agentHash&&!b.revoked).length);
+ const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:true,controlPollSeconds});
  const response=(status,data,changed=false)=>({status,data,changed});
  const fail=(status,error)=>response(status,{error});
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
  const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(90000,interval(b)*2000+15000)&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
+ const view=b=>({id:b.id,name:b.name,created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,resumedAt:b.resumedAt??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
  if(route==='/v1/enroll'&&method==='POST'){
@@ -25,7 +28,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  if(route==='/v1/agent/poll'&&method==='POST'&&agent){
   // Paused clients only receive control policy; no new diagnostics or jobs are stored.
   if(agent.paused===true)return response(200,{job:null,...policy(agent),reported:false});
-  if(body.controlOnly===true)return response(200,{job:null,...policy(agent),reported:false,reportRequired:true});
+  if(body.controlOnly===true)return response(200,{job:null,...policy(agent),reported:false,reportRequired:body.policyOnly===true?!online(agent):true});
   if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<30000)return fail(429,'Espera antes de volver a consultar');
   if(agent.lastSeen&&agent.lastSeen>=(agent.resumedAt||0)&&now-agent.lastSeen<Math.max(30000,(interval(agent)-5)*1000))return response(200,{job:null,...policy(agent),reported:false});
   agent.lastSeen=now;agent.healthAt=now;agent.health=health(body);

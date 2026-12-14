@@ -82,3 +82,24 @@ test('POS event updates diagnostic independently of signal and jobs; authorizati
  assert.equal(req('/v1/agent/health',key,{product:'pos',server:'stopped'}).data.reported,false);
  assert.equal(list().health.server,'running');
 });
+
+test('policy-only checks do not publish telemetry or lease jobs; resume requires fresh heartbeat',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);let now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const b=req('/v1/businesses',adminHash,{name:'POS'},{newHash:code,newToken:code}).data.business;
+ req('/v1/enroll',null,{}, {codeHash:code,newHash:key,newToken:key});
+ const poll=(body)=>req('/v1/agent/poll',key,body);
+ const op='/v1/businesses/'+b.id;
+ poll({server:'running',api:true,remoteRestart:true});
+ req(op+'/restart',adminHash);
+ now+=10000;
+ let r=poll({controlOnly:true,policyOnly:true});
+ assert.equal(r.changed,false);assert.equal(r.data.reportRequired,false);assert.equal(r.data.controlPollSeconds,10);assert.equal(r.data.job,null);assert.equal(db.jobs[0].state,'queued');
+ const seen=db.businesses[0].lastSeen;
+ req(op+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});
+ r=poll({controlOnly:true,policyOnly:true});assert.equal(r.data.paused,true);assert.equal(db.businesses[0].lastSeen,seen);
+ now+=1000;req(op+'/monitor',adminHash,{paused:'false',intervalSeconds:'60'});
+ r=poll({controlOnly:true,policyOnly:true});assert.equal(r.data.reportRequired,true);assert.equal(db.businesses[0].lastSeen,seen);
+ assert.equal(poll({server:'running',api:true}).data.reported,true);
+ assert.equal(db.businesses[0].lastSeen,now);
+});
