@@ -46,7 +46,7 @@ async function runJob(j){
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
 const policyFile=path.join(dir,'policy.json');
-let delay=60,paused=false;
+let delay=60,paused=false,events=false,lastHealth=null;
 const runtime={version:'0.0.6-pet',pid:process.pid};
 const attemptFile=path.join(dir,'last-attempt.json');
 try{paused=JSON.parse(fs.readFileSync(policyFile,'utf8')).paused===true;}catch{}
@@ -55,7 +55,7 @@ for(;;){
  try{
   const h={product:'pet',...(paused?{controlOnly:true}:await health())};
   const r=await post(origin,'/v1/agent/poll',h,cfg.key);
-  paused=r.paused===true;
+  paused=r.paused===true;events=r.healthEvents===true;if(r.reported===true&&!h.controlOnly)lastHealth=JSON.stringify(h);
   const interval=[60,120,180,300,600,900].includes(r.nextPollSeconds)?r.nextPollSeconds:60;
   const at=Date.now();
   write(policyFile,{paused,nextPollSeconds:interval});
@@ -71,5 +71,17 @@ for(;;){
   try{write(attemptFile,{id:cfg.id,at:Date.now(),kind:http?'http':'connection',...(http?{status:Number(http[1])}:{}),nextPollSeconds:delay,...runtime});}catch{}
   console.error('Central no disponible; se conserva TARS Pet local.');
  }
- await pause(delay*1000+Math.floor(Math.random()*3000));
+ const deadline=Date.now()+delay*1000+Math.floor(Math.random()*3000);
+ while(Date.now()<deadline){
+  await pause(Math.min(5000,Math.max(0,deadline-Date.now())));
+  if(paused||!events||!lastHealth||Date.now()>=deadline)continue;
+  try{
+   const h={product:'pet',...await health()},signature=JSON.stringify(h);
+   if(signature===lastHealth)continue;
+   const r=await post(origin,'/v1/agent/health',h,cfg.key);
+   paused=r.paused===true;events=r.healthEvents===true;
+   if(r.reported===true)lastHealth=signature;
+   if(paused)break;
+  }catch{break;}
+ }
 }
