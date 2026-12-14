@@ -2,8 +2,10 @@
 const http=require('node:http'),net=require('node:net'),fs=require('node:fs'),path=require('node:path'),{execFile,spawn}=require('node:child_process'),{promisify}=require('node:util');
 const exec=promisify(execFile);
 const access=require('./access');
-function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.PREFIX,port=8766,upstream=8768,ops}={}){
- const svc='tars-installer-pos',svdir=path.join(prefix,'var/service'),env={...process.env,SVDIR:svdir};
+function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.PREFIX,port,upstream,ops}={}){
+ const petMode=fs.existsSync(path.join(root,'pet-mode'));
+ port??=petMode?8866:8766;upstream??=petMode?8868:8768;
+ const svc=petMode?'tars-pet-runtime':'tars-installer-pos',svdir=path.join(prefix,'var/service'),env={...process.env,SVDIR:svdir};
  const bin=n=>path.join(prefix,'bin',n);
  const run=(n,args,timeout=30000)=>exec(bin(n),args,{env,timeout,maxBuffer:65536});
  const sv=async(...args)=>(await run('sv',args)).stdout.trim();
@@ -64,14 +66,14 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  async function status(authorization){
   const [serverState,tunnel,tls,usb]=await Promise.all([
-   serviceState(svc),serviceState('tars-private-tunnel'),serviceState('tars-private-tls'),checkUsb()
+   serviceState(svc),petMode?'not_configured':serviceState('tars-private-tunnel'),serviceState(petMode?'tars-pet-tls':'tars-private-tls'),petMode?{detected:false,driver:false,permission:'unknown'}:checkUsb()
   ]);
   const running=serverState==='running';
   const [h,edge]=await Promise.all([running?apiHealth(authorization):null,cloudflareEdge(tunnel)]);
   const auto=fs.existsSync(path.join(svdir,svc))&&!fs.existsSync(path.join(svdir,svc,'down'))&&
-    fs.existsSync(path.join(home,'.termux/boot/tars-installer'));
+    fs.existsSync(path.join(home,'.termux/boot',petMode?'tars-pet':'tars-installer'));
   const {at,...printer}=usb;
-  return {running,serverState,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
+  return {running,serverState,petAvailable:petMode,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
    tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
    job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
    linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
@@ -81,9 +83,10 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
   async backup(){const was=await isRunning();await implementations.stop();try{const folder=path.join(home,'tars-respaldos');fs.mkdirSync(folder,{recursive:true,mode:0o700});const out=fs.mkdtempSync(path.join(folder,'installer-'));await run('flock',['-n',path.join(root,'.lock'),bin('tar'),'--exclude=node_modules','--exclude=.lock','--exclude=.access-lock','-C',root,'-cf',path.join(out,'pos.tar'),'.'],180000);const hash=(await run('sha256sum',[path.join(out,'pos.tar')],180000)).stdout.split(/\s+/)[0];fs.writeFileSync(path.join(out,'SHA256SUMS'),hash+'  pos.tar\n',{mode:0o600});log('Respaldo privado: '+path.basename(out));}finally{if(was)await implementations.start();}},
-  async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});fs.rmSync(path.join(svdir,svc,'down'),{force:true});},
+  async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,petMode?'tars-pet':'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});fs.rmSync(path.join(svdir,svc,'down'),{force:true});},
   async autoOff(){fs.writeFileSync(path.join(svdir,svc,'down'),'',{mode:0o600});},
   async printer(){
+   if(petMode)throw new ControlError('Impresora no disponible en TARS Pet.');
    const usb=require('./usb-printer');
    const device=await usb.usbDevice().catch(()=>{throw new ControlError('No se detecta una impresora única por USB.');});
    try{const granted=await usb.preparePrinter();usbPermission={device:granted,status:'granted'};}
@@ -91,6 +94,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
    finally{usbCheck=null;}
   },
   async printerTest(authorization){
+   if(petMode)throw new ControlError('Impresora no disponible en TARS Pet.');
    if(!await isRunning())throw new ControlError('Inicia el POS para hacer la impresión de prueba.');
    lastPrint='sending';
    try{

@@ -132,9 +132,9 @@ async function connect(){
  }
  commercial=createPOS({downloadProof:proof});
  if(petMode){const {createPet}=require('./pet');pet={real:createPet({dir:path.join(root,'data-pet','real'),downloadPhoto:proof}),test:createPet({dir:path.join(root,'data-pet','test')})};}
- server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot(),pet});
+ server=start({commercial,getSocket,root,host:'127.0.0.1',port:petMode?8868:8768,sessionHealth:()=>health.snapshot(),pet});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
- server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));
+ server.on('listening',()=>console.log('API interna 127.0.0.1:'+(petMode?8868:8768)));
  if(!petMode&&fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
  heartbeat=setInterval(()=>{if(getSocket())void (pet?pet.real.tick(sock,getSocket):commercial.tick(sock,getSocket)).catch(()=>console.error('Operación pendiente: revisar Inbox.'));},5000);
  if(hasLinkedAuth())await connect();else console.log('Modo local: WhatsApp pendiente de vincular. API y ventas manuales disponibles.');
