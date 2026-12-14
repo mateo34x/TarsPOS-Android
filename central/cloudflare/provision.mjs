@@ -25,6 +25,35 @@ export function providerHint(errors){
  return null;
 }
 export class SetupError extends Error{constructor(kind){super(kind);this.kind=kind;}}
+// Fixed operation labels, never echo URLs, headers, or raw provider errors.
+function operationLabel(method,path){
+ const endpoint=path.split('?')[0];
+ if(endpoint==='/teamnet/virtual_networks')return method==='GET'?'Consultar redes virtuales':'Crear red virtual';
+ if(endpoint.startsWith('/cfd_tunnel/')&&!endpoint.endsWith('/token'))return 'Verificar túnel registrado';
+ if(endpoint==='/cfd_tunnel')return method==='GET'?'Consultar túneles':'Crear túnel';
+ if(endpoint.startsWith('/access/apps'))return method==='POST'?'Crear aplicación Access':'Verificar aplicación Access';
+ if(endpoint.startsWith('/teamnet/routes'))return method==='POST'?'Crear ruta privada':'Consultar o retirar ruta privada';
+ if(endpoint.endsWith('/token'))return 'Obtener credencial del túnel';
+ return 'Consultar Cloudflare';
+}
+function withOperation(error,operation){error.operation=operation;return error;}
+function safeFieldHint(errors){
+ const fields=['name','comment','is_default','is_default_network','is_deleted','page','per_page','tunnel_id','virtual_network_id','account_id','cidr','port_range','l4_protocol','destinations','type','policies'];
+ for(const e of errors){
+  const pointer=e?.source?.pointer;
+  if(typeof pointer==='string'){
+   const last=pointer.split('/').at(-1);
+   if(fields.includes(last))return ' Campo señalado: '+last+'.';
+  }
+  if(typeof e?.message==='string'){
+   const msg=e.message.toLowerCase().slice(0,500);
+   for(const field of fields){
+    if(msg.includes('"'+field+'"')||msg.includes("'"+field+"'")||msg.includes('field '+field)||msg.includes('parameter '+field))return ' Campo mencionado: '+field+'.';
+   }
+  }
+ }
+ return '';
+}
 export function diagnostic(e,stage){
  const status=e instanceof ProviderError?e.status:null,codes=e instanceof ProviderError?e.codes:[];
  let kind='unconfirmed',message='Respuesta o recurso no confirmado. Se detuvo la preparación.';
@@ -35,6 +64,7 @@ export function diagnostic(e,stage){
   kind=e.kind;
   message=({transport:'Falló la conexión del Worker con la API de Cloudflare.',timeout:'La API de Cloudflare excedió el tiempo de espera.',request_type:'El entorno Worker rechazó la solicitud HTTP antes de confirmar una respuesta.',redirect:'Cloudflare devolvió una redirección inesperada; se bloqueó para proteger la credencial.',invalid_response:'Cloudflare devolvió una respuesta no interpretable.',existing_tunnel:'Ya existe un túnel con el nombre del negocio. No se modificará ni se duplicará.',existing_network:'Ya existe una red virtual con el nombre del negocio. No se modificará ni se duplicará.',tunnel_mismatch:'El túnel registrado no coincide con el negocio o fue eliminado. Revisión manual necesaria.',lookup_incomplete:'No se pudo confirmar una lista completa de túneles.',missing_stage:'No se confirmó la etapa de preparación.'})[kind]||message;
  }
+ if(e?.operation)message=e.operation+': '+message;
  return {stage:stages.includes(stage)?stage:'tunnel',kind,status,codes,message,at:Date.now()};
 }
 export function canRecoverTunnel(r){
@@ -50,11 +80,12 @@ export async function checkNetworkAbsent(r,api){
  if(!/^tars-pos-[a-f0-9-]{36}$/.test(r.networkName)||!uuid(r.tunnelId))throw new SetupError('missing_stage');
  const tunnel=await api('GET','/cfd_tunnel/'+r.tunnelId);
  if(tunnel?.id!==r.tunnelId||tunnel.name!==r.networkName||tunnel.config_src!=='cloudflare'||tunnel.deleted_at)throw new SetupError('tunnel_mismatch');
- const page=await api('GET','/teamnet/virtual_networks?name='+encodeURIComponent(r.networkName)+'&is_deleted=false&page=1&per_page=100',undefined,true);
+ // Use documented unfiltered list; compare exact names locally, never rely on filter support.
+ const page=await api('GET','/teamnet/virtual_networks',undefined,true);
  if(!Array.isArray(page?.result)||page.result.some(t=>typeof t?.name!=='string'))throw new SetupError('lookup_incomplete');
- if(page.result.some(t=>t.name===r.networkName))throw new SetupError('existing_network');
+ if(page.result.some(t=>t.name===r.networkName&&!t.deleted_at))throw withOperation(new SetupError('existing_network'),'Consultar redes virtuales');
  const info=page.info;
- if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=100)throw new SetupError('lookup_incomplete');
+ if(!info||info.page!==1||!Number.isSafeInteger(info.total_count)||info.total_count!==page.result.length||page.result.length>=1000)throw withOperation(new SetupError('lookup_incomplete'),'Consultar redes virtuales');
  return true;
 }
 export async function checkRecoveryAbsent(r,api){
@@ -75,12 +106,13 @@ export async function checkTunnelAbsent(r,api){
 export function cloudAPI(env,fetcher=(url,options)=>globalThis.fetch(url,options)){
  if(!configured(env))throw new Error('Cloudflare no autorizado');
  return async (method,path,body,withInfo=false)=>{
-  let r;try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(10000)});}catch(e){throw new SetupError(e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':e?.name==='TypeError'?'request_type':'transport');}
+  const operation=operationLabel(method,path);
+  let r;try{r=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.TARS_CF_ACCOUNT_ID+path,{method,headers:{Authorization:'Bearer '+env.TARS_CF_API_TOKEN,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(10000)});}catch(e){throw withOperation(new SetupError(e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':e?.name==='TypeError'?'request_type':'transport'),operation);}
   // Workers with compatibility dates before 2026-12-22 require opt-in for redirect:error.
   // Manual mode never follows a redirect; reject all 3xx before reading response content.
-  if(r.status>=300&&r.status<400)throw new SetupError('redirect');
-  let j;try{j=await r.json();}catch{if(!r.ok)throw new ProviderError(r.status);throw new SetupError('invalid_response');}
-  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];throw new ProviderError(r.status,errors.map(x=>x?.code),providerHint(errors));}
+  if(r.status>=300&&r.status<400)throw withOperation(new SetupError('redirect'),operation);
+  let j;try{j=await r.json();}catch{if(!r.ok)throw withOperation(new ProviderError(r.status),operation);throw withOperation(new SetupError('invalid_response'),operation);}
+  if(!r.ok||j?.success!==true){const errors=Array.isArray(j?.errors)?j.errors:[];throw withOperation(new ProviderError(r.status,errors.map(x=>x?.code),((providerHint(errors)||'')+safeFieldHint(errors)).trim()||null),operation);}
   return withInfo?{result:j.result,info:j.result_info}:j.result;
  };
 }

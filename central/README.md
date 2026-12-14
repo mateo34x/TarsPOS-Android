@@ -33,3 +33,6 @@ Compatibilidad Workers 2026-12-01: fetch usa redirect manual y rechaza respuesta
 
 ## Backend 0.0.8
 Recuperación de red virtual: valida túnel previamente registrado y ausencia de red con nombre exacto mediante lectura completa. No adopta ni duplica redes. Crea con cuerpo mínimo documentado {name}, exige is_default_network=false antes de persistir y conserva políticas y ruta final. Clasifica mensajes de proveedor en categorías fijas sin exponer texto crudo. Código 1030 no identifica por sí solo el motivo. Compatible con IPA 0.0.8; su texto de recuperación menciona túnel aunque también permite red virtual. Pruebas físicas y aislamiento pendientes.
+
+## Backend 0.0.9
+Consulta de redes virtuales sin filtros opcionales según el ejemplo oficial; exige total_count y página completa antes de permitir creación. Diagnóstico distingue consulta de túnel, lista de redes y creación de red, conserva código HTTP/API y solo campos permitidos del error. Sin cambios a recursos existentes, permisos, IPA ni APK. El motivo específico del 1030 sigue pendiente de confirmación real.

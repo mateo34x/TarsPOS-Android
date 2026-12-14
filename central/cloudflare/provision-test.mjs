@@ -15,7 +15,7 @@ test('route is last, non-default network and exact deny/allow verified',async()=
   if(p.startsWith('/cfd_tunnel?'))return {result:[],info:{page:1,total_count:0}};
   if(p==='/cfd_tunnel')return{id:id(2),name:body.name,config_src:'cloudflare'};
   if(p==='/cfd_tunnel/'+id(2))return{id:id(2),name:r.networkName,config_src:'cloudflare'};
-  if(p.startsWith('/teamnet/virtual_networks?'))return{result:[],info:{page:1,total_count:0}};
+  if(method==='GET'&&p==='/teamnet/virtual_networks')return{result:[],info:{page:1,total_count:0}};
   if(p==='/teamnet/virtual_networks'){assert.deepEqual(body,{name:r.networkName});return{id:id(3),name:body.name,is_default_network:false};}
   if(p==='/access/apps'){const x={...body,id:body.name.endsWith('-deny')?id(4):id(5)};apps[x.id]=x;return x;}
   if(p.endsWith('/policies'))return apps[p.split('/')[3]].policies;
@@ -117,4 +117,25 @@ test('never expose arbitrary provider messages when classifying a rejected netwo
  const hint=providerHint([{message:'Invalid name length, maximum 32 characters: SECRET_TOKEN'}]);
  assert.match(hint,/longitud/);assert.equal(hint.includes('SECRET_TOKEN'),false);
  assert.equal(providerHint([{message:'arbitrary opaque secret'}]),null);
+});
+
+test('virtual network list uses unfiltered endpoint and confirms full response before POST',async()=>{
+ const r={state:'uncertain',stage:'network',networkName:'tars-pos-'+id(1),tunnelId:id(2),ip:'10.0.0.2',email:'owner@example.com'};
+ const calls=[];
+ const api=async(m,p,b,info)=>{
+  calls.push([m,p,b]);if(p==='/cfd_tunnel/'+id(2))return {id:id(2),name:r.networkName,config_src:'cloudflare'};
+  assert.equal(p,'/teamnet/virtual_networks');
+  if(m==='GET'){assert.equal(info,true);return {result:[{name:'default'}],info:{page:1,total_count:1}};}
+  assert.deepEqual(b,{name:r.networkName});return{id:id(3),name:r.networkName,is_default_network:false};
+ };
+ assert.equal(await checkRecoveryAbsent(r,api),true);
+ assert.equal((await provisionStep(r,api)).networkId,id(3));
+ assert.equal(calls.filter(x=>x[0]==='POST').length,1);
+});
+test('provider diagnostic separates GET and POST and reports only allowlisted field names',async()=>{
+ const env={TARS_CF_ACCOUNT_ID:'a'.repeat(32),TARS_CF_API_TOKEN:'secret'.repeat(8),TARS_CF_PRIVATE_READY:'true'};
+ for(const [m,p,label] of [['GET','/teamnet/virtual_networks','Consultar redes virtuales'],['POST','/teamnet/virtual_networks','Crear red virtual'],['GET','/cfd_tunnel/'+id(2),'Verificar túnel registrado']]){
+  const api=cloudAPI(env,async()=>({ok:false,status:400,json:async()=>({success:false,errors:[{code:1030,message:'invalid field "name" SECRET_TOKEN',source:{pointer:'/name'}}]})}));
+  try{await api(m,p);assert.fail('expected rejection')}catch(e){const d=diagnostic(e,'network');assert.ok(d.message.startsWith(label+':'));assert.match(d.message,/Campo señalado: name/);assert.equal(d.message.includes('SECRET_TOKEN'),false);assert.deepEqual(d.codes,[1030]);}
+ }
 });
