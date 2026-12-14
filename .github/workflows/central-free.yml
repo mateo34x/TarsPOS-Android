@@ -16,7 +16,7 @@ jobs:
           node-version: '22'
       - run: |
           node --check central/cloudflare/worker.mjs
-          node --test central/cloudflare/core-test.mjs central/test.mjs central/cloudflare/provision-test.mjs central/agent-ready-test.mjs
+          node --test central/cloudflare/core-test.mjs central/test.mjs central/cloudflare/provision-test.mjs central/agent-ready-test.mjs central/cloudflare/cleanup-test.mjs
           node --check central/fetch-tunnel.mjs
           bash -n server/installer/setup-remote.sh
           node --check central/agent.mjs

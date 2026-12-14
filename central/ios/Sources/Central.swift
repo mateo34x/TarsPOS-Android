@@ -3,9 +3,10 @@ import Security
 
 struct Health: Codable { let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
 struct RemoteDiagnostic: Codable { let stage:String; let kind:String; let status:Int?; let codes:[Int]; let message:String; let at:Double }
+struct CleanupStatus: Codable { let done:[String]; let state:String; let message:String? }
 struct RemoteSetup: Codable {
  let state:String; let ip:String; let email:String; let networkName:String; let stage:String?
- let diagnostic:RemoteDiagnostic?; let recoverable:Bool?
+ let diagnostic:RemoteDiagnostic?; let recoverable:Bool?; let cleanup:CleanupStatus?
  var stageLabel:String {
   switch stage {case "tunnel":return "Túnel";case "network":return "Red virtual";case "deny","allow":return "Políticas de acceso";case "route":return "Ruta privada";default:return "Sin confirmar"}
  }
@@ -39,7 +40,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
 @MainActor final class Model:ObservableObject {
  @Published var businesses:[Business]=[]
  private var locallyRevoked:Set<String> = []
- private func visible(_ rows:[Business])->[Business]{rows.filter{!$0.revoked && !locallyRevoked.contains($0.id)}}
+ private func visible(_ rows:[Business])->[Business]{rows.filter{!locallyRevoked.contains($0.id) || $0.revoked}}
  @Published var error=""
  @Published var busy=false
  @Published var connected=false
@@ -50,7 +51,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
  func endpoint(_ base:String,_ route:String)throws->URL { guard let c=URLComponents(string:base),c.scheme=="https",c.host != nil,c.user==nil,c.password==nil,c.query==nil,c.fragment==nil,["","/"].contains(c.path),let u=URL(string:base.trimmingCharacters(in:CharacterSet(charactersIn:"/"))+route) else{throw CentralError.invalid};return u }
  func request<T:Decodable>(_ route:String,body:[String:String]?=nil,using secret:String?=nil,base:String?=nil)async throws->T{
   let k=secret ?? key;guard k.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil else{throw CentralError.invalid}
-  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=(route.hasSuffix("/provision") || route.hasSuffix("/recover-remote")) ? 60:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
+  var r=URLRequest(url:try endpoint(base ?? origin,route));r.timeoutInterval=(route.hasSuffix("/provision") || route.hasSuffix("/recover-remote") || route.hasSuffix("/cleanup-remote")) ? 120:12;r.setValue("Bearer "+k,forHTTPHeaderField:"Authorization")
   if let body {r.httpMethod="POST";r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.httpBody=try JSONEncoder().encode(body)}
   let (data,response)=try await session.data(for:r);guard let h=response as? HTTPURLResponse else{throw CentralError.invalid};guard (200...299).contains(h.statusCode) else{throw CentralError.rejected(h.statusCode)};return try JSONDecoder().decode(T.self,from:data)
  }
@@ -100,6 +101,21 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
   editing.insert(id);defer{editing.remove(id)}
   do{let _:RemoteResponse=try await request("/v1/businesses/"+id+"/disable-remote",body:[:]);await refresh()}catch{self.error=error.localizedDescription}
  }
+ func cleanupRemote(_ id:String)async{
+  guard connected,!editing.contains(id) else{return}
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   for _ in 0..<4{
+    let r:RemoteResponse=try await request("/v1/businesses/"+id+"/cleanup-remote",body:["confirm":id])
+    if let index=businesses.firstIndex(where:{$0.id==id}){
+     // Refresh after each verified stage, including resumable cleanup.
+     _ = index
+    }
+    await refresh()
+    if r.remote?.cleanup?.state=="complete"{break}
+   }
+  }catch{await refresh();self.error=error.localizedDescription}
+ }
  func logout(){Vault.clear();key="";origin="";UserDefaults.standard.removeObject(forKey:"central.origin");businesses=[];locallyRevoked=[];connected=false}
 }
 
@@ -136,8 +152,9 @@ struct Root:View {
  @State private var secret=""
  @State private var search=""
  @State private var register=false
+ @State private var showRevoked=false
  @Environment(\.scenePhase) private var phase
- var filtered:[Business]{m.businesses.filter{!$0.revoked && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
+ var filtered:[Business]{m.businesses.filter{$0.revoked == showRevoked && (search.isEmpty||$0.name.localizedCaseInsensitiveContains(search))}}
  var estimate:Int{m.businesses.filter{!$0.revoked && $0.enrolled}.reduce(0){$0+86400/($1.isPaused ? 300:$1.interval)}}
  var body:some View {
   NavigationStack{
@@ -179,6 +196,7 @@ struct Root:View {
        Text("Solo agentes; las pausas consultan control cada 5 min. No incluye otras solicitudes.").font(.caption).foregroundStyle(.secondary)
       }
       HStack{Text("Negocios").font(.title2.bold());Spacer();Button{Task{await m.refresh()}}label:{Image(systemName:"arrow.clockwise")}.accessibilityLabel("Actualizar")}
+      Toggle("Mostrar negocios revocados",isOn:$showRevoked).font(.subheadline)
       TextField("Buscar negocio",text:$search).padding(13).background(Brand.surface,in:RoundedRectangle(cornerRadius:16))
       if filtered.isEmpty{Panel{Text("No hay negocios para mostrar").foregroundStyle(.secondary)}}
       ForEach(filtered){b in
@@ -202,7 +220,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.8").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.9").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -294,6 +312,7 @@ struct Detail:View {
  @State private var remoteEmail=""
  @State private var confirmRemote=false
  @State private var confirmDisable=false
+ @State private var confirmCleanup=false
  private var normalizedIP:String{remoteIP.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")}
  private var validPrivateIP:Bool{
   let parts=normalizedIP.split(separator:".",omittingEmptySubsequences:false)
@@ -316,7 +335,7 @@ struct Detail:View {
       Text("Diagnóstico").font(.headline)
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada");statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{privateAccessPanel(b)}
+     if !b.revoked{privateAccessPanel(b)}else{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar POS",systemImage:"arrow.clockwise")}.disabled(!m.connected || !b.online || b.isPaused || b.health?.remoteRestart != true)
@@ -337,9 +356,30 @@ struct Detail:View {
    .confirmationDialog(op=="restart" ? "Reiniciar servidor POS autorizado":"Revocar negocio y retirarlo de la lista",isPresented:$confirm){Button("Confirmar",role:.destructive){Task{let operation=op;if await m.action(id,operation){if operation=="revoke"{dismiss()}else{events=await m.events(id)}}}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
+   .confirmationDialog("Retirar infraestructura privada de este negocio revocado",isPresented:$confirmCleanup){Button("Eliminar recursos Cloudflare",role:.destructive){Task{await m.cleanupRemote(id);events=await m.events(id)}};Button("Cancelar",role:.cancel){}} message:{Text("Se retiran únicamente el túnel, las aplicaciones Access y la red registrados. No se borran pedidos ni WhatsApp del Android. Detén antes el conector de este negocio.")}
    .sheet(isPresented:$show){CodeView(code:code)}
  }
 
+ private func cleanupPanel(_ b:Business)->some View{
+  Panel{
+   Text("Retirada de infraestructura").font(.headline)
+   if let r=b.remote{
+    Text(r.networkName).font(.caption).textSelection(.enabled)
+    let done=r.cleanup?.done ?? []
+    statusRow("Ruta privada",r.state=="disabled" ? "Deshabilitada":"Revisión requerida")
+    statusRow("Túnel",done.contains("tunnel") ? "Retirado":"Pendiente")
+    statusRow("Access",done.contains("deny") && done.contains("allow") ? "Retirado":"Pendiente")
+    statusRow("Red virtual",done.contains("network") ? "Retirada":"Pendiente")
+    if let message=r.cleanup?.message{Text(message).font(.caption).foregroundStyle(.orange)}
+    if r.cleanup?.state=="complete"{Label("Infraestructura retirada",systemImage:"checkmark.shield").foregroundStyle(.green)}
+    else{
+     Text("Detén el conector del Android antes de limpiar. Se conserva el registro de auditoría.").font(.caption).foregroundStyle(.secondary)
+     Button(r.cleanup?.state=="blocked" ? "Comprobar y continuar limpieza":"Eliminar recursos Cloudflare",role:.destructive){confirmCleanup=true}.disabled(remoteBusy || r.state != "disabled")
+     if m.editing.contains(id){ProgressView("Verificando recursos…")}
+    }
+   }else{Text("Este negocio no tiene infraestructura privada registrada.").font(.caption).foregroundStyle(.secondary)}
+  }
+ }
  private var remoteBusy:Bool{m.editing.contains(id) || !m.connected}
  private var remoteFormDisabled:Bool{
   remoteBusy || !validPrivateIP || remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty

@@ -7,7 +7,7 @@ export const privateIP=v=>{
 };
 export const emailOK=v=>typeof v==='string'&&v.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(v);
 export const configured=env=>/^[a-f0-9]{32}$/i.test(env.TARS_CF_ACCOUNT_ID||'')&&typeof env.TARS_CF_API_TOKEN==='string'&&env.TARS_CF_API_TOKEN.length>=20&&env.TARS_CF_PRIVATE_READY==='true';
-export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverRemote(r)}:null;
+export const remoteView=r=>r?{state:r.state,ip:r.ip,email:r.email,networkName:r.networkName,stage:r.stage??null,diagnostic:r.diagnostic??null,recoverable:canRecoverRemote(r),cleanup:r.cleanup??null}:null;
 export class ProviderError extends Error{
  constructor(status,codes=[],hint=null){super('Cloudflare HTTP '+status);this.status=status;this.codes=codes.filter(x=>Number.isSafeInteger(x)&&x>=0&&x<=999999999).slice(0,5);this.hint=hint;}
 }
