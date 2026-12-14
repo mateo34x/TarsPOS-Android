@@ -9,7 +9,7 @@ test('Pet: intake, same-day/future slots, review, quote acceptance, cancel owner
  assert.ok(p.available('2026-12-14',90).includes('09:00'));assert.equal(p.available('2026-12-13',90).length,0);assert.equal(p.available('2026-12-20',90).length,0);
  const one='573001234567@s.whatsapp.net',two='573001234568@s.whatsapp.net';
  const msg=(jid,body,image=false)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:image?{imageMessage:{}}:{}},{},body);
- async function intake(jid,date,hour){for(const b of ['AGENDAR','Ana Dueña','+57 300 123 4567','Luna','Mediano, 12 kg'])await msg(jid,b);await msg(jid,'',true);for(const b of ['2','Corte de tijera',date,hour,'SI'])await msg(jid,b);}
+ async function intake(jid,date,hour){for(const b of ['AGENDAR','Ana Dueña','+57 300 123 4567','Luna','Shih Tzu','Mediano, 12 kg'])await msg(jid,b);await msg(jid,'',true);for(const b of ['2','Corte de tijera',date,hour,'SI'])await msg(jid,b);}
  await intake(one,'MAÑANA','10:00');let a=p.list('2026-12-15').appointments[0];
  assert.equal(a.status,'review');assert.equal(a.price,null);assert.equal(a.hasPhoto,true);assert.equal(a.observations,'Corte de tijera');assert.equal(p.available('2026-12-15',60).includes('10:30'),false);
  assert.ok(p.admin({action:'photo',id:a.id}).image);
