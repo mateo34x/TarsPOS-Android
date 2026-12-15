@@ -50,13 +50,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   for(const a of Object.values(db.appointments))if(a.rebookProposal&&(a.status!=='confirmed'||a.start!==a.rebookProposal.fromStart||at>=a.rebookProposal.expiresAt)){delete a.rebookProposal;a.updated=at;changed=true;}
   if(changed)save();
  }
- function available(date,minutes,exclude='',ignoreLead=false,ownerJid=''){
+ function available(date,minutes,exclude='',ignoreLead=false,ownerJid='',keepOriginal=false){
   if(!validDate(date)||date<today(now())||date>shift(today(now()),db.settings.horizon)||!Number.isInteger(minutes)||minutes<15||minutes>360)return [];
   if(!db.settings.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay()))return [];
   const first=instant(date,db.settings.open),last=instant(date,db.settings.close),out=[];
   for(let start=first;start+Math.max(90,minutes)*MIN<=last;start+=db.settings.step*MIN){
    if(start<now()+(ignoreLead?0:db.settings.lead)*MIN)continue;
-   if(Object.values(db.appointments).some(a=>a.id!==exclude&&a.source!=='counter'&&((active(a)||a.status==='completed')&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start || a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.fromStart===a.start&&a.rebookProposal.expiresAt>now()&&start<a.rebookProposal.start+Math.max(90,a.minutes)*MIN&&start+Math.max(90,minutes)*MIN>a.rebookProposal.start)))continue;
+   if(Object.values(db.appointments).some(a=>a.source!=='counter'&&(((a.id!==exclude||keepOriginal)&&(active(a)||a.status==='completed'))&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start || a.id!==exclude&&a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.fromStart===a.start&&a.rebookProposal.expiresAt>now()&&start<a.rebookProposal.start+Math.max(90,a.minutes)*MIN&&start+Math.max(90,minutes)*MIN>a.rebookProposal.start)))continue;
    out.push(clock(start));
   }return out;
  }
@@ -99,7 +99,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const summary={confirmed:all.filter(a=>a.status==='confirmed').length,requests:pending.length,in_service:processing.length,completed:counts.completed||0};
   return {date,today:today(now()),timezone:ZONE,counts,total:rows.length,summary,appointments,pendingAppointments:pending.map(publicRow),confirmedByDate,confirmedAppointments:confirmed.map(publicRow),inServiceAppointments:processing.map(publicRow),settings:structuredClone(db.settings)};
  }
- function rebookSlots(a,date){return available(date,a.minutes,a.id).filter(h=>instant(date,h)!==a.start);}
+ // Keep the original interval occupied until the move commits; exclude only this appointment's own proposal.
+ function rebookSlots(a,date){return available(date,a.minutes,a.id,false,'',true).filter(h=>h!==clock(a.start));}
  function reschedule(a,date,hour,expectedStart,notify=true,reason='',source='customer'){
   if(!a||a.status!=='confirmed'||a.start<=now()||a.start!==expectedStart)throw Error('La cita cambió o ya no admite reprogramación.');
   if(!rebookSlots(a,date).includes(hour))throw Error('Horario no disponible o igual al anterior. El turno anterior se conserva.');
@@ -181,7 +182,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(body.action==='rescheduleSlots'){
    if(a.status!=='confirmed'||a.start<=now()||!validDate(body.date))throw Error('Cita o fecha no disponible');
-   return {date:body.date,slots:rebookSlots(a,body.date),expectedStart:a.start};
+   return {date:body.date,slots:rebookSlots(a,body.date),expectedStart:a.start,originalDate:a.date,originalHour:clock(a.start),availabilityVersion:2};
   }
   if(body.action==='proposeReschedule'){
    if(a.status!=='confirmed'||!a.jid||a.start<=now()||a.start!==body.expectedStart)throw Error('La cita cambió o no admite propuesta por WhatsApp');
@@ -239,7 +240,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  function dateOptions(d,exclude=''){
   const svc=d.service||serviceAt(d.serviceIndex);if(!svc)return 'Primero indica el servicio.';
   const first=today(now()),near=[],later=[];
-  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=available(date,svc.minutes,exclude);if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
+  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=exclude&&db.appointments[exclude]?rebookSlots(db.appointments[exclude],date):available(date,svc.minutes);if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
   if(near.length)return 'Tenemos cupos en los próximos tres días:\n'+near.join('\n')+'\n'+prompt.date;
   return later.length?'No tenemos cupos hoy, mañana ni pasado mañana. Las siguientes fechas disponibles son:\n'+later.join('\n')+'\nElige una fecha.':'No encontramos cupos dentro del calendario disponible. Comunícate con la peluquería para revisar alternativas.';
  }
