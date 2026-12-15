@@ -273,7 +273,7 @@ public class MainActivity extends AppCompatActivity {
      byte[] bytes=new byte[4096];int n;while((n=in.read(bytes))!=-1){buffer.write(bytes,0,n);if(buffer.size()>65536)throw new java.io.IOException("Script demasiado grande");}
      remoteScript=buffer.toString("UTF-8");
     }
-    script="set -e\\n(\\n"+script+"\\n)\\n"+remoteScript;
+    script="set -e\n(\n"+script+"\n)\n"+remoteScript;
    }
    Intent intent=new Intent("com.termux.RUN_COMMAND");
    intent.setClassName("com.termux","com.termux.app.RunCommandService");
