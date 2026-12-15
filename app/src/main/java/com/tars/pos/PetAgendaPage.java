@@ -50,7 +50,7 @@ final class PetAgendaPage extends InstallerPage {
         LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);
         TextView previous=arrow("‹","Mes anterior",()->moveMonth(-1)),next=arrow("›","Mes siguiente",()->moveMonth(1));
         header.addView(previous,new LinearLayout.LayoutParams(d(44),d(44)));
-        monthLabel=label("",19,INK,true);monthLabel.setGravity(Gravity.CENTER);monthLabel.setSingleLine(true);monthLabel.setOnClickListener(v->pickDate());monthLabel.setContentDescription("Elegir fecha");
+        monthLabel=label("",19,INK,true);monthLabel.setGravity(Gravity.CENTER);monthLabel.setSingleLine(true);monthLabel.setOnClickListener(v->{monthExpanded=!monthExpanded;renderCalendar(false);});monthLabel.setContentDescription("Elegir fecha");
         header.addView(monthLabel,new LinearLayout.LayoutParams(0,d(44),1));header.addView(next,new LinearLayout.LayoutParams(d(44),d(44)));calendar.addView(header);
         dayScroll=new HorizontalScrollView(activity);dayScroll.setHorizontalScrollBarEnabled(false);dayScroll.setClipToPadding(false);
         days=new LinearLayout(activity);days.setPadding(0,d(8),0,0);dayScroll.addView(days);calendar.addView(dayScroll);
@@ -129,11 +129,12 @@ final class PetAgendaPage extends InstallerPage {
     private void load(){
         if(pending||!active())return;
         final String requested=date;pending=true;
-        if(!call("pet-agenda",activity.obj("action","list","date",requested,"filter","all"),value->{
+        if(!call("pet-agenda",activity.obj("action","list","date",requested,"filter","all","revision",latest==null?"":latest.optString("revision")),value->{
             pending=false;if(!date.equals(requested)){load();return;}
-            if(value==null){latest=null;rows.removeAllViews();photoViews.clear();updateMetrics();return;}
+            if(value==null)return;
+            if(value.optBoolean("unchanged")){queueThumbnails();return;}
             if(latest!=null&&MainActivity.sameJson(latest,value,true)){queueThumbnails();return;}
-            latest=value;JSONObject counts=value.optJSONObject("confirmedByDate");dayCounts=counts==null?new JSONObject():counts;try{dayCounts=new JSONObject(dayCounts.toString());dayCounts.put("_month",date.substring(0,7));}catch(Exception ignored){}renderCalendar(false);display(value);
+            JSONObject before=dayCounts;latest=value;JSONObject counts=value.optJSONObject("confirmedByDate");dayCounts=counts==null?new JSONObject():counts;try{dayCounts=new JSONObject(dayCounts.toString());dayCounts.put("_month",date.substring(0,7));}catch(Exception ignored){}if(!MainActivity.sameJson(before,dayCounts,false))renderCalendar(false);display(value);
         }))pending=false;
     }
     private String statusText(JSONObject a){String state=a.optString("status");return "in_service".equals(state)?"En servicio":"completed".equals(state)?"Lista para recoger":a.optString("label");}
@@ -166,19 +167,20 @@ final class PetAgendaPage extends InstallerPage {
         add(card,label("Tamaño: "+a.optString("size")+"\nObservaciones: "+a.optString("observations"),14,INK,false),7,0);
         add(card,label(a.isNull("price")?"Precio pendiente":(a.optBoolean("priceFinal")||"completed".equals(a.optString("status"))?"Precio final: $":"Valor estimado: $")+a.optLong("price")+" COP",16,LAVENDER,true),7,10);
         JSONArray notices=a.optJSONArray("notifications");if(notices!=null)for(int n=0;n<notices.length();n++){JSONObject x=notices.optJSONObject(n);if(x!=null)card.addView(label(x.optString("type")+" · "+x.optString("state"),12,MUTED,false));}
-        if(a.optBoolean("hasPhoto"))activity.button(card,"Ver foto de la mascota",()->photo(a));
+        JSONObject change=a.optJSONObject("changeProposal");if(change!=null)add(card,label("Cambio: "+change.optString("date")+" "+change.optString("hour")+" · "+("pending".equals(change.optString("state"))?"Esperando respuesta":change.optString("state")),13,LAVENDER,false),8,0);
+        if(a.optBoolean("hasPhoto"))appointmentAction(card,"▣  Ver foto de la mascota",LAVENDER,false,()->photo(a));
         String state=a.optString("status");
         if("review".equals(state))activity.button(card,"Valorar y cotizar",()->quote(a));
-        if("confirmed".equals(state))activity.button(card,"Reagendar cita",()->rebook(a));
-        if("confirmed".equals(state)||"in_service".equals(state))activity.button(card,"Confirmar / ajustar precio final",()->finalPrice(a));
-        if("confirmed".equals(state))activity.button(card,"Iniciar servicio",()->confirmState(a,"in_service"));
+        if("confirmed".equals(state))appointmentAction(card,"◷  Reagendar cita",LAVENDER,false,()->rebook(a));
+        if("confirmed".equals(state)||"in_service".equals(state))appointmentAction(card,"$  Confirmar / ajustar precio final",LAVENDER,false,()->finalPrice(a));
+        if("confirmed".equals(state))appointmentAction(card,"▶  Iniciar servicio",LAVENDER,true,()->confirmState(a,"in_service"));
         if("in_service".equals(state))activity.button(card,"Marcar lista para recoger",()->confirmState(a,"completed"));
         if("completed".equals(state)){
             String print=a.optString("printStatus");boolean copy="sent".equals(print)||"uncertain".equals(print);
             add(card,label("sending".equals(print)?"Impresión en curso":"uncertain".equals(print)?"Impresión no confirmada · revisa el papel":"sent".equals(print)?"Comprobante enviado a USB":"Comprobante de servicio · pago no registrado",12,MUTED,false),5,5);
             if(!"sending".equals(print))activity.button(card,copy?"Imprimir copia":"Imprimir comprobante",()->activity.confirm(copy?"Confirmar copia":"Imprimir comprobante",copy?"Comprueba el papel antes de imprimir una copia.":"Se enviará un comprobante por el precio acordado. No registra un pago.",()->mutate(activity.obj("action","print","id",a.optString("id"),"confirmCopy",copy))));
         }
-        if(Arrays.asList("review","quoted","confirmed").contains(state))activity.button(card,"Cancelar cita",()->activity.confirm("Cancelar cita","El turno se liberará y se notificará al cliente cuando el bot esté conectado.",()->mutate(activity.obj("action","cancel","id",a.optString("id")))));
+        if(Arrays.asList("review","quoted","confirmed").contains(state))appointmentAction(card,"×  Cancelar cita",0xffe9a6a6,false,()->activity.confirm("Cancelar cita","El turno se liberará y se notificará al cliente cuando el bot esté conectado.",()->mutate(activity.obj("action","cancel","id",a.optString("id")))));
     }
     private void queueThumbnails(){
         if(thumbnailBusy||pending||!active()||!activity.active)return;
@@ -209,10 +211,16 @@ final class PetAgendaPage extends InstallerPage {
             call("pet-agenda",activity.obj("action","rescheduleSlots","id",a.optString("id"),"date",target),result->{
                 if(result==null)return;JSONArray slots=result.optJSONArray("slots");if(slots==null||slots.length()==0){new MaterialAlertDialogBuilder(activity).setTitle("Sin cupos").setMessage("El horario anterior se conserva. Elige otra fecha.").setPositiveButton("Elegir fecha",(d,w)->rebook(a)).setNegativeButton("Cerrar",null).show();return;}
                 String[] hours=new String[slots.length()];for(int i=0;i<hours.length;i++)hours[i]=slots.optString(i);
-                new MaterialAlertDialogBuilder(activity).setTitle("Horario · "+target).setItems(hours,(d,i)->activity.confirm("Confirmar cambio","Confirma que el cliente acepta "+target+" a las "+hours[i]+". Se conserva la cita hasta guardar el cambio.",()->mutate(activity.obj("action","reschedule","id",a.optString("id"),"date",target,"hour",hours[i],"expectedStart",result.optLong("expectedStart"),"customerAgreed",true)))).show();
+                new MaterialAlertDialogBuilder(activity).setTitle("Horario · "+target).setItems(hours,(d,i)->propose(a,target,hours[i],result.optLong("expectedStart"))).show();
             });
         },c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DAY_OF_MONTH)).show();
     }
+    private void propose(JSONObject a,String target,String hour,long expected){
+        LinearLayout panel=activity.vertical();panel.setPadding(d(16),0,d(16),0);panel.addView(label("Se enviará al cliente por WhatsApp. Su cita original se mantiene hasta que acepte.",14,MUTED,false));EditText reason=field(panel,"Motivo del cambio","",false);
+        AlertDialog dialog=new MaterialAlertDialogBuilder(activity).setTitle("Proponer "+target+" · "+hour).setView(panel).setNegativeButton("Cancelar",null).setPositiveButton("Enviar propuesta",null).create();dialog.show();
+        dialog.getButton(-1).setOnClickListener(v->{String text=reason.getText().toString().trim();if(text.isEmpty()){reason.setError("Escribe el motivo");return;}dialog.dismiss();mutate(activity.obj("action","proposeReschedule","id",a.optString("id"),"date",target,"hour",hour,"expectedStart",expected,"reason",text));});
+    }
+    private void appointmentAction(LinearLayout card,String text,int color,boolean primary,Runnable click){TextView v=label(text,15,primary?BG:color,true);v.setPadding(d(14),d(13),d(14),d(13));v.setBackground(outline(primary?LAVENDER:BG,primary?LAVENDER:EDGE,12));v.setOnClickListener(w->click.run());add(card,v,6,0);}
     private void finalPrice(JSONObject a){
         LinearLayout panel=activity.vertical();
         panel.addView(activity.text("Informa el valor definitivo al cliente y obtén su aprobación antes de guardarlo.",14,activity.MUTED,false));
