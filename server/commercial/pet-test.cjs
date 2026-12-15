@@ -9,7 +9,7 @@ test('Pet: intake, same-day/future slots, review, quote acceptance, cancel owner
  assert.ok(p.available('2026-12-14',90).includes('09:00'));assert.equal(p.available('2026-12-13',90).length,0);assert.equal(p.available('2026-12-20',90).length,0);
  const one='573001234567@s.whatsapp.net',two='573001234568@s.whatsapp.net';
  const msg=(jid,body,image=false)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:image?{imageMessage:{}}:{}},{},body);
- async function intake(jid,date,hour){for(const b of ['AGENDAR','Ana Dueña','+57 300 123 4567','Luna','Shih Tzu','Mediano, 12 kg'])await msg(jid,b);await msg(jid,'',true);for(const b of ['2','Corte de tijera',date,hour,'SI'])await msg(jid,b);}
+ async function intake(jid,date,hour){await msg(jid,'AGENDAR');await msg(jid,'Nombre del cliente: Ana Dueña\nTeléfono: +57 300 123 4567\nNombre de la mascota: Luna\nRaza: Shih Tzu\nTamaño: Mediano, 12 kg\nServicio: 2');await msg(jid,'',true);for(const b of ['Corte de tijera',date,hour,'SI'])await msg(jid,b);}
  await intake(one,'MAÑANA','10:00');let a=p.list('2026-12-15').appointments[0];
  assert.equal(a.status,'review');assert.equal(a.price,null);assert.equal(a.hasPhoto,true);assert.equal(a.observations,'Corte de tijera');assert.equal(p.available('2026-12-15',60).includes('10:30'),false);
  assert.ok(p.admin({action:'photo',id:a.id}).image);
@@ -79,4 +79,43 @@ test('PET Colombian language: explicit hours, service, date and local phone',()=
  assert.equal(m.hourInput('3'),'3');
  assert.equal(m.serviceIndex('un bañito y corte porfa',defaults.services),1);
  assert.equal(m.dateInput('pasado mañana','2026-12-15',require('./pet').shift),'2026-12-17');
+});
+
+test('PET booking: one form, duplicate photo delivery, 3-day capacity, multiple reservations and estimated/final price',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-booking-'));const now=instant('2026-12-15','08:00'),sent=[];let n=0;
+ const jid='573001234567@s.whatsapp.net',other='573001234568@s.whatsapp.net';
+ const p=createPet({dir,now:()=>now,downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,j,text)=>sent.push({j,text})});
+ try{
+  p.admin({action:'settings',settings:{...defaults,enabled:true,weekdays:[2,3,4,5,6],open:'09:00',close:'12:00',lead:0}});
+  const send=(body,image=false,id=String(++n),j=jid)=>p.handle({key:{remoteJid:j,id},message:image?{imageMessage:{}}:{}},{},body);
+  const form=(pet='Molly')=>'Nombre del cliente: Ana Dueña\nTeléfono: 3001234567\nNombre de la mascota: '+pet+'\nRaza: Mestiza\nTamaño: Mediano\nServicio: Baño y corte';
+  async function start(pet){
+   await send('AGENDAR');assert.match(sent.at(-1).text,/Copia y pega/);
+   await send(form(pet));assert.match(sent.at(-1).text,/foto actual/);
+   const id='foto-'+(++n);await send('',true,id);assert.match(sent.at(-1).text,/Describe el corte/);
+   const count=sent.length;await send('',true,id);await send('',true);assert.equal(sent.length,count);
+   await send('Corte de tijera, sin alergias');return sent.at(-1).text;
+  }
+  async function book(pet,date,hour){await start(pet);await send(date);await send(hour);await send('SI');assert.match(sent.at(-1).text,/Solicitud PET-/);return p.list(date).appointments.find(a=>a.hour===hour);}
+  const a=await book('Molly','2026-12-15','09:00');
+  const b=await book('Molly','2026-12-15','10:30');
+  const c=await book('Toby','2026-12-16','09:00');
+  const d=await book('Toby','2026-12-16','10:30');
+  const e=await book('Molly','2026-12-17','09:00');
+  const f=await book('Toby','2026-12-17','10:30');
+  const next=await start('Molly');assert.match(next,/No tenemos cupos hoy, mañana ni pasado mañana/);assert.match(next,/2026-12-18/);
+  assert.equal(a.ownerUid,b.ownerUid);assert.equal(a.ownerUid,c.ownerUid);assert.equal(a.petUid,b.petUid);assert.notEqual(a.petUid,c.petUid);
+  assert.equal(p.admin({action:'owners'}).owners.length,1);assert.equal(p.admin({action:'pets'}).pets.length,2);
+  for(const ap of [a,b])p.admin({action:'quote',id:ap.id,price:50000,minutes:90});
+  await p.tick({});assert.match(sent.at(-1).text,/Valor estimado/);assert.match(sent.at(-1).text,/puede variar/);
+  await send('ACEPTAR',false,undefined,other);assert.match(sent.at(-1).text,/No tienes propuestas/);
+  await send('ACEPTAR');assert.match(sent.at(-1).text,/varias propuestas/);
+  await send('ACEPTAR 2');assert.equal(p.list('2026-12-15').appointments.find(x=>x.id===b.id).status,'confirmed');
+  await send('ACEPTAR');assert.equal(p.list('2026-12-15').appointments.find(x=>x.id===a.id).status,'confirmed');
+  const result=p.list('2026-12-18');assert.equal(result.appointments.length,0);assert.equal(result.confirmedAppointments.length,2);assert.equal(result.summary.confirmed,2);
+  assert.throws(()=>p.admin({action:'finalPrice',id:a.id,price:60000}));
+  p.admin({action:'finalPrice',id:a.id,price:60000,customerAgreed:true});
+  let row=p.list('2026-12-15').appointments.find(x=>x.id===a.id);assert.equal(row.price,60000);assert.equal(row.estimatedPrice,50000);assert.equal(row.priceFinal,true);
+  assert.ok([c,d,e,f].every(x=>x.status==='review'));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
