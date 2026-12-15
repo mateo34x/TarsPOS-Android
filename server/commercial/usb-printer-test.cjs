@@ -4,7 +4,7 @@ test('USB journal survives failure, blocks further receipt and never retries',()
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-usb-'));
  try{
   for(const f of ['usb-printer.js','recovery-store.js'])fs.copyFileSync(path.join(__dirname,f),path.join(dir,f));
-  const home=path.join(dir,'home'),bin=path.join(dir,'bin');fs.mkdirSync(path.join(home,'TarsPet'),{recursive:true});fs.writeFileSync(path.join(dir,'pet-mode'),'');fs.mkdirSync(bin);
+  const home=path.join(dir,'home'),bin=path.join(dir,'bin');fs.mkdirSync(path.join(home,'TarsPet'),{recursive:true});fs.writeFileSync(path.join(dir,'pet-mode'),'');fs.writeFileSync(path.join(home,'TarsPet','printer_dynamic'),'mock',{mode:0o700});fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin,'termux-usb'),'#!/bin/sh\nif [ "$1" = "-l" ]; then echo \'["/dev/bus/usb/001/001"]\'; else echo send >> "$HOME/attempts"; exit 1; fi\n',{mode:0o755});
   const script="const a=require('./usb-printer');const assert=require('node:assert/strict');(async()=>{await assert.rejects(a.printer(Buffer.from('abc'),{kind:'order',id:'0001'}));await assert.rejects(a.printer(Buffer.from('def'),{kind:'order',id:'0002'}));assert.equal(a.printJournal().paused,true);assert.match(a.printJournal().events[0].message,/#0001/);assert.match(a.printJournal().events.at(-1).message,/bloqueado/);})().catch(e=>{console.error(e);process.exitCode=1})";
   const env={...process.env,HOME:home,PATH:bin+':'+process.env.PATH};
