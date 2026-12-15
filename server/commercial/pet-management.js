@@ -5,9 +5,9 @@ const clean=(v,n)=>typeof v==='string'?v.trim().replace(/[\x00-\x1f\x7f]/g,' ').
 const money=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 function amount(v){if(!money(v))throw Error('Valor COP inválido');return v;}
 function phone(v){let p=String(v??'').replace(/[\s()+-]/g,'');if(/^3\d{9}$/.test(p))p='57'+p;return /^[1-9]\d{7,14}$/.test(p)?p:'';}
-const actions=new Set(['management','saveOwner','savePet','petHistory','recordService','openCash','checkout','closeCash']);
+const actions=new Set(['management','saveOwner','savePet','petHistory','recordService','openCash','checkout','closeCash','saveProduct','productSale']);
 function management(db,write,now,today,shift,publicRow,body){
- const cash=db.cash;
+ const cash=db.cash;db.products??={};
  function summary(sh){
   if(!sh)return null;
   const sales=Object.values(cash.sales).filter(s=>s.shiftId===sh.id).sort((a,b)=>b.at-a.at);
@@ -19,7 +19,7 @@ function management(db,write,now,today,shift,publicRow,body){
   const q=norm(body.query);
   const owners=Object.values(db.owners).map(({jid,...o})=>({...o,pets:Object.values(db.pets).filter(p=>p.ownerUid===o.uid)})).filter(o=>!q||norm([o.name,o.phone,...o.pets.map(p=>p.name+' '+(p.breed||''))].join(' ')).includes(q));
   const due=Object.values(db.appointments).filter(a=>a.status==='completed'&&money(a.price)&&!cash.sales[a.id]).sort((a,b)=>b.start-a.start);
-  return {owners:owners.slice(0,100),ownerCount:owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services};
+  return {owners:owners.slice(0,100),ownerCount:owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services,products:Object.values(db.products).sort((a,b)=>a.name.localeCompare(b.name,'es'))};
  }
  case 'saveOwner':{
   const name=clean(body.name,100),p=phone(body.phone);if(name.length<2||!p)throw Error('Nombre y teléfono válidos requeridos');
@@ -52,19 +52,37 @@ function management(db,write,now,today,shift,publicRow,body){
   write(()=>{db.appointments[id]={id,manualRequest:body.requestId,ownerUid:o.uid,petUid:p.uid,owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,service:svc.name,observations:clean(body.observations,500),date:today(at),start:at,end:at,minutes:svc.minutes,status:'completed',price,created:at,updated:at,completedAt:at,source:'counter'};p.lastVisit=at;});
   return {message:'Servicio registrado; pendiente de cobro',id};
  }
+ case 'saveProduct':{
+  const name=clean(body.name,100),price=amount(body.price),stock=body.stock;
+  if(!name||!Number.isInteger(stock)||stock<0||stock>1000000||price===0)throw Error('Nombre, precio positivo y stock válido requeridos');
+  const old=body.productId?db.products[body.productId]:null;if(body.productId&&!old)throw Error('Producto no encontrado');
+  if(old&&body.revision!==old.revision)throw Error('El producto cambió. Actualiza el catálogo antes de editar.');
+  if(Object.values(db.products).some(x=>x.id!==old?.id&&norm(x.name)===norm(name)))throw Error('Ya existe un producto con ese nombre');
+  const id=old?.id||'PROD-'+crypto.randomUUID();write(()=>{db.products[id]={id,name,price,stock,active:body.active!==false,revision:(old?.revision??0)+1,updated:now()};});return {message:'Producto guardado',productId:id};
+ }
  case 'openCash':{
   if(cash.current)throw Error('Ya hay una caja abierta');
   const opening=amount(body.opening),id='CAJA-'+crypto.randomUUID();
   write(()=>{cash.shifts[id]={id,opened:now(),opening};cash.current=id;});return {message:'Caja abierta',current:summary(cash.shifts[id])};
  }
- case 'checkout':{
-  const a=db.appointments[body.id];if(!a||a.status!=='completed'||!money(a.price))throw Error('Servicio finalizado con precio requerido');
-  const c=amount(body.cash),t=amount(body.transfer);if(c+t!==a.price)throw Error('Efectivo y transferencia deben sumar el precio');
-  if(t>0&&body.transferConfirmed!==true)throw Error('Confirma la recepción de la transferencia');
-  const old=cash.sales[a.id];if(old){if(old.cash!==c||old.transfer!==t)throw Error('Servicio ya cobrado con otros importes');return {message:'Servicio ya cobrado',sale:old};}
+ case 'checkout':
+ case 'productSale':{
+  const a=body.action==='checkout'?db.appointments[body.id]:null;
+  if(body.action==='checkout'&&(!a||a.status!=='completed'||!money(a.price)))throw Error('Servicio finalizado con precio requerido');
+  if(!a&&!/^[A-Za-z0-9-]{16,80}$/.test(body.requestId||''))throw Error('Identificador de venta requerido');
+  const input=body.items??[];if(!Array.isArray(input)||input.length>100)throw Error('Carrito inválido');
+  const qty={};for(const row of input){if(!row||typeof row.id!=='string'||!/^PROD-[a-f0-9-]{36}$/.test(row.id)||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>1000||Object.hasOwn(qty,row.id))throw Error('Producto o cantidad inválida');qty[row.id]=row.quantity;}
+  const ids=Object.keys(qty).sort();if(!a&&!ids.length)throw Error('Agrega productos a la venta');
+  const c=amount(body.cash),t=amount(body.transfer);if(t>0&&body.transferConfirmed!==true)throw Error('Confirma la recepción de la transferencia');
+  const key=a?a.id:'PRODUCT-'+body.requestId,old=cash.sales[key];
+  const signature=JSON.stringify(ids.map(id=>[id,qty[id]]));
+  if(old){if(old.cash!==c||old.transfer!==t||JSON.stringify((old.items||[]).map(x=>[x.id,x.quantity]).sort((a,b)=>a[0].localeCompare(b[0])))!==signature)throw Error('La venta ya fue registrada con otros datos');return {message:'Venta ya registrada',sale:old};}
   if(!cash.current)throw Error('Abre la caja antes de cobrar');
-  const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a.id,shiftId:cash.current,at:now(),total:a.price,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a.owner,pet:a.pet,service:a.service};
-  write(()=>{cash.sales[a.id]=sale;});return {message:'Cobro registrado',sale};
+  if(ids.length&&body.shiftId!==cash.current)throw Error('El turno de caja cambió. Revisa la venta.');
+  const items=ids.map(id=>{const p=db.products[id],q=qty[id],row=input.find(x=>x.id===id);if(!p||!p.active||p.stock<q)throw Error('Producto no disponible o stock insuficiente');if(row.price!==p.price)throw Error('El precio cambió. Actualiza el carrito.');return {id,name:p.name,price:p.price,quantity:q,total:p.price*q};});
+  const total=amount((a?.price??0)+items.reduce((n,x)=>n+x.total,0));if(c+t!==total)throw Error('Efectivo y transferencia deben sumar el total');
+  const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items};
+  write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;});return {message:'Venta registrada',sale};
  }
  case 'closeCash':{
   const sh=cash.shifts[cash.current];if(!sh||sh.id!==body.shiftId)throw Error('La caja cambió o ya está cerrada');
