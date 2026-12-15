@@ -27,7 +27,7 @@ final class PetAgendaPage extends InstallerPage {
     private boolean pending, thumbnailBusy;
     private final LruCache<String,Bitmap> thumbnails=new LruCache<>(32);
     private final Map<String,Long> failedPhotos=new HashMap<>();
-    private final Map<String,ImageView> photoViews=new HashMap<>();
+    private final Map<String,ImageView> photoViews=new LinkedHashMap<>();
     private final String[] states={"all","review","quoted","confirmed","in_service","completed","cancelled","expired"};
     private final String[] labels={"Todas","Por valorar","Por aceptar","Confirmadas","En servicio","Finalizadas","Canceladas","Vencidas"};
     private final Runnable poll=this::tick;
@@ -97,7 +97,7 @@ final class PetAgendaPage extends InstallerPage {
     private void updateHeader(){title.setText(date.equals(day(new Date()))?"Citas de hoy":"Citas del "+format(calendar().getTime(),"d MMM",ES));for(int i=0;i<states.length;i++)if(states[i].equals(filter))filterLabel.setText(labels[i]+"  ▾");}
     private void updateMetrics(){JSONObject counts=latest==null?null:latest.optJSONObject("counts");totalLabel.setText(latest==null?"—":String.valueOf(latest.optInt("total")));processLabel.setText(counts==null?"—":String.valueOf(counts.optInt("in_service")));readyLabel.setText(counts==null?"—":String.valueOf(counts.optInt("completed")));}
     void start(){activity.timer.removeCallbacks(poll);activity.timer.post(poll);}
-    private void tick(){if(!active())return;if(activity.active)load();activity.timer.postDelayed(poll,5000);}
+    private void tick(){if(!active())return;if(!requestInFlight())pending=false;if(activity.active)load();activity.timer.postDelayed(poll,5000);}
     private void load(){
         if(pending||!active())return;
         final String requested=date;pending=true;
@@ -119,7 +119,7 @@ final class PetAgendaPage extends InstallerPage {
             LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);card.addView(row);
             LinearLayout time=activity.vertical();time.setGravity(Gravity.START);String hour=a.optString("hour");String period="";
             try{String[] parts=hour.split(":");int h=Integer.parseInt(parts[0]);period=h>=12?"PM":"AM";hour=String.format(Locale.US,"%02d:%s",h%12==0?12:h%12,parts[1]);}catch(Exception ignored){}
-            TextView clock=label(hour,19,LAVENDER,true);clock.setSingleLine(true);clock.setEllipsize(TextUtils.TruncateAt.END);time.addView(clock);TextView am=label(period,12,MUTED,true);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.topMargin=d(5);time.addView(am,ap);row.addView(time,new LinearLayout.LayoutParams(d(61),-2));
+            TextView clock=label(hour,19,LAVENDER,true);clock.setSingleLine(true);androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(clock,12,19,1,android.util.TypedValue.COMPLEX_UNIT_SP);clock.setEllipsize(TextUtils.TruncateAt.END);time.addView(clock,new LinearLayout.LayoutParams(-1,d(27)));TextView am=label(period,12,MUTED,true);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.topMargin=d(5);time.addView(am,ap);row.addView(time,new LinearLayout.LayoutParams(d(61),-2));
             ImageView avatar=new ImageView(activity);avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);avatar.setBackground(activity.bg(0xff302a43,14));avatar.setClipToOutline(true);avatar.setImageResource(R.drawable.ic_pet_avatar);avatar.setContentDescription("Foto de "+a.optString("pet"));Bitmap cached=thumbnails.get(id);if(cached!=null)avatar.setImageBitmap(cached);
             LinearLayout.LayoutParams av=new LinearLayout.LayoutParams(d(54),d(54));av.rightMargin=d(10);row.addView(avatar,av);if(a.optBoolean("hasPhoto")&&!id.isEmpty())photoViews.put(id,avatar);
             LinearLayout copy=activity.vertical();TextView name=label(a.optString("pet"),19,INK,true);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);copy.addView(name);
@@ -146,9 +146,9 @@ final class PetAgendaPage extends InstallerPage {
         if(Arrays.asList("review","quoted","confirmed").contains(state))activity.button(card,"Cancelar cita",()->activity.confirm("Cancelar cita","El turno se liberará y se notificará al cliente cuando el bot esté conectado.",()->mutate(activity.obj("action","cancel","id",a.optString("id")))));
     }
     private void queueThumbnails(){
-        if(thumbnailBusy||!active()||!activity.active)return;
+        if(thumbnailBusy||pending||!active()||!activity.active)return;
         final long now=System.currentTimeMillis();String candidate=null;
-        for(String id:photoViews.keySet())if(thumbnails.get(id)==null&&now-failedPhotos.getOrDefault(id,0L)>60000){candidate=id;break;}
+        int inspected=0;for(String id:photoViews.keySet()){if(++inspected>24)break;Long failed=failedPhotos.get(id);if(thumbnails.get(id)==null&&(failed==null||now-failed>60000)){candidate=id;break;}}
         if(candidate==null)return;final String id=candidate;thumbnailBusy=true;
         new Thread(()->{Bitmap decoded=null;try{
             JSONObject result=activity.request("pet-agenda",activity.obj("action","photo","id",id),session);

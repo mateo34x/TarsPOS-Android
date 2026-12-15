@@ -37,6 +37,7 @@ public class MainActivity extends AppCompatActivity {
  }
  void setLoginVisible(boolean visible){
   visible=visible||!dashboardAuthenticated;
+  if(visible)homeAgenda=null;
   if(petHeader!=null)petHeader.setVisibility(!visible&&"Inicio".equals(tab)&&data!=null?View.GONE:View.VISIBLE);
   login.setVisibility(visible?View.VISIBLE:View.GONE);
   if(loginScroll!=null)loginScroll.setVisibility(visible?View.VISIBLE:View.GONE);

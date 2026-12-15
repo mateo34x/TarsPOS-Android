@@ -53,7 +53,7 @@ struct PetAgendaView: View {
                         Menu{ForEach(filters,id:\.0){item in Button{filter=item.0;expandedID=nil}label:{if filter==item.0{Label(item.1,systemImage:"checkmark")}else{Text(item.1)}}}}label:{HStack(spacing:5){Text(filters.first(where:{$0.0==filter})?.1 ?? "Todas").lineLimit(1);Image(systemName:"chevron.down").font(.caption2)}.font(.caption.weight(.semibold)).foregroundStyle(TarsTheme.muted).padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:12))}
                     }
                     if !error.isEmpty{Text(error).font(.footnote).foregroundStyle(.orange)}
-                    if shown.isEmpty && error.isEmpty{ProgressView().frame(maxWidth:.infinity).padding(24)}
+                    if shown.isEmpty{if error.isEmpty{ProgressView().frame(maxWidth:.infinity).padding(24)}}
                     else if visibleRows.isEmpty{Text("No hay citas para esta fecha y filtro.").font(.subheadline).foregroundStyle(TarsTheme.muted).frame(maxWidth:.infinity).padding(.vertical,26).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}
                     LazyVStack(spacing:11){
                         ForEach(Array(visibleRows.enumerated()),id:\.offset){ entry in
@@ -67,6 +67,7 @@ struct PetAgendaView: View {
         .toolbar(.hidden,for:.navigationBar)
         .refreshable{await load()}
         .onChange(of:scope){_ in expandedID=nil;error=""}
+        .onChange(of:photoScope){_ in thumbnails.removeAll();failedPhotos.removeAll()}
         .task(id:scope+"-\(pos.connected)"){
             while !Task.isCancelled&&pos.connected{
                 await load()
@@ -76,7 +77,7 @@ struct PetAgendaView: View {
         .task(id:photoScope+"-"+visibleRows.map{$0.str("id")}.joined(separator:",")+"-\(pos.connected)"){
             guard pos.connected else{return}
             let captured=photoScope
-            for a in visibleRows where a.flag("hasPhoto"){
+            for a in visibleRows.prefix(24) where a.flag("hasPhoto"){
                 guard !Task.isCancelled,captured==photoScope else{return}
                 let cacheKey=photoKey(a)
                 if thumbnails[cacheKey] != nil || failedPhotos.contains(cacheKey){continue}

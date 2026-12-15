@@ -15,6 +15,7 @@ abstract class InstallerPage {
     final Runnable back;
     private boolean pending;
     boolean embedded;
+    final boolean requestInFlight(){return pending;}
 
     InstallerPage(MainActivity activity, String title, Runnable back) {
         this.activity = activity;
