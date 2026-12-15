@@ -51,7 +51,7 @@ struct PetManagementView: View {
     private var total:Int{selectedService.num("price")+products.reduce(0){$0+$1.num("price")*(cart[$1.str("id")] ?? 0)}}
     private var transferred:Int{payment=="transfer" ? total:payment=="mixed" ? (Int(bank) ?? 0):0}
     private var cashDue:Int{max(0,total-transferred)}
-    private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || (bankVerified && proof != nil))}
+    private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || (data.obj("capabilities").flag("paymentProof") && bankVerified && proof != nil))}
     private func cop(_ n:Int)->String { "$ "+n.formatted(.number.locale(Locale(identifier:"es_CO"))) }
     private func date(_ n:Int)->String {
         guard n>0 else{return "Sin visita registrada"}
@@ -123,6 +123,7 @@ struct PetManagementView: View {
                 if payment != "transfer"{TextField("Efectivo recibido",text:$tender).keyboardType(.numberPad);HStack{ForEach([20000,50000,100000],id:\.self){n in Button(cop(n)){tender=String(n)}.font(.caption).buttonStyle(.bordered)}};LabeledContent("Cambio",value:cop(max(0,(Int(tender) ?? 0)-cashDue)))}
                 if payment != "cash"{
                     Text("Comprobante de transferencia").font(.headline)
+                    if !data.obj("capabilities").flag("paymentProof"){Text("Actualiza el servidor PET para guardar comprobantes de pago.").font(.caption).foregroundStyle(.orange)}
                     HStack{
                         Button{showCamera=true}label:{Label(proof==nil ? "Tomar foto":"Repetir foto",systemImage:"camera")}.buttonStyle(.bordered).disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
                         PhotosPicker(selection:$pickedProof,matching:.images){Label("Galería",systemImage:"photo.on.rectangle")}.buttonStyle(.bordered)
