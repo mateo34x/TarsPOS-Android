@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' version '8.7.3' }
 android { namespace 'com.tars.pos'; compileSdk 35
- defaultConfig { applicationId 'com.tars.pet'; minSdk 23; targetSdk 35; versionCode 6; versionName '0.0.6' }
+ defaultConfig { applicationId 'com.tars.pet'; minSdk 23; targetSdk 35; versionCode 7; versionName '0.0.7' }
 }
 dependencies { testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'; testImplementation 'junit:junit:4.13.2'; implementation 'com.squareup.okhttp3:okhttp:4.12.0'; implementation 'com.google.android.material:material:1.13.0' }

@@ -235,7 +235,13 @@ public class MainActivity extends AppCompatActivity {
   if(token.isEmpty()){Toast.makeText(this,"Introduce primero la clave individual",Toast.LENGTH_LONG).show();return;}
   ServerControlPage page=new ServerControlPage(this);page.show();page.start();
  }
- static final int TERMUX_WIFI_PERMISSION=1907;
+ static final int TERMUX_WIFI_PERMISSION=1907, TERMUX_REMOTE_PERMISSION=1908;
+ void setupRemoteWifi(){
+  if(!"127.0.0.1".equals(serverHost)||!dashboardAuthenticated){Toast.makeText(this,"Usa esta opción en el Android servidor conectado con 127.0.0.1.",Toast.LENGTH_LONG).show();return;}
+  String ip=LocalNetworkCard.detectWifiIP(this);
+  if(!PrivateWifiAddress.isPrivate(ip)){Toast.makeText(this,"Conecta el Android a una red Wi-Fi privada.",Toast.LENGTH_LONG).show();return;}
+  confirm("Habilitar acceso remoto","Confirma que Central tiene la ruta privada preparada para "+ip+". Se valida HTTPS y se configura el conector privado; no se abren puertos WAN.",()->runWifiSetup(true));
+ }
  void setupLocalWifi(){
   if(!"127.0.0.1".equals(serverHost)||!dashboardAuthenticated){
    Toast.makeText(this,"Esta opción se ejecuta en el Android servidor conectado con 127.0.0.1.",Toast.LENGTH_LONG).show();return;
@@ -246,13 +252,14 @@ public class MainActivity extends AppCompatActivity {
   }
   confirm("Habilitar acceso por Wi-Fi","Se habilitará HTTPS en "+ip+":8866 sin Cloudflare. Termux mostrará la URL, huella y clave del propietario. No se cambian el bot, Central ni el túnel existente.",()->runLocalWifi());
  }
- void runLocalWifi(){
+ void runLocalWifi(){runWifiSetup(false);}
+ void runWifiSetup(boolean remote){
   if(!"127.0.0.1".equals(serverHost)||!dashboardAuthenticated)return;
   String ip=LocalNetworkCard.detectWifiIP(this);
   if(!PrivateWifiAddress.isPrivate(ip)){Toast.makeText(this,"IP Wi-Fi no disponible.",Toast.LENGTH_LONG).show();return;}
   final String permission="com.termux.permission.RUN_COMMAND";
   if(androidx.core.content.ContextCompat.checkSelfPermission(this,permission)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
-   androidx.core.app.ActivityCompat.requestPermissions(this,new String[]{permission},TERMUX_WIFI_PERMISSION);return;
+   androidx.core.app.ActivityCompat.requestPermissions(this,new String[]{permission},remote?TERMUX_REMOTE_PERMISSION:TERMUX_WIFI_PERMISSION);return;
   }
   try{
    String script;
@@ -260,10 +267,18 @@ public class MainActivity extends AppCompatActivity {
     byte[] bytes=new byte[4096];int n;while((n=in.read(bytes))!=-1){buffer.write(bytes,0,n);if(buffer.size()>65536)throw new java.io.IOException("Script demasiado grande");}
     script=buffer.toString("UTF-8");
    }
+   if(remote){
+    String remoteScript;
+    try(java.io.InputStream in=getAssets().open("remote-wifi-setup.sh");java.io.ByteArrayOutputStream buffer=new java.io.ByteArrayOutputStream()){
+     byte[] bytes=new byte[4096];int n;while((n=in.read(bytes))!=-1){buffer.write(bytes,0,n);if(buffer.size()>65536)throw new java.io.IOException("Script demasiado grande");}
+     remoteScript=buffer.toString("UTF-8");
+    }
+    script="set -e\n(\n"+script+"\n)\n"+remoteScript;
+   }
    Intent intent=new Intent("com.termux.RUN_COMMAND");
    intent.setClassName("com.termux","com.termux.app.RunCommandService");
    intent.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/bash");
-   intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-c",script,"tars-wifi-local",ip});
+   intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-c",script,"tars-wifi",ip,remote?"--remote":"--local"});
    intent.putExtra("com.termux.RUN_COMMAND_WORKDIR","/data/data/com.termux/files/home");
    intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND",false);
    intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION","0");
@@ -409,7 +424,7 @@ public class MainActivity extends AppCompatActivity {
   section("Canales");tile("Punto físico",money(pos),PANEL,null);tile("WhatsApp",money(wa),PANEL,null);
  }
  void startInboxService(){getSharedPreferences("inbox_lifecycle",0).edit().putBoolean("enabled",true).commit();Intent i=new Intent(this,InboxService.class);try{if(android.os.Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);Toast.makeText(this,"Inicio del servicio solicitado",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Error de servicio: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}}
- @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==TERMUX_WIFI_PERMISSION){if(g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)setupLocalWifi();else Toast.makeText(this,"Permiso Termux necesario para configurar el Wi-Fi.",Toast.LENGTH_LONG).show();return;}if(r==TERMUX_RUN_PERMISSION&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)recoverSupervisor();if(r==DeliverySettingsPage.ORIGIN_PERMISSION&&installerPage instanceof DeliverySettingsPage)((DeliverySettingsPage)installerPage).useLocation();if(r==82&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startInboxService();}
+ @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==TERMUX_REMOTE_PERMISSION){if(g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)setupRemoteWifi();else Toast.makeText(this,"Permiso Termux necesario para acceso remoto.",Toast.LENGTH_LONG).show();return;}if(r==TERMUX_WIFI_PERMISSION){if(g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)setupLocalWifi();else Toast.makeText(this,"Permiso Termux necesario para configurar el Wi-Fi.",Toast.LENGTH_LONG).show();return;}if(r==TERMUX_RUN_PERMISSION&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)recoverSupervisor();if(r==DeliverySettingsPage.ORIGIN_PERMISSION&&installerPage instanceof DeliverySettingsPage)((DeliverySettingsPage)installerPage).useLocation();if(r==82&&g.length>0&&g[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startInboxService();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleInboxIntent(i);}
  void handleInboxIntent(Intent i){if(i==null||!i.getBooleanExtra("openInbox",false))return;if(!dashboardAuthenticated){pendingInboxIntent=new Intent(i);i.removeExtra("openInbox");return;}String id=i.getStringExtra("chatId");i.removeExtra("openInbox");if(id!=null){String identity=android.util.Base64.encodeToString(hashInboxKey(token),android.util.Base64.NO_WRAP);if(!serverHost.equals(i.getStringExtra("chatHost"))||test!=i.getBooleanExtra("chatMode",true)||!identity.equals(i.getStringExtra("chatIdentity")))return;}go("Inbox");if(id!=null&&!token.isEmpty())openInbox(id);}
  byte[] hashInboxKey(String value){try{return java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8"));}catch(Exception e){throw new IllegalStateException(e);}}

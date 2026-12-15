@@ -70,7 +70,7 @@ final class ServerControlPage extends InstallerPage {
         tile(row,"Consultar estado","status",R.drawable.ic_server_status,TILE,NEUTRAL,this::load);
         row = row();
         tile(row,"Crear respaldo","backup",R.drawable.ic_server_backup,TILE,NEUTRAL,() -> command("Crear respaldo","backup"));
-        tile(row,"Ver registros","logs",R.drawable.ic_server_logs,TILE,NEUTRAL,this::openLogs);
+        tile(row,"Ver registros","logs",R.drawable.ic_server_logs,TILE,NEUTRAL,()->openLogs(false));
         row = row();
         tile(row,"Vincular WhatsApp","pair",R.drawable.ic_server_link,TILE,NEUTRAL,this::pairDialog);
         tile(row,"Comprobar impresora","printer",R.drawable.ic_print,TILE,NEUTRAL,()->command("Comprobar impresora","printer"));
@@ -80,6 +80,7 @@ final class ServerControlPage extends InstallerPage {
         test.setMinHeight(activity.dp(46)); test.setGravity(Gravity.CENTER_VERTICAL);
         test.setFocusable(true); test.setOnClickListener(v -> command("Imprimir prueba USB","printerTest"));
         actions.put("printerTest",test); print.addView(test);
+        activity.button(print,"Registro de impresiones",()->openLogs(true));
 
         LinearLayout auto = card();
         startup = new SwitchCompat(activity);
@@ -242,22 +243,23 @@ final class ServerControlPage extends InstallerPage {
         })) { submitting=false;deferredCommand=command;deferredPhone=phone;enableActions(); }
     }
 
-    private void openLogs(){
+    private void openLogs(boolean printerOnly){
         final class LogsPage extends InstallerPage {
             final TextView contents;
             LogsPage(){
-                super(ServerControlPage.this.activity,"Registros del supervisor",ServerControlPage.this::resume);
+                super(ServerControlPage.this.activity,printerOnly?"Registro de impresiones":"Registros del supervisor",ServerControlPage.this::resume);
                 screen.setBackgroundColor(PAGE);
                 contents=activity.text("",15,activity.INK,false);
                 body.addView(contents);body.addView(status);activity.button(body,"Actualizar registros",this::update);
             }
             void update(){call("server-control",null,value->{
-                JSONArray lines=value==null?null:value.optJSONArray("events");
+                JSONArray lines=value==null?null:value.optJSONArray(printerOnly?"printerEvents":"events");
                 StringBuilder out=new StringBuilder();
                 if(lines!=null)for(int i=lines.length()-1;i>=0;i--){
                     JSONObject line=lines.optJSONObject(i);
                     if(line!=null)out.append(activity.date(line.optLong("at"))).append(" · ").append(line.optString("message")).append('\n');
                 }
+                if(printerOnly&&value!=null&&value.optBoolean("printerPaused"))out.insert(0,"IMPRESIÓN SUSPENDIDA · revisa el papel antes de ejecutar una prueba USB.\n\n");
                 contents.setText(out.length()==0?"Sin registros disponibles":out.toString());
             });}
         }

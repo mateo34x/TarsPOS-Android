@@ -8,6 +8,7 @@ struct ServerControlView: View {
     @State private var submitting = false
     @State private var selected: String?
     @State private var showingLogs = false
+    @State private var printerOnly = false
     @State private var showingPair = false
     @State private var showingCentral = false
     @State private var centralOrigin = ""
@@ -53,12 +54,14 @@ struct ServerControlView: View {
                     tile("Reiniciar","arrow.clockwise",Color(red:37/255,green:54/255,blue:74/255),Color(red:165/255,green:206/255,blue:248/255),disabled:disabled || !running){selected="restart"}
                     tile("Consultar estado","waveform.path",neutral,light,disabled:reading){Task{await load()}}
                     tile("Crear respaldo","externaldrive.badge.plus",neutral,light,disabled:disabled){selected="backup"}
-                    tile("Ver registros","terminal",neutral,light,disabled:false){showingLogs=true}
+                    tile("Ver registros","terminal",neutral,light,disabled:false){printerOnly=false;showingLogs=true}
                     tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){pairPhone="+57 ";pairError="";showingPair=true}
                     tile("Comprobar impresora","printer",neutral,light,disabled:disabled){selected="printer"}
                     tile("Imprimir prueba USB","doc.text",neutral,light,disabled:disabled || !running){selected="printerTest"}
                     
                 }
+                Button { printerOnly=true;showingLogs=true } label: { Label("Registro de impresiones",systemImage:"list.bullet.rectangle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(cardColor,in:RoundedRectangle(cornerRadius:16)) }.buttonStyle(.plain)
+                if state.flag("printerPaused"){Text("Impresión suspendida · revisa el papel antes de una prueba USB.").font(.footnote).foregroundStyle(red)}
                 VStack(alignment:.leading,spacing:4) {
                     Toggle(isOn:Binding(get:{state.flag("auto")},set:{ value in Task{await execute(value ? "autoOn":"autoOff")} })) {
                         Label("Arranque automático",systemImage:"iphone").font(.headline)
@@ -72,7 +75,7 @@ struct ServerControlView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented:$showingLogs){
             List {
-                let entries=Array(state.rows("events").reversed())
+                let entries=Array(state.rows(printerOnly ? "printerEvents":"events").reversed())
                 if entries.isEmpty { Text("Sin registros disponibles") }
                 ForEach(Array(entries.enumerated()),id:\.offset) { entry in
                     VStack(alignment:.leading){
@@ -80,7 +83,7 @@ struct ServerControlView: View {
                         if let at=entry.element["at"] as? Double { Text(Date(timeIntervalSince1970:at/1000),format:.dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
-            }.navigationTitle("Registros del supervisor").task{await load()}.refreshable{await load()}
+            }.navigationTitle(printerOnly ? "Registro de impresiones":"Registros del supervisor").task{await load()}.refreshable{await load()}
         }
         .sheet(isPresented:$showingPair){pairForm}
         .sheet(isPresented:$showingCentral,onDismiss:{centralCode=""}){centralForm}
