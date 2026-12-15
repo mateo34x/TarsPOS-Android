@@ -108,5 +108,7 @@ if [[ "$lan" == s || "$lan" == S ]];then
  cat "$root/.setup-iphone-key";printf '\n'
  printf 'Huella SHA-256: ';openssl x509 -in "$root/tls/cert.pem" -outform DER | sha256sum | cut -d' ' -f1
 fi
+read -r -p '¿Preparar controlador de impresora USB PET? [s/N] ' usb
+if [[ "$usb" == s || "$usb" == S ]];then bash "$here/prepare-printer.sh" || echo 'Controlador pendiente. Puedes instalarlo desde la guía sin reinstalar PET.';fi
 echo 'TARS Pet listo para pruebas locales. Bot desactivado inicialmente. Vincula una cuenta distinta del POS desde Control del servidor.'
 echo 'Central: vinculación disponible desde el controlador compatible; acceso remoto aún requiere validación.'

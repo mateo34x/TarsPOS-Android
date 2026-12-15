@@ -15,9 +15,17 @@ const clean=(s,n)=>typeof s==='string'?s.trim().replace(/[\x00-\x1f\x7f]/g,' ').
 const active=a=>['review','quoted','confirmed','in_service'].includes(a.status);
 const phoneRE=/^[1-9]\d{7,14}$/;
 const jidRE=/^[0-9]{5,24}@(s\.whatsapp\.net|lid)$/;
-const statusLabel={review:'Pendiente de valoración',quoted:'Esperando aceptación',confirmed:'Confirmada',in_service:'En servicio',completed:'Finalizada',cancelled:'Cancelada',expired:'Vencida'};
+const statusLabel={review:'Pendiente de valoración',quoted:'Esperando aceptación',confirmed:'Confirmada',in_service:'En servicio',completed:'Lista para recoger',cancelled:'Cancelada',expired:'Vencida'};
 const validSettings=s=>s&&typeof s.enabled==='boolean'&&timeRE.test(s.open)&&timeRE.test(s.close)&&s.open<s.close&&Array.isArray(s.weekdays)&&s.weekdays.length>0&&new Set(s.weekdays).size===s.weekdays.length&&s.weekdays.every(d=>Number.isInteger(d)&&d>=0&&d<=6)&&Number.isInteger(s.step)&&s.step>=15&&s.step<=60&&Number.isInteger(s.lead)&&s.lead>=0&&s.lead<=180&&Number.isInteger(s.horizon)&&s.horizon>=1&&s.horizon<=90&&timeRE.test(s.reminder)&&Array.isArray(s.services)&&s.services.length>0&&s.services.length<=20&&s.services.every(x=>clean(x.name,60)===x.name&&x.name.length>=2&&Number.isInteger(x.minutes)&&x.minutes>=15&&x.minutes<=360);
-function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
+function petReceipt(a,brand={},copy=false){
+ const safe=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,' ').trim();
+ const parts=[];const line=x=>parts.push(Buffer.from(safe(x)+'\n','ascii'));
+ const wrap=x=>{let v=safe(x);while(v.length>41){let end=v.lastIndexOf(' ',41);if(end<1)end=41;line(v.slice(0,end));v=v.slice(end).trim();}if(v)line(v);};
+ parts.push(Buffer.from([27,64,27,97,1,27,69,1]));wrap(brand.name||'TARS PET');parts.push(Buffer.from([27,69,0]));wrap(brand.address);if(/^\d{8,15}$/.test(brand.whatsapp||''))line('WhatsApp: '+brand.whatsapp);
+ parts.push(Buffer.from([27,97,0]));line('-'.repeat(41));line((copy?'COPIA ':'')+'COMPROBANTE DE SERVICIO');wrap(a.id);line(a.date+' '+clock(a.start));wrap('Cliente: '+a.owner);wrap('Mascota: '+a.pet);wrap('Servicio: '+a.service);line('-'.repeat(41));
+ parts.push(Buffer.from([27,69,1]));line('TOTAL $ '+Number(a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
+}
+function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos');
  fs.mkdirSync(photos,{recursive:true,mode:0o700});
@@ -25,6 +33,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
  db.owners??={};db.pets??={};db.priceCatalog??=[];
+ // A crash after sending to USB must never cause an automatic reprint.
+ let interrupted=false;for(const a of Object.values(db.appointments))if(a.printStatus==='sending'){a.printStatus='uncertain';interrupted=true;}
+ if(interrupted)atomic(file,JSON.stringify(db));
+ function messages(){return db.messages??{welcome:'¡Hola! 🐾 Bienvenido a '+(businessProfile()?.name||'TARS Pet')+'.',closing:'Muchas gracias por preferirnos.'};}
  let broken=false,busyTick=false,chain=Promise.resolve();
  function save(){if(broken)throw Error('Persistencia no disponible');try{atomic(file,JSON.stringify(db));}catch(e){broken=true;throw e;}}
  function write(fn){if(broken)throw Error('Persistencia no disponible');const before=structuredClone(db);try{const result=fn();save();return result;}catch(e){db=before;throw e;}}
@@ -40,7 +52,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   const first=instant(date,db.settings.open),last=instant(date,db.settings.close),out=[];
   for(let start=first;start+Math.max(90,minutes)*MIN<=last;start+=db.settings.step*MIN){
    if(start<now()+(ignoreLead?0:db.settings.lead)*MIN)continue;
-   if(Object.values(db.appointments).some(a=>a.id!==exclude&&active(a)&&!(ownerJid&&a.jid===ownerJid&&a.start===start)&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start))continue;
+   if(Object.values(db.appointments).some(a=>a.id!==exclude&&(active(a)||a.status==='completed')&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start))continue;
    out.push(clock(start));
   }return out;
  }
@@ -73,11 +85,24 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   const rows=Object.values(db.appointments).filter(a=>a.date===date).sort((a,b)=>a.start-b.start),counts={};
   for(const a of rows)counts[a.status]=(counts[a.status]||0)+1;
   const appointments=rows.filter(a=>filter==='all'||a.status===filter).map(publicRow);
-  return {date,today:today(now()),timezone:ZONE,counts,total:rows.length,appointments,settings:structuredClone(db.settings)};
+  const all=Object.values(db.appointments).sort((a,b)=>a.start-b.start);
+  const pending=all.filter(a=>['review','quoted'].includes(a.status));
+  const processing=all.filter(a=>a.status==='in_service');
+  const summary={confirmed:all.filter(a=>a.status==='confirmed').length,requests:pending.length,in_service:processing.length,completed:counts.completed||0};
+  return {date,today:today(now()),timezone:ZONE,counts,total:rows.length,summary,appointments,pendingAppointments:pending.map(publicRow),inServiceAppointments:processing.map(publicRow),settings:structuredClone(db.settings)};
  }
  function admin(body){
   expire();
   if(body.action==='list')return list(body.date||today(now()),body.filter||'all');
+  if(body.action==='messages')return {...messages()};
+  if(body.action==='setMessages'){
+   if(Object.keys(body).some(k=>!['action','welcome','closing'].includes(k))||![body.welcome,body.closing].every(v=>typeof v==='string'&&v.trim().length>=1&&v.length<=1000&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))throw Error('Mensajes inválidos (1–1000 caracteres)');
+   write(()=>{db.messages={welcome:body.welcome.trim(),closing:body.closing.trim()};});return {message:'Mensajes guardados'};
+  }
+  if(body.action==='printerTest'){
+   if(!testMode||typeof printReceipt!=='function')throw Error('Prueba de impresora no disponible');
+   return Promise.resolve().then(()=>printReceipt(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS PET\nPRUEBA USB - SIN COBRO\n\n'),Buffer.from([29,86,0])]))).then(()=>({message:'Datos de prueba enviados. Comprueba el papel.'}));
+  }
   if(body.action==='settings'){
    if(!validSettings(body.settings))throw Error('Horarios o servicios inválidos');
    if(new Set(body.settings.services.map(s=>s.name.toLocaleLowerCase('es'))).size!==body.settings.services.length)throw Error('Los nombres de servicios no pueden repetirse');
@@ -101,6 +126,17 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
    write(()=>{pet.temperament=body.temperament;pet.notes=clean(body.notes,2000);});return {message:'Perfil actualizado'};
   }
   const a=db.appointments[body.id];if(!a)throw Error('Cita no encontrada');
+  if(body.action==='print'){
+   if(a.status!=='completed'||!Number.isSafeInteger(a.price)||a.price<0)throw Error('Solo servicios finalizados con precio acordado');
+   if(testMode)return {message:'Impresión simulada; no se envió papel'};
+   if(typeof printReceipt!=='function')throw Error('Impresora no configurada');
+   if(a.printStatus==='sending'||(a.lastPrintAt&&now()-a.lastPrintAt<5000))throw Error('Impresión reciente o pendiente. Revisa el papel');
+   const copy=['sent','uncertain'].includes(a.printStatus);
+   if(copy&&body.confirmCopy!==true)throw Error('Confirma que deseas imprimir una copia tras revisar el papel');
+   const ticket=petReceipt(a,businessProfile(),copy);
+   write(()=>{a.printStatus='sending';a.lastPrintAt=now();});
+   return Promise.resolve().then(()=>printReceipt(ticket)).then(()=>{write(()=>{a.printStatus='sent';});return {message:'Comprobante enviado. Comprueba el papel'};},()=>{write(()=>{a.printStatus='uncertain';});throw Error('Impresión no confirmada; revisa el papel antes de repetir');});
+  }
   if(body.action==='photo'){
    if(!/^[a-f0-9-]{36}\.jpg$/.test(a.photo))throw Error('Foto no disponible');
    return {image:fs.readFileSync(path.join(photos,a.photo)).toString('base64')};
@@ -115,7 +151,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
   if(body.action==='state'){
    const next={confirmed:'in_service',in_service:'completed'}[a.status];
    if(body.status!==next)throw Error('Transición no permitida');
-   write(()=>{a.status=next;a.updated=now();if(next==='completed'&&db.pets[a.petUid])db.pets[a.petUid].lastVisit=now();});return {message:'Estado actualizado'};
+   write(()=>{a.status=next;a.updated=now();if(next==='completed'){if(db.pets[a.petUid])db.pets[a.petUid].lastVisit=now();queue(a,'ready','🐾 '+a.pet+' está listo para recoger. '+messages().closing);}});return {message:'Estado actualizado'};
   }
   throw Error('Acción no permitida');
  }
@@ -151,15 +187,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
    else if(command[1]==='CANCELAR'){try{write(()=>cancel(a));reply='Cita '+a.id+' cancelada. El horario queda disponible.';}catch(e){reply=e.message;}}
    else if(a.status==='confirmed')reply='Tu cita '+a.id+' ya está confirmada.';
    else if(a.status!=='quoted'||a.start<=now())reply='La cotización no está disponible. Contacta a la peluquería.';
-   else {write(()=>{a.status='confirmed';a.updated=now();});reply='Cita confirmada: '+a.id+'\n'+a.pet+' · '+a.date+' '+clock(a.start)+'\nPrecio acordado: $'+a.price+' COP. Para cancelar: CANCELAR '+a.id+'.';}
+   else if(!available(a.date,a.minutes,a.id,true).includes(clock(a.start)))reply='El turno ya no está disponible. Contacta a la peluquería.';
+   else {write(()=>{a.status='confirmed';a.updated=now();});reply='Cita confirmada: '+a.id+'\n'+a.pet+' · '+a.date+' '+clock(a.start)+'\nPrecio acordado: $'+a.price+' COP. Para cancelar: CANCELAR '+a.id+'.\n'+messages().closing;}
   }else if(upper==='MIS CITAS'||upper==='CANCELAR'){
    const rows=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).sort((a,b)=>a.start-b.start);
    reply=rows.length?rows.map(a=>a.id+' · '+a.pet+' · '+a.date+' '+clock(a.start)+' · '+statusLabel[a.status]+(a.status==='quoted'?'\n$'+a.price+' COP · ACEPTAR '+a.id:'')+'\nCANCELAR '+a.id).join('\n\n'):'No tienes citas activas.';
   }else if(upper==='SALIR'){
-   write(()=>{delete db.drafts[jid];});reply='Solicitud cerrada. Escribe AGENDAR cuando quieras comenzar.';
+   write(()=>{delete db.drafts[jid];});reply='Solicitud cerrada. Escribe AGENDAR cuando quieras comenzar.\n'+messages().closing;
   }else if(upper==='AGENDAR'||!draft(jid)){
    if(upper==='AGENDAR'||/^(HOLA|BUEN[OA]S.*|BUEN DIA|BUEN DÍA|CITA|CITAS)$/i.test(text)){
-    write(()=>{db.drafts[jid]={stage:'owner',updated:now()};});reply='¡Hola! 🐾 Bienvenido a TARS Pet. Te ayudaremos a solicitar una cita. Precio y duración sujetos a valoración. Escribe SALIR en cualquier momento.\n'+prompt.owner;
+    write(()=>{db.drafts[jid]={stage:'owner',updated:now()};});reply=messages().welcome+'\nTe ayudaremos a solicitar una cita. Precio y duración sujetos a valoración. Escribe SALIR en cualquier momento.\n'+prompt.owner;
    }else reply='Escribe AGENDAR para solicitar una cita o MIS CITAS para consultar o cancelar.';
   }else{
    const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
@@ -220,4 +257,4 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage}={}){
  }
  return {handle,tick,admin,list,available,settings:()=>structuredClone(db.settings)};
 }
-module.exports={createPet,today,shift,instant,defaults};
+module.exports={createPet,today,shift,instant,defaults,petReceipt};

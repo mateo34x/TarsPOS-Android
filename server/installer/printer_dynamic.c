@@ -10,12 +10,15 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifndef TARS_PRINTER_DIR
+#define TARS_PRINTER_DIR "TarsPOS"
+#endif
 int main(int argc,char **argv){
   if(argc!=2){fputs("Se requiere FD de termux-usb\n",stderr);return 2;}
   char *end=NULL;errno=0;long fd=strtol(argv[1],&end,10);
   if(errno||!end||*end||fd<0||fd>INT_MAX||fcntl((int)fd,F_GETFD)<0)return 2;
   const char *home=getenv("HOME");
-  char file[4096];int n=home?snprintf(file,sizeof(file),"%s/TarsPOS/receipt.bin",home):-1;
+  char file[4096];int n=home?snprintf(file,sizeof(file),"%s/" TARS_PRINTER_DIR "/receipt.bin",home):-1;
   if(n<0||(size_t)n>=sizeof(file))return 2;
   int input=open(file,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
   struct stat st;

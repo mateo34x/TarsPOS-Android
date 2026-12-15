@@ -70,9 +70,9 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         if(req.method!=='POST')return send(405,{error:'Método inválido'});
         const data=await readBody(req,16000);
         if(!admin(req))return send(401,{error:'Acceso revocado'});
-        return send(200,selected.admin(data));
+        return send(200,await selected.admin(data));
       }
-      if(pet && !['/api/dashboard','/api/session-health','/api/business-settings'].includes(route))return send(404,{error:'Ruta no disponible en TARS Pet'});
+      if(pet && !['/api/dashboard','/api/session-health','/api/business-settings','/api/action'].includes(route))return send(404,{error:'Ruta no disponible en TARS Pet'});
       if (req.method === 'GET') {
         if (route === '/api/inbox') {
           contact(req,test);
@@ -111,6 +111,11 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
             throw new RequestError(401,'Acceso revocado');
           }
         };
+        if(pet && route==='/api/action'){
+          if(data.action!=='catalog')return send(404,{error:'Acción POS no disponible en TARS Pet'});
+          if(test)return send(400,{error:'Edita los productos en modo real'});
+          return send(200,{message:await commercial.appAction(undefined,data,false,actor.name,authorize)});
+        }
         if (route === '/api/business-settings' && commercial.updateBusiness) return send(200,await commercial.updateBusiness(data,authorize));
         if (route === '/api/delivery-settings' && commercial.updateDelivery) return send(200,await commercial.updateDelivery(data,authorize));
         if (route === '/api/delivery-simulate' && commercial.simulateDelivery) return send(200,await commercial.simulateDelivery(data,authorize));

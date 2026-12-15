@@ -61,8 +61,9 @@ function startUsbMonitor(shouldPrompt=()=>true){
 }
 async function transfer(bytes) {
   const device = await usbDevice(3000);
-  const home = path.join(process.env.HOME, 'TarsPOS');
+  const home = path.join(process.env.HOME, fs.existsSync(path.join(__dirname,'pet-mode'))?'TarsPet':'TarsPOS');
   const target = path.join(home, 'receipt.bin');
+  if(!fs.existsSync(path.join(home,'printer_dynamic')))throw Error('Controlador USB no instalado');
   fs.writeFileSync(target, bytes, {mode:0o600});
   try {
     const r = await exec('termux-usb', ['-e', path.join(home,'printer_dynamic'), device], {timeout:25000});

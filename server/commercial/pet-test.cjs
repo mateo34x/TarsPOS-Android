@@ -28,3 +28,21 @@ test('Pet: intake, same-day/future slots, review, quote acceptance, cancel owner
 test('Pet: no reminder when disabled and no repeat on uncertain send',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-'));try{const p=createPet({dir,now:()=>instant('2026-12-14','10:00'),sendMessage:()=>{throw Error('should not send')}});assert.equal(p.settings().enabled,false);await p.tick({});assert.throws(()=>p.admin({action:'settings',settings:{...defaults,open:'19:00'}}));}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('Pet: solicitudes separadas, confirmadas globales, 90 minutos sin solapamiento, transiciones y comprobante',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-agenda-'));let now=instant('2026-12-15','08:00'),prints=[];
+ try{
+  createPet({dir,now:()=>now});const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));
+  const row=(id,date,hour,status)=>({id,date,start:instant(date,hour),end:instant(date,hour)+60*60000,status,price:50000,minutes:60,expiresAt:instant(date,hour),jid:'573001234567@s.whatsapp.net',owner:'Ana',pet:'Luna',service:'Baño'});
+  db.appointments={A:row('A','2026-12-16','09:00','confirmed'),B:row('B','2026-12-17','09:00','review')};fs.writeFileSync(file,JSON.stringify(db));
+  const p=createPet({dir,now:()=>now,printReceipt:async b=>prints.push(b),businessProfile:()=>({name:'Peluquería'})});
+  let result=p.list('2026-12-15');assert.deepEqual(result.summary,{confirmed:1,requests:1,in_service:0,completed:0});assert.equal(result.appointments.length,0);assert.equal(result.pendingAppointments[0].id,'B');
+  assert.ok(!p.available('2026-12-16',30,'',false,'573001234567@s.whatsapp.net').includes('09:30'));
+  assert.ok(!p.available('2026-12-16',30).includes('10:00'));assert.ok(p.available('2026-12-16',30).includes('10:30'));
+  assert.throws(()=>p.admin({action:'print',id:'A'}));
+  p.admin({action:'state',id:'A',status:'in_service'});assert.equal(p.list('2026-12-16').summary.confirmed,0);assert.equal(p.list('2026-12-16').summary.in_service,1);
+  p.admin({action:'state',id:'A',status:'completed'});assert.deepEqual(p.list('2026-12-16').summary,{confirmed:0,requests:1,in_service:0,completed:1});
+  await p.admin({action:'print',id:'A'});assert.equal(prints.length,1);assert.match(prints[0].toString('ascii'),/Pago no registrado/);now+=6000;assert.throws(()=>p.admin({action:'print',id:'A'}));await p.admin({action:'print',id:'A',confirmCopy:true});assert.equal(prints.length,2);
+  p.admin({action:'setMessages',welcome:'Hola',closing:'Gracias'});assert.deepEqual(p.admin({action:'messages'}),{welcome:'Hola',closing:'Gracias'});assert.throws(()=>p.admin({action:'setMessages',welcome:'',closing:'x'}));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

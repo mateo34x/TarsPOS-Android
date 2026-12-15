@@ -36,7 +36,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  async function checkUsb(){
   if(usbCheck&&Date.now()-usbCheck.at<12000)return usbCheck;
-  const driver=fs.existsSync(path.join(home,'TarsPOS','printer_dynamic'));
+  const driver=fs.existsSync(path.join(home,petMode?'TarsPet':'TarsPOS','printer_dynamic'));
   try{
    const device=await require('./usb-printer').usbDevice(3000);
    if(usbPermission?.device!==device)usbPermission=null;
@@ -68,7 +68,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  async function status(authorization){
   const [serverState,tunnel,tls,usb]=await Promise.all([
-   serviceState(svc),serviceState(petMode?'tars-pet-tunnel':'tars-private-tunnel'),serviceState(petMode?'tars-pet-tls':'tars-private-tls'),petMode?{detected:false,driver:false,permission:'unknown'}:checkUsb()
+   serviceState(svc),serviceState(petMode?'tars-pet-tunnel':'tars-private-tunnel'),serviceState(petMode?'tars-pet-tls':'tars-private-tls'),checkUsb()
   ]);
   const running=serverState==='running';
   const [h,edge]=await Promise.all([running?apiHealth(authorization):null,cloudflareEdge(tunnel)]);
@@ -76,7 +76,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
     fs.existsSync(path.join(home,'.termux/boot',petMode?'tars-pet':'tars-installer'));
   const {at,...printer}=usb;
   return {running,serverState,petAvailable:petMode,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
-   tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
+   tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:petMode?'manual':h?.printerMode||'unknown',lastPrint},
    ...(petMode?{central:centralStatus()}:{}),job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
    linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
  }
@@ -109,7 +109,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   async autoOn(){const dir=path.join(home,'.termux/boot');fs.mkdirSync(dir,{recursive:true,mode:0o700});const f=path.join(dir,petMode?'tars-pet':'tars-installer');if(!fs.existsSync(f))fs.writeFileSync(f,'#!'+bin('bash')+'\ntermux-wake-lock\nsource "'+prefix+'/etc/profile.d/start-services.sh"\n',{mode:0o700,flag:'wx'});fs.rmSync(path.join(svdir,svc,'down'),{force:true});},
   async autoOff(){fs.writeFileSync(path.join(svdir,svc,'down'),'',{mode:0o600});},
   async printer(){
-   if(petMode)throw new ControlError('Impresora no disponible en TARS Pet.');
+   if(petMode&&!fs.existsSync(path.join(home,'TarsPet','printer_dynamic')))throw new ControlError('Instala el controlador USB PET desde la guía de instalación.');
    const usb=require('./usb-printer');
    const device=await usb.usbDevice().catch(()=>{throw new ControlError('No se detecta una impresora única por USB.');});
    try{const granted=await usb.preparePrinter();usbPermission={device:granted,status:'granted'};}
@@ -117,11 +117,11 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
    finally{usbCheck=null;}
   },
   async printerTest(authorization){
-   if(petMode)throw new ControlError('Impresora no disponible en TARS Pet.');
-   if(!await isRunning())throw new ControlError('Inicia el POS para hacer la impresión de prueba.');
+   if(petMode&&!fs.existsSync(path.join(home,'TarsPet','printer_dynamic')))throw new ControlError('Instala el controlador USB PET desde la guía de instalación.');
+   if(!await isRunning())throw new ControlError('Inicia el servidor para hacer la impresión de prueba.');
    lastPrint='sending';
    try{
-    const response=await fetch('http://127.0.0.1:'+upstream+'/api/action?mode=test',{
+    const response=await fetch('http://127.0.0.1:'+upstream+(petMode?'/api/pet-agenda?mode=test':'/api/action?mode=test'),{
      method:'POST',headers:{Authorization:authorization,'Content-Type':'application/json'},
      body:JSON.stringify({action:'printerTest'}),signal:AbortSignal.timeout(125000),redirect:'error'
     });
