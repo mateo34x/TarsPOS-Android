@@ -26,6 +26,23 @@ struct PetManagementView: View {
     @State private var history: JSON = [:]
     @State private var showHistory = false
     @State private var showEditor = false
+    @State private var cart:[String:Int]=[:]
+    @State private var selectedService:JSON=[:]
+    @State private var payment="cash"
+    @State private var tender=""
+    @State private var bank=""
+    @State private var bankVerified=false
+    @State private var pendingSale:JSON?
+    @State private var saleID=UUID().uuidString
+    @State private var showPay=false
+    @State private var stock=""
+    @State private var productActive=true
+    @State private var showProducts=false
+    private var products:[JSON]{data.rows("products")}
+    private var total:Int{selectedService.num("price")+products.reduce(0){$0+$1.num("price")*(cart[$1.str("id")] ?? 0)}}
+    private var transferred:Int{payment=="transfer" ? total:payment=="mixed" ? (Int(bank) ?? 0):0}
+    private var cashDue:Int{max(0,total-transferred)}
+    private var validSale:Bool{!busy && pendingSale==nil && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || bankVerified)}
     private func cop(_ n:Int)->String { "$ "+n.formatted(.number.locale(Locale(identifier:"es_CO"))) }
     private func date(_ n:Int)->String {
         guard n>0 else{return "Sin visita registrada"}
@@ -34,10 +51,9 @@ struct PetManagementView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
-                if !error.isEmpty {Text(error).foregroundStyle(.orange)}
-                if busy {ProgressView()}
-                if cashier {cashSections} else {clientSections}
+            Group{
+                if cashier{ScrollView{VStack(alignment:.leading,spacing:16){if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};cashSections}.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())}
+                else{List{if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}}
             }
             .navigationTitle(cashier ? "Caja":"Clientes")
             .toolbar {ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
@@ -46,35 +62,82 @@ struct PetManagementView: View {
             .refreshable {await load()}
             .sheet(isPresented:$showEditor){editor}
             .sheet(isPresented:$showHistory){historyView}
+            .sheet(isPresented:$showProducts){productList}
+            .confirmationDialog("Registrar "+cop(total),isPresented:$showPay){Button("Confirmar"){createSale()};Button("Cancelar",role:.cancel){}}message:{Text("Confirma el efectivo recibido y la transferencia verificada, si corresponde.")}
         }
     }
     @ViewBuilder private var cashSections:some View {
         let current=data.obj("current")
-        Section("Turno de caja"){
-            if current.isEmpty {Text("Caja cerrada");Button("Abrir caja"){begin("openCash")}}
-            else {
-                Text("Ventas: "+cop(current.num("total"))).font(.headline)
-                Text("Efectivo: "+cop(current.num("cash")))
-                Text("Transferencias: "+cop(current.num("transfer")))
-                Text("Efectivo esperado: "+cop(current.num("expectedCash")))
-                Button("Cerrar caja"){begin("closeCash",current)}
-                ForEach(Array(current.rows("sales").enumerated()),id:\.offset){ row in
-                    Text(row.element.str("pet")+" · "+row.element.str("service")+" · "+cop(row.element.num("total")))
-                }
+        Panel{VStack(alignment:.leading,spacing:10){
+            Text(current.isEmpty ? "Caja cerrada":"Caja abierta").font(.headline)
+            if current.isEmpty{Button("Abrir caja"){begin("openCash")}.buttonStyle(.borderedProminent)}
+            else{
+                LabeledContent("Ventas del turno",value:cop(current.num("total")))
+                LabeledContent("Base inicial",value:cop(current.num("opening")))
+                LabeledContent("Efectivo",value:cop(current.num("cash")))
+                LabeledContent("Transferencias",value:cop(current.num("transfer")))
+                LabeledContent("Efectivo esperado",value:cop(current.num("expectedCash")))
+                Button("Cerrar caja"){begin("closeCash",current)}.disabled(pendingSale != nil)
             }
-        }
-        Section("Pendientes de cobro (\(data.num("dueCount")))"){
-            ForEach(Array(data.rows("due").enumerated()),id:\.offset){row in
-                let a=row.element
-                Button{begin("checkout",a)}label:{VStack(alignment:.leading){Text(a.str("pet")+" · "+a.str("service"));Text(cop(a.num("price"))).font(.caption)}}
+        }}
+        if pendingSale != nil{
+            Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text("Reintenta la solicitud original para no duplicar ventas.").font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy)}}
+        }else{
+            VStack(alignment:.leading,spacing:6){Text("Total de la venta").font(.subheadline.bold());Text(cop(total)).font(.system(size:42,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption)}
+                .frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
+            Text("Servicios pendientes (\(data.num("dueCount")))").font(.title2.bold())
+            if !selectedService.isEmpty{Button("Quitar "+selectedService.str("pet")+" del carrito"){selectedService=[:]}}
+            ForEach(Array(data.rows("due").enumerated()),id:\.offset){entry in
+                let a=entry.element
+                Panel{HStack{VStack(alignment:.leading){Text(a.str("pet")+" · "+a.str("service")).font(.headline);Text(cop(a.num("price"))).foregroundStyle(TarsTheme.muted)};Spacer();Button(selectedService.str("id")==a.str("id") ? "Seleccionado":"Agregar"){selectedService=a}.buttonStyle(.bordered)}}
             }
-        }
-        Section("Últimos cierres"){
-            ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
-                let sh=row.element
-                if sh.num("closed")>0 {Text(date(sh.num("closed"))+" · "+cop(sh.num("total"))+" · Diferencia "+cop(sh.num("difference")))}
+            HStack{Text("Productos").font(.title2.bold());Spacer();Button("Gestionar"){showProducts=true}}
+            if products.isEmpty{Text("Añade tu primer producto al catálogo.").foregroundStyle(TarsTheme.muted)}
+            ForEach(Array(products.filter{$0["active"] as? Bool ?? true}.enumerated()),id:\.offset){entry in
+                let p=entry.element,id=p.str("id"),q=cart[p.str("id")] ?? 0
+                Panel{HStack(spacing:12){
+                    Image(systemName:"shippingbox").font(.title2).foregroundStyle(TarsTheme.accent).frame(width:40,height:40)
+                    VStack(alignment:.leading,spacing:4){Text(p.str("name")).font(.headline);Text(cop(p.num("price"))).foregroundStyle(TarsTheme.muted);Text("Stock: \(p.num("stock"))").font(.caption)}
+                    Spacer();Button{cart[id]=max(0,q-1)}label:{Image(systemName:"minus.circle.fill").font(.title2)}.disabled(q==0)
+                    Text(String(q)).font(.headline.monospacedDigit());Button{cart[id]=q+1}label:{Image(systemName:"plus.circle.fill").font(.title2)}.disabled(q>=min(1000,p.num("stock")))
+                }.buttonStyle(.plain)}
             }
+            Button("Vaciar selección"){cart=[:];selectedService=[:]}
+            Text("Método de pago").font(.title2.bold())
+            HStack(spacing:8){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","banknote.fill","mixed")}
+            Panel{VStack(alignment:.leading,spacing:12){
+                if payment=="mixed"{TextField("Monto transferido",text:$bank).keyboardType(.numberPad).onChange(of:bank){_ in bankVerified=false};LabeledContent("Efectivo requerido",value:cop(cashDue))}
+                if payment != "transfer"{TextField("Efectivo recibido",text:$tender).keyboardType(.numberPad);HStack{ForEach([20000,50000,100000],id:\.self){n in Button(cop(n)){tender=String(n)}.font(.caption).buttonStyle(.bordered)}};LabeledContent("Cambio",value:cop(max(0,(Int(tender) ?? 0)-cashDue)))}
+                if payment != "cash"{Toggle("Confirmé el ingreso en la cuenta bancaria",isOn:$bankVerified)}
+            }}
+            Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
         }
+        Text("Movimientos del turno").font(.title2.bold())
+        ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
+            let a=entry.element
+            Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)}}}
+        }
+        Text("Últimos cierres").font(.headline)
+        ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
+            let sh=row.element
+            if sh.num("closed")>0{Panel{Text(date(sh.num("closed"))+" · Ventas "+cop(sh.num("total"))+" · Diferencia "+cop(sh.num("difference")))}}
+        }
+    }
+    private func payButton(_ title:String,_ icon:String,_ value:String)->some View{
+        Button{payment=value;bankVerified=false}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.caption.bold()).minimumScaleFactor(0.7)}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain)
+    }
+    private func createSale(){
+        guard validSale else{return}
+        let items:[JSON]=products.compactMap{p in let q=cart[p.str("id")] ?? 0;return q>0 ? ["id":p.str("id"),"quantity":q,"price":p.num("price")]:nil}
+        pendingSale=["action":selectedService.isEmpty ? "productSale":"checkout","id":selectedService.str("id"),"requestId":saleID,"shiftId":data.obj("current").str("id"),"items":items,"cash":cashDue,"transfer":transferred,"transferConfirmed":transferred==0 || bankVerified]
+        Task{await submitPending()}
+    }
+    private func submitPending()async{
+        guard !busy,let payload=pendingSale else{return};busy=true
+        do{_ = try await pos.request("pet-agenda",payload);pendingSale=nil;cart=[:];selectedService=[:];saleID=UUID().uuidString;tender="";bank="";bankVerified=false;error="";busy=false;await load()}catch{self.error=error.localizedDescription;busy=false}
+    }
+    private var productList:some View{
+        NavigationStack{List{Button("Añadir producto"){showProducts=false;begin("saveProduct")};ForEach(Array(products.enumerated()),id:\.offset){entry in let p=entry.element;Button{showProducts=false;begin("saveProduct",p)}label:{VStack(alignment:.leading){Text(p.str("name"));Text(cop(p.num("price"))+" · Stock "+String(p.num("stock"))).font(.caption)}}}}.navigationTitle("Productos").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProducts=false}}}}
     }
     @ViewBuilder private var clientSections:some View {
         Section {
@@ -105,11 +168,13 @@ struct PetManagementView: View {
         edit=action;target=row;name=row.str("name");phone=row.str("phone");breed=row.str("breed");size=row.str("size");notes=row.str("notes");allergies=row.str("allergies")
         days=row.num("intervalDays")>0 ? String(row.num("intervalDays")):"30"
         amount=action=="checkout" ? String(row.num("price")):action=="openCash" ? "0":""
+        if action=="saveProduct"{amount=row.isEmpty ? "":String(row.num("price"));stock=row.isEmpty ? "0":String(row.num("stock"));productActive=row["active"] as? Bool ?? true}
         transfer="0";confirmed=false;service=data.rows("services").first?.str("name") ?? "";requestID=UUID().uuidString;showEditor=true
     }
     private var editor:some View{
         NavigationStack{
             Form{
+                if edit=="saveProduct"{TextField("Nombre del producto",text:$name);TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Stock",text:$stock).keyboardType(.numberPad);Toggle("Disponible para venta",isOn:$productActive)}
                 if edit=="saveOwner"{TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);TextField("Notas",text:$notes)}
                 if edit=="savePet"{TextField("Nombre mascota",text:$name);TextField("Raza",text:$breed);TextField("Tamaño",text:$size);TextField("Notas",text:$notes);TextField("Alergias",text:$allergies);TextField("Frecuencia en días",text:$days).keyboardType(.numberPad)}
                 if edit=="recordService"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
@@ -142,6 +207,7 @@ struct PetManagementView: View {
         guard !busy else{return}
         var payload:JSON=["action":edit]
         switch edit {
+        case "saveProduct":payload["name"]=name;payload["price"]=Int(amount) ?? -1;payload["stock"]=Int(stock) ?? -1;payload["active"]=productActive;if !target.isEmpty{payload["productId"]=target.str("id");payload["revision"]=target.num("revision")}
         case "saveOwner":payload["name"]=name;payload["phone"]=phone;payload["notes"]=notes;if !target.isEmpty{payload["ownerUid"]=target.str("uid")}
         case "savePet":payload["ownerUid"]=ownerID;payload["name"]=name;payload["breed"]=breed;payload["size"]=size;payload["notes"]=notes;payload["allergies"]=allergies;payload["intervalDays"]=Int(days) ?? -1;if !target.isEmpty{payload["petUid"]=target.str("uid")}
         case "recordService":payload["petUid"]=target.str("uid");payload["requestId"]=requestID;payload["service"]=service;payload["price"]=Int(amount) ?? -1;payload["observations"]=notes
