@@ -29,6 +29,7 @@ struct BusinessSettingsView: View {
                             .accessibilityLabel("Logotipo del negocio")
                     }
                     PhotosPicker("Elegir logotipo", selection: $photo, matching: .images)
+                    Text("Guarda el negocio para preparar el logotipo térmico en blanco y negro.").font(.footnote)
                 }
                 Section("Atención y entrega") {
                     TextField("Horario de atención", text: field("hours"), axis: .vertical)
@@ -75,6 +76,28 @@ struct BusinessSettingsView: View {
         catch { self.error = error.localizedDescription }
     }
 
+    private func thermalRaster(_ data:Data)->JSON?{
+        guard let image=UIImage(data:data),image.size.width>0,image.size.height>0 else{return nil}
+        let scale=min(320/image.size.width,192/image.size.height)
+        let width=max(1,Int((image.size.width*scale).rounded())),height=max(1,Int((image.size.height*scale).rounded())),padded=(width+7)/8*8
+        let size=CGSize(width:padded,height:height)
+        let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+        let rendered=UIGraphicsImageRenderer(size:size,format:format).image{ctx in
+            UIColor.white.setFill();ctx.fill(CGRect(origin:.zero,size:size))
+            image.draw(in:CGRect(x:(padded-width)/2,y:0,width:width,height:height))
+        }
+        guard let cg=rendered.cgImage else{return nil}
+        var gray=[UInt8](repeating:255,count:padded*height)
+        let ok=gray.withUnsafeMutableBytes{raw->Bool in
+            guard let context=CGContext(data:raw.baseAddress,width:padded,height:height,bitsPerComponent:8,bytesPerRow:padded,space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue) else{return false}
+            context.draw(cg,in:CGRect(origin:.zero,size:size));return true
+        }
+        guard ok else{return nil}
+        var bits=[UInt8](repeating:0,count:padded/8*height)
+        for y in 0..<height{for x in 0..<padded where gray[y*padded+x]<160{bits[y*(padded/8)+x/8] |= UInt8(0x80 >> (x%8))}}
+        return ["width":padded,"height":height,"data":Data(bits).base64EncodedString()]
+    }
+
     private func save() async {
         guard !saving else { return }
         saving = true
@@ -82,6 +105,10 @@ struct BusinessSettingsView: View {
         var payload = profile
         payload.removeValue(forKey: "open")
         if let upload { payload["logo"] = upload.base64EncodedString() }
+        if let image=upload ?? Data(base64Encoded:profile.str("logo")),!image.isEmpty,(upload != nil || profile.obj("logoRaster").isEmpty){
+            guard let raster=thermalRaster(image) else{error="No se pudo preparar el logo térmico";return}
+            payload["logoRaster"]=raster
+        }
         do {
             profile = try await pos.request("business-settings",payload)
             upload = nil

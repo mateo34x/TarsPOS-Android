@@ -45,6 +45,7 @@ final class BusinessSettingsPage extends InstallerPage {
         preview.setContentDescription("Logotipo del negocio");
         body.addView(preview, new LinearLayout.LayoutParams(-1, -2));
         if (!value.isNull("logo")) renderLogo(value.optString("logo"));
+        body.addView(activity.text("El logotipo se imprime en blanco y negro. Guarda el negocio para preparar el logo térmico, incluso si ya tenías uno.",13,activity.MUTED,false));
         activity.button(body, "Elegir logotipo", () -> activity.startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), LOGO_PICKER));
         add("hours","Horarios de atención", InputType.TYPE_CLASS_TEXT);
@@ -55,7 +56,13 @@ final class BusinessSettingsPage extends InstallerPage {
             try {
                 for (Map.Entry<String,EditText> entry : fields.entrySet())
                     payload.put(entry.getKey(), entry.getValue().getText().toString().trim());
+                String logo=selectedLogo!=null?selectedLogo:state.optString("logo","");
                 if (selectedLogo != null) payload.put("logo", selectedLogo);
+                if(!logo.isEmpty()&&!"null".equals(logo)&&(selectedLogo!=null||state.isNull("logoRaster"))){
+                    JSONObject raster=thermalRaster(logo);
+                    if(raster==null){status.setText("No se pudo preparar el logotipo térmico. Elige otra imagen.");return;}
+                    payload.put("logoRaster",raster);
+                }
             } catch (org.json.JSONException invalid) { status.setText("Revisa los datos."); return; }
             call("business-settings", payload, saved -> {
                 if (saved != null) { state = saved; status.setText("Configuración guardada"); activity.refresh(); }
@@ -87,6 +94,27 @@ final class BusinessSettingsPage extends InstallerPage {
                 status.setText("Logotipo listo para guardar");
             });
         }, "tars-logo").start();
+    }
+
+    private JSONObject thermalRaster(String encoded){
+        try{
+            byte[] bytes=Base64.decode(encoded,Base64.DEFAULT);
+            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+            BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=1;
+            while(Math.max(bounds.outWidth,bounds.outHeight)/opt.inSampleSize>640)opt.inSampleSize*=2;
+            android.graphics.Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
+            if(source==null)return null;
+            double scale=Math.min(320.0/source.getWidth(),192.0/source.getHeight());
+            int w=Math.max(1,(int)Math.round(source.getWidth()*scale)),h=Math.max(1,(int)Math.round(source.getHeight()*scale)),padded=(w+7)&~7;
+            android.graphics.Bitmap bmp=android.graphics.Bitmap.createBitmap(padded,h,android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas=new android.graphics.Canvas(bmp);canvas.drawColor(android.graphics.Color.WHITE);
+            android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+            canvas.drawBitmap(source,null,new android.graphics.Rect((padded-w)/2,0,(padded-w)/2+w,h),paint);
+            byte[] packed=new byte[(padded/8)*h];int[] pixels=new int[padded*h];bmp.getPixels(pixels,0,padded,0,0,padded,h);
+            for(int y=0;y<h;y++)for(int x=0;x<padded;x++){int rgb=pixels[y*padded+x];int l=299*((rgb>>16)&255)+587*((rgb>>8)&255)+114*(rgb&255);if(l<160000)packed[y*(padded/8)+x/8]|=(byte)(0x80>>(x%8));}
+            source.recycle();bmp.recycle();
+            return activity.obj("width",padded,"height",h,"data",Base64.encodeToString(packed,Base64.NO_WRAP));
+        }catch(Exception failure){return null;}
     }
 
     private void renderLogo(String encoded) {

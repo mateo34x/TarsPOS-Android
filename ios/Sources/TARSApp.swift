@@ -395,7 +395,7 @@ struct Chat:View {
                 }
                 if !draft.isEmpty{
                     Section("Solicitud"){OrderRow(order:draft)
-                        if draft.str("stage")=="quote"{TextField("Tarifa de domicilio",text:$quote).keyboardType(.numberPad);ConfirmAction(title:"Enviar cotización",path:"inbox",payload:draftAction("draftQuote",Int(quote) ?? -1)).disabled(Int(quote)==nil)}
+                        if draft.str("stage")=="quote"{if let url=locationURL(draft.obj("coords")){Link("Ver ubicación en Google Maps",destination:url)}else{Text("Sin ubicación fija registrada").font(.caption)};TextField("Tarifa de domicilio",text:$quote).keyboardType(.numberPad);ConfirmAction(title:"Enviar cotización",path:"inbox",payload:draftAction("draftQuote",Int(quote) ?? -1)).disabled(Int(quote)==nil)}
                         if draft.str("stage")=="verify_transfer"{
                             if draft.flag("hasProof"){Button("Ver comprobante"){proof=true}}else{Text("Consulta el comprobante en WhatsApp")}
                             ConfirmAction(title:"Verificar transferencia",path:"inbox",payload:draftAction("draftProof","approve"),message:"Confirma que el dinero ingresó realmente al banco.")
@@ -404,10 +404,14 @@ struct Chat:View {
                     }
                 }
                 if !active.isEmpty{OrderRow(order:active);OrderActions(order:active);if active.flag("canChangeLocation") && (!active.flag("deliveryCaptureSupported") || ["address","waiting","received","quoted","accepted","extra_proof","extra_review","refund"].contains(active.obj("locationChange").str("state"))){LocationControls(chat:id,order:active)};if active.flag("canModify"){ProductChange(chat:id,order:active)}}
-                Section("Mensajes"){ForEach(c.rows("messages").indices,id:\.self){i in let m=c.rows("messages")[i];HStack{if m.str("direction")=="out"{Spacer()};Text(m.str("text")).padding(8).background(m.str("direction")=="out" ? TarsTheme.accent.opacity(0.22):Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:12));if m.str("direction") != "out"{Spacer()}}}}
+                Section("Mensajes"){ForEach(c.rows("messages").indices,id:\.self){i in let m=c.rows("messages")[i];HStack{if m.str("direction")=="out"{Spacer()};VStack(alignment:.leading,spacing:6){Text(m.str("text"));if let url=locationURL(m.obj("coords")){Link("Abrir ubicación en Maps",destination:url)}}.padding(8).background(m.str("direction")=="out" ? TarsTheme.accent.opacity(0.22):Color.secondary.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius:12));if m.str("direction") != "out"{Spacer()}}}}
                 if !c.flag("automated"){Section{TextField("Responder al cliente",text:$message,axis:.vertical).disabled(attempt != nil);Button(attempt==nil ? "Enviar":"Reintentar mismo mensaje"){let text=attempt ?? message.trimmingCharacters(in:.whitespacesAndNewlines);guard !text.isEmpty else{return};attempt=text;Task{if await pos.send("inbox",["action":"reply","id":id,"text":text,"requestId":requestId]){message="";attempt=nil;requestId=UUID().uuidString.lowercased()}}}.disabled(pos.busy||message.isEmpty)}}
             }
         }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle(c.str("name","Inbox")).navigationBarTitleDisplayMode(.inline).refreshable{await pos.refresh()}.sheet(isPresented:$assisted){Assisted(chat:c)}.sheet(isPresented:$proof){Proof(id:draft.str("id"),physical:false)}
+    }
+    private func locationURL(_ point:JSON)->URL?{
+        guard let lat=(point["lat"] as? NSNumber)?.doubleValue,let lng=(point["lng"] as? NSNumber)?.doubleValue,lat.isFinite,lng.isFinite,abs(lat)<=90,abs(lng)<=180 else{return nil}
+        return URL(string:"https://www.google.com/maps/search/?api=1&query=\(lat),\(lng)")
     }
     func draftAction(_ action:String,_ value:Any)->JSON{["action":action,"id":id,"orderId":draft.str("id"),"revision":draft.num("stateRevision"),"value":value]}
 }
