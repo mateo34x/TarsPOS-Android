@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [pet-v001]
+    branches: [pet-v001, pet-management-v008]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
