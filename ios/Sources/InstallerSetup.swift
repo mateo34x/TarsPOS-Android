@@ -10,16 +10,53 @@ struct InstallerSetup:View{
     @State private var checking=false
     @State private var ready=false
     @State private var error=""
+    @State private var copied=""
     var body:some View{
         Form{
-            Section("1 · Preparar servidor Android"){
-                Text("Instala TARS PET en un Android nuevo mediante Termux. Incluye agente 0.0.7-PET; vincula Central y WhatsApp después desde la aplicación.")
-                Button("Copiar comando de instalación PET"){UIPasteboard.general.string="pkg install git -y && git clone --branch pet-v001 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Pet && git -C ~/TARS-Pet checkout --detach 3bc74f4bf76181b56d9a4159a67f70cbc986453d && bash ~/TARS-Pet/pet/install.sh"}
-                Text("No ejecutar sobre PET ya instalado. No sustituye POS.").font(.caption)
-                Link("Guía de instalación",destination:URL(string:"https://github.com/mateo34x/TarsPOS-Android/blob/pet-v001/pet/README.md")!)
-                Toggle("Servidor y ruta privada verificados",isOn:$ready)
+            Section("Guía incluida · TARS PET 0.0.5"){
+                Text("Servidor compatible: 3f23099. Los comandos se ejecutan en Termux del Android, no en iPhone. No necesitas regresar al chat.")
+                if !copied.isEmpty{Text("Comando copiado: "+copied).font(.caption).foregroundStyle(.secondary)}
             }
-            Section("2 · Conexión HTTPS"){
+            Section("1 · Preparar Android"){
+                Text("Instala y abre Termux y Termux:Boot de la misma fuente. Configura batería sin restricciones e inicio automático. PET no requiere impresora USB. No borres Termux de un negocio existente.").font(.subheadline)
+            }
+            Section("2 · Permiso de Termux"){
+                Text("Ejecuta este comando en Termux. Concede Run commands in Termux solo a TARS cuando Android lo solicite.").font(.subheadline)
+                Button("Copiar permiso"){UIPasteboard.general.string="mkdir -p ~/.termux && (touch ~/.termux/termux.properties && sed -i '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' ~/.termux/termux.properties && printf '\\nallow-external-apps = true\\n' >> ~/.termux/termux.properties) && termux-reload-settings";copied="Copiar permiso"}
+            }
+            Section("3 · Instalación nueva"){
+                Text("Solo para un Android sin PET instalado. Descarga la versión fija del servidor compatible; agente 0.0.7-PET. Introduce nombre y dirección. Responde n a configurar iPhone por Wi-Fi para hacerlo desde la app. Si ya hay una instalación, se detiene.").font(.subheadline)
+                Button("Copiar instalación nueva"){UIPasteboard.general.string="(set -e; if [ -e ~/.tars-pet ] || [ -e ~/TARS-Pet ]; then echo 'Ya existe una instalación o descarga. Usa Reanudar o soporte; no borres datos.'; exit 1; fi; pkg update -y; pkg install git -y; git clone --branch pet-v001 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Pet; git -C ~/TARS-Pet checkout --detach 3f23099dc1916f67e497e2ecf6e51a5cd928eda5; bash ~/TARS-Pet/pet/install.sh)";copied="Copiar instalación nueva"}
+            }
+            Section("Reanudar instalación interrumpida"){
+                Text("Solo para esta misma versión y carpeta. No es un actualizador ni un restablecimiento. Si ya hay citas reales, respalda antes y consulta soporte si falla.").font(.subheadline)
+                Button("Copiar reanudación"){UIPasteboard.general.string="([ -d ~/TARS-Pet/.git ] && [ \"$(git -C ~/TARS-Pet rev-parse HEAD)\" = \"3f23099dc1916f67e497e2ecf6e51a5cd928eda5\" ] && [ -z \"$(git -C ~/TARS-Pet status --porcelain --untracked-files=no)\" ] && bash ~/TARS-Pet/pet/install.sh)";copied="Copiar reanudación"}
+            }
+            Section("4 · Conectar Android"){
+                Text("Abre TARS PET e introduce 127.0.0.1 y la clave individual que muestra Termux. No compartas las claves.").font(.subheadline)
+            }
+            Section("5 · Central y WhatsApp"){
+                Text("En Control del servidor vincula Central con código de negocio PET; después WhatsApp con su número y código. No reutilices códigos ni la cuenta de WhatsApp de POS. No hay comandos adicionales.").font(.subheadline)
+            }
+            Section("6 · Wi-Fi local"){
+                Text("En Android: Configuración técnica > Habilitar acceso por Wi-Fi. Si falla el asistente, reanuda el instalador de la misma versión y responde s a configurar iPhone por Wi-Fi local con TLS; introduce la IP del servidor. No borres los datos.").font(.subheadline)
+                Button("Copiar alternativa Wi-Fi"){UIPasteboard.general.string="([ -d ~/TARS-Pet/.git ] && [ \"$(git -C ~/TARS-Pet rev-parse HEAD)\" = \"3f23099dc1916f67e497e2ecf6e51a5cd928eda5\" ] && [ -z \"$(git -C ~/TARS-Pet status --porcelain --untracked-files=no)\" ] && bash ~/TARS-Pet/pet/install.sh)";copied="Copiar alternativa Wi-Fi"}
+            }
+            Section("7 · Conectar otro dispositivo"){
+                Text("En la misma Wi-Fi utiliza URL https://IP-del-servidor:8866, huella SHA-256 y clave HTTPS. Reserva IP en el router. Prueba sin Cloudflare One y concede Red local en iOS.").font(.subheadline)
+            }
+            Section("8 · Acceso remoto opcional"){
+                Text("Solo para negocios PET autorizados expresamente en Central, después de validar la red privada e identidad. Requiere HTTPS local y cloudflared instalado. No habilites PET globalmente ni compartas tokens. Prueba con Cloudflare One desde datos móviles.").font(.subheadline)
+                Button("Copiar configuración remota"){UIPasteboard.general.string="pkg install cloudflared -y && ([ -d ~/TARS-Pet/.git ] && [ \"$(git -C ~/TARS-Pet rev-parse HEAD)\" = \"3f23099dc1916f67e497e2ecf6e51a5cd928eda5\" ] && [ -z \"$(git -C ~/TARS-Pet status --porcelain --untracked-files=no)\" ] && bash ~/TARS-Pet/pet/remote-setup.sh)";copied="Copiar configuración remota"}
+            }
+            Section("9 · Diagnóstico"){
+                Text("Consulta servicios sin mostrar claves. TLS y túnel pueden no existir aún. Comprueba agenda en modo Pruebas, WhatsApp, servicios, horarios y reinicio físico antes de activar el bot real.").font(.subheadline)
+                Button("Copiar diagnóstico"){UIPasteboard.general.string="sv status tars-pet-runtime tars-pet-control tars-pet-tls tars-pet-tunnel tars-pet-central-agent";copied="Copiar diagnóstico"}
+            }
+            Section("Servidor preparado"){
+                Toggle("Servidor y HTTPS local o remoto preparados",isOn:$ready)
+            }
+            Section("Conectar este iPhone"){
                 TextField("https://IP-privada:8866",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Huella SHA-256",text:$pin).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -43,10 +80,10 @@ struct InstallerSetup:View{
                 }.disabled(!ready || checking || host.isEmpty || key.isEmpty || (pin.isEmpty && certificate.isEmpty) || pos.busy || pos.pendingSale != nil)
                 if !error.isEmpty{Text(error).foregroundStyle(.red)}
             }
-            Section("3 · Validación"){
-                Text("Comienza en modo Pruebas. Confirma negocio, catálogo y acceso antes de usar Real. Nunca reutilices la sesión o clave de otro negocio.")
-                Text("Se conserva un perfil activo. Si hay una venta pendiente, resuélvela antes de cambiar servidor.")
+            Section("Validación final"){
+                Text("Comienza en modo Pruebas. Confirma negocio, agenda, horarios y acceso antes de usar Real. Nunca reutilices la sesión o clave de otro negocio.")
+                Text("Se conserva un perfil activo. Completa cualquier operación pendiente antes de cambiar servidor.")
             }
-        }.navigationTitle("TARS Installer").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Instalación TARS PET").navigationBarTitleDisplayMode(.inline)
     }
 }
