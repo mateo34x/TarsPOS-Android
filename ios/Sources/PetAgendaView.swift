@@ -10,6 +10,8 @@ struct PetAgendaView: View {
     @State private var error=""
     @State private var loading=false
     @State private var quoteID:String?
+    @State private var finalPriceID:String?
+    @State private var finalPriceText=""
     @State private var price=""
     @State private var duration=""
     @State private var photo:UIImage?
@@ -24,14 +26,14 @@ struct PetAgendaView: View {
     @State private var chooseDate=false
     @State private var showManagement=false
     @State private var managementCash=false
-    private let filters=[("confirmed","Confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
+    private let filters=[("confirmed","Confirmadas del día"),("upcoming","Todas confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
     private var zone:TimeZone{TimeZone(identifier:"America/Bogota") ?? .current}
     private var key:String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=zone;f.dateFormat="yyyy-MM-dd";return f.string(from:date)}
     private var calendar:Calendar{var c=Calendar(identifier:.gregorian);c.timeZone=zone;c.locale=Locale(identifier:"es_CO");return c}
     private var scope:String{"\(key)-\(pos.configurationID)-\(pos.mode)"}
     private var shown:JSON{snapshotScope==scope ? snapshot:[:]}
-    private var visibleRows:[JSON]{if filter=="requests"{return shown.rows("pendingAppointments")};if filter=="in_service"{return shown.rows("inServiceAppointments")};return shown.rows("appointments").filter{filter=="all" || $0.str("status")==filter}}
-    private var sectionTitle:String{switch filter{case "requests":return "Solicitudes pendientes";case "in_service":return "En proceso";case "completed":return "Listos del "+dateText(date,"d MMM");case "all":return "Historial del día";default:return calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM")}}
+    private var visibleRows:[JSON]{if filter=="upcoming"{return shown.rows("confirmedAppointments")};if filter=="requests"{return shown.rows("pendingAppointments")};if filter=="in_service"{return shown.rows("inServiceAppointments")};return shown.rows("appointments").filter{filter=="all" || $0.str("status")==filter}}
+    private var sectionTitle:String{switch filter{case "upcoming":return "Citas confirmadas · todas las fechas";case "requests":return "Solicitudes pendientes";case "in_service":return "En proceso";case "completed":return "Listos del "+dateText(date,"d MMM");case "all":return "Historial del día";default:return calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM")}}
     private func dateText(_ value:Date,_ pattern:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.timeZone=zone;f.dateFormat=pattern;return f.string(from:value)}
     private var monthKey:String{dateText(date,"yyyy-MM")}
     private var monthDays:[Date]{
@@ -50,8 +52,8 @@ struct PetAgendaView: View {
                     HStack{Button{managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")}}.font(.headline).padding(.vertical,8)
                     monthCalendar
                     let counts=shown.obj("summary")
-                    HStack(spacing:8){metric("Citas",counts.num("confirmed"),state:"confirmed");metric("En proceso",counts.num("in_service"),state:"in_service");metric("Listos",counts.num("completed"),state:"completed")}
-                    Text("Citas y en proceso · todas las fechas. Listos · día seleccionado.").font(.caption).foregroundStyle(TarsTheme.muted)
+                    HStack(spacing:8){metric("Confirmadas",counts.num("confirmed"),state:"upcoming");metric("En proceso",counts.num("in_service"),state:"in_service");metric("Listos",counts.num("completed"),state:"completed")}
+                    Text("Confirmadas y en proceso · todas las fechas. Toca una tarjeta para verlas.").font(.caption).foregroundStyle(TarsTheme.muted)
                     Button{filter="requests";expandedID=nil}label:{HStack{VStack(alignment:.leading,spacing:4){Text("Solicitudes pendientes").font(.headline).foregroundStyle(.white);Text("Por valorar o por aceptar · todas las fechas").font(.caption).foregroundStyle(TarsTheme.muted)};Spacer();Text(counts.isEmpty ? "—":String(counts.num("requests"))).font(.system(size:28,weight:.bold)).foregroundStyle(TarsTheme.accent);Image(systemName:"chevron.right").foregroundStyle(TarsTheme.muted)}.padding(14).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain)
                     if !shown.isEmpty && counts.isEmpty{Text("Actualiza el servidor PET para los nuevos totales.").font(.caption).foregroundStyle(.orange)}
                     HStack(alignment:.center){
@@ -61,7 +63,7 @@ struct PetAgendaView: View {
                     }
                     if !error.isEmpty{Text(error).font(.footnote).foregroundStyle(.orange)}
                     if shown.isEmpty{if error.isEmpty{ProgressView().frame(maxWidth:.infinity).padding(24)}}
-                    else if visibleRows.isEmpty{Text(filter=="requests" ? "No hay solicitudes pendientes.":filter=="in_service" ? "No hay mascotas en proceso.":"No hay citas para esta fecha y filtro.").font(.subheadline).foregroundStyle(TarsTheme.muted).frame(maxWidth:.infinity).padding(.vertical,26).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}
+                    else if visibleRows.isEmpty{Text(filter=="requests" ? "No hay solicitudes pendientes.":filter=="in_service" ? "No hay mascotas en proceso.":filter=="upcoming" ? "No hay citas confirmadas.":"No hay citas para esta fecha y filtro. Toca Confirmadas para ver todas.").font(.subheadline).foregroundStyle(TarsTheme.muted).frame(maxWidth:.infinity).padding(.vertical,26).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}
                     LazyVStack(spacing:11){
                         ForEach(Array(visibleRows.enumerated()),id:\.offset){ entry in
                             appointmentRow(entry.element)
@@ -101,9 +103,13 @@ struct PetAgendaView: View {
         .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){NavigationStack{DatePicker("Fecha",selection:$date,displayedComponents:.date).datePickerStyle(.graphical).environment(\.timeZone,zone).environment(\.locale,Locale(identifier:"es_CO")).padding().navigationTitle("Elegir fecha").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.medium,.large])}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
+        .sheet(isPresented:Binding(get:{finalPriceID != nil},set:{if !$0{finalPriceID=nil}})){
+            NavigationStack{Form{Section("Precio definitivo"){Text("Informa el valor definitivo y obtén la aprobación del cliente antes de guardarlo.");TextField("Precio COP",text:$finalPriceText).keyboardType(.numberPad)}
+            Button("Cliente acepta"){guard let id=finalPriceID,let p=Int(finalPriceText),p>=0,p<=10000000 else{return};finalPriceID=nil;Task{await mutate(["action":"finalPrice","id":id,"price":p,"customerAgreed":true])}}}.navigationTitle("Precio final").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){finalPriceID=nil}}}}
+        }
         .sheet(isPresented:Binding(get:{quoteID != nil},set:{if !$0{quoteID=nil}})){
             NavigationStack{Form{
-                Section("Valoración"){Text("Comprueba foto, tamaño, estado del pelo y corte. El cliente debe aceptar el precio.");TextField("Precio COP",text:$price).keyboardType(.numberPad);TextField("Duración en minutos",text:$duration).keyboardType(.numberPad)}
+                Section("Valoración"){Text("Comprueba foto, tamaño, estado del pelo y corte. El cliente acepta una estimación. Confirma el precio definitivo después de valorar presencialmente.");TextField("Precio COP",text:$price).keyboardType(.numberPad);TextField("Duración en minutos",text:$duration).keyboardType(.numberPad)}
                 Button("Enviar cotización"){guard let id=quoteID,let p=Int(price),let d=Int(duration),p>=0,p<=10000000,(15...360).contains(d) else{error="Precio o duración inválidos";return};quoteID=nil;Task{await mutate(["action":"quote","id":id,"price":p,"minutes":d])}}
             }.navigationTitle("Cotizar cita").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){quoteID=nil}}}}
         }
@@ -165,7 +171,7 @@ struct PetAgendaView: View {
                     VStack(alignment:.leading,spacing:4){
                         Text(a.str("pet")).font(.system(size:19,weight:.bold)).foregroundStyle(.white).lineLimit(1)
                         Text([breed,a.str("owner")].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:13)).foregroundStyle(TarsTheme.muted).lineLimit(2)
-                        if filter=="requests" || filter=="in_service"{Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.accent)}
+                        if filter=="upcoming" || filter=="requests" || filter=="in_service"{Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.accent)}
                         Text(a.str("status")=="completed" ? "Lista para recoger":a.str("status")=="in_service" ? "En servicio":a.str("label")).font(.system(size:13,weight:.semibold)).foregroundStyle(statusColor(a)).lineLimit(2)
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     Image(systemName:opened ? "chevron.down":"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(TarsTheme.muted).frame(width:20)
@@ -180,10 +186,11 @@ struct PetAgendaView: View {
                 Text(a.str("pet")+" · "+a.str("service")).font(.title3.bold())
                 Text(a.str("owner")+" · +"+a.str("phone")).font(.subheadline).foregroundStyle(TarsTheme.muted)
                 Text("Tamaño: "+a.str("size"));Text("Observaciones: "+a.str("observations"))
-                Text(a["price"] is NSNull ? "Precio pendiente":"Precio: $\(a.num("price")) COP").foregroundStyle(TarsTheme.accent).font(.headline)
+                Text(a["price"] is NSNull ? "Precio pendiente":(a.flag("priceFinal") || a.str("status")=="completed" ? "Precio final: $":"Valor estimado: $")+String(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
                 ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}
                 if a.flag("hasPhoto"){Button("Ver foto"){Task{await loadPhoto(a.str("id"))}}}
                 if a.str("status")=="review"{Button("Valorar y cotizar"){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
+                if ["confirmed","in_service"].contains(a.str("status")){Button("Confirmar / ajustar precio final"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
                 if a.str("status")=="confirmed"{Button("Iniciar servicio"){ask(["action":"state","id":a.str("id"),"status":"in_service"])}}
                 if a.str("status")=="in_service"{Button("Marcar lista para recoger"){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
                 if a.str("status")=="completed"{
