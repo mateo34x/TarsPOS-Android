@@ -120,16 +120,8 @@ struct PetAgendaView: View {
             }
         }
         .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
-        .sheet(isPresented:$chooseDate){NavigationStack{ScrollView{VStack(spacing:14){monthHeader;fullMonth;Text("Los indicadores cuentan únicamente citas confirmadas.").font(.caption).foregroundStyle(TarsTheme.muted);Text("Selecciona una fecha para consultar sus citas.").font(.subheadline);ForEach(shown.rows("appointments").map{PetAgendaItem(data:$0)}){row in HStack{Text(row.data.str("hour")).foregroundStyle(TarsTheme.accent);Text(row.data.str("pet")).font(.headline);Spacer();Text(row.data.str("label")).font(.caption)}.padding(12).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:12))};if shown.isEmpty{Text("Consultando fecha…").font(.caption)}else if shown.rows("appointments").isEmpty{Text("No hay citas para esta fecha.").font(.caption).foregroundStyle(TarsTheme.muted)}}.padding(16)}.background(TarsTheme.bg).navigationTitle("Calendario completo").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.large])}
-        .sheet(isPresented:$showRebook){NavigationStack{Form{
-            DatePicker("Nueva fecha",selection:$rebookDate,displayedComponents:.date).environment(\.timeZone,zone)
-            Button("Consultar horarios"){Task{await fetchRebookSlots()}}.disabled(rebookBusy)
-            if !rebookSlots.isEmpty{Picker("Horario",selection:$rebookHour){ForEach(rebookSlots,id:\.self){Text($0).tag($0)}}}
-            Section("Cita actual"){Text(rebookOriginal);Text("Se conserva hasta que el cliente acepte. El nuevo horario se reserva temporalmente.").font(.caption).foregroundStyle(TarsTheme.muted)}
-            Section("Motivo del cambio"){TextField("Explica al cliente por qué necesitas cambiar la cita",text:$rebookReason,axis:.vertical).lineLimit(2...5)}
-            if !rebookError.isEmpty{Text(rebookError).foregroundStyle(.orange)}
-            Button("Enviar propuesta por WhatsApp"){Task{await proposeRebook()}}.disabled(rebookBusy || rebookHour.isEmpty || rebookReason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-        }.onChange(of:rebookDate){_ in rebookSlots=[];rebookHour=""}.navigationTitle("Reagendar cita").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showRebook=false}}}}}
+        .sheet(isPresented:$chooseDate){calendarSheet}
+        .sheet(isPresented:$showRebook){rebookSheet}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
         .sheet(isPresented:Binding(get:{finalPriceID != nil},set:{if !$0{finalPriceID=nil}})){
             NavigationStack{Form{Section("Precio definitivo"){Text("Informa el valor definitivo y obtén la aprobación del cliente antes de guardarlo.");TextField("Precio COP",text:$finalPriceText).keyboardType(.numberPad)}
@@ -143,6 +135,20 @@ struct PetAgendaView: View {
         }
         .sheet(isPresented:$showSettings){PetHoursView(settings:snapshot.obj("settings")){updated in showSettings=false;Task{await mutate(["action":"settings","settings":updated])}}}
         .confirmationDialog("Confirmar operación",isPresented:$confirm){Button("Continuar"){if let pendingAction{Task{await mutate(pendingAction)}}};Button("Cancelar",role:.cancel){pendingAction=nil}}
+    }
+    private var calendarSheet:some View{
+        NavigationStack{ScrollView{VStack(spacing:14){monthHeader;fullMonth;Text("Los indicadores cuentan únicamente citas confirmadas.").font(.caption).foregroundStyle(TarsTheme.muted);Text("Selecciona una fecha para consultar sus citas.").font(.subheadline);ForEach(shown.rows("appointments").map{PetAgendaItem(data:$0)}){row in HStack{Text(row.data.str("hour")).foregroundStyle(TarsTheme.accent);Text(row.data.str("pet")).font(.headline);Spacer();Text(row.data.str("label")).font(.caption)}.padding(12).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:12))};if shown.isEmpty{Text("Consultando fecha…").font(.caption)}else if shown.rows("appointments").isEmpty{Text("No hay citas para esta fecha.").font(.caption).foregroundStyle(TarsTheme.muted)}}.padding(16)}.background(TarsTheme.bg).navigationTitle("Calendario completo").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.large])
+    }
+    private var rebookSheet:some View{
+        NavigationStack{Form{
+            DatePicker("Nueva fecha",selection:$rebookDate,displayedComponents:.date).environment(\.timeZone,zone)
+            Button("Consultar horarios"){Task{await fetchRebookSlots()}}.disabled(rebookBusy)
+            if !rebookSlots.isEmpty{Picker("Horario",selection:$rebookHour){ForEach(rebookSlots,id:\.self){Text($0).tag($0)}}}
+            Section("Cita actual"){Text(rebookOriginal);Text("Se conserva hasta que el cliente acepte. El nuevo horario se reserva temporalmente.").font(.caption).foregroundStyle(TarsTheme.muted)}
+            Section("Motivo del cambio"){TextField("Explica al cliente por qué necesitas cambiar la cita",text:$rebookReason,axis:.vertical).lineLimit(2...5)}
+            if !rebookError.isEmpty{Text(rebookError).foregroundStyle(.orange)}
+            Button("Enviar propuesta por WhatsApp"){Task{await proposeRebook()}}.disabled(rebookBusy || rebookHour.isEmpty || rebookReason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+        }.onChange(of:rebookDate){_ in rebookSlots=[];rebookHour=""}.navigationTitle("Reagendar cita").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showRebook=false}}}}
     }
     private var monthCalendar:some View{
         VStack(spacing:8){
@@ -196,7 +202,7 @@ struct PetAgendaView: View {
     }
     private func proposeRebook()async{
         guard !rebookBusy,!rebookHour.isEmpty else{return};rebookBusy=true;defer{rebookBusy=false}
-        do{_ = try await pos.request("pet-agenda",["action":"proposeReschedule","id":rebookID,"date":dateText(rebookDate,"yyyy-MM-dd"),"hour":rebookHour,"expectedStart":rebookStart,"reason":rebookReason]);showRebook=false;await load()}catch{rebookError=error.localizedDescription}
+        do{_ = try await pos.request("pet-agenda",["action":"proposeReschedule","id":rebookID,"date":dateText(rebookDate,"yyyy-MM-dd"),"hour":rebookHour,"expectedStart":rebookStart,"reason":rebookReason]);showRebook=false;fetchTicket=UUID();fetchingScope="";await load()}catch{rebookError=error.localizedDescription}
     }
     private func metric(_ name:String,_ count:Int,state:String)->some View{
         Button{filter=state;expandedID=nil}label:{
