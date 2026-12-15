@@ -68,3 +68,11 @@ test('future products remain denied unless explicitly validated; invalid registe
  s.env.TARS_CF_VALIDATED_PRODUCTS='gym';gym.remote.port=8766;
  const b=await call(s,'/v1/agent/tunnel',petKey,{ip:gym.remote.ip});assert.equal(b.status,409);assert.match(b.body.error,/puerto no registrado/);
 });
+
+test('PET pilot only authorizes the exact named business; global readiness remains mandatory',async()=>{
+ const other={...pet,id:'33333333-3333-4333-8333-333333333333',agentHash:'d'.repeat(64),remote:null};
+ const s=fixture('false',[pet,pos,other]);s.env.TARS_CF_PET_PILOT_ID=id;
+ const a=await call(s,route(id,'provision'),admin,{});assert.equal(a.status,400);assert.match(a.body.error,/IP privada/);
+ const b=await call(s,route(other.id,'provision'),admin,{});assert.equal(b.status,409);assert.match(b.body.error,/Pet aún no habilitado/);
+ s.env.TARS_CF_PRIVATE_READY='false';assert.equal((await call(s,route(id,'provision'),admin,{})).status,503);
+});

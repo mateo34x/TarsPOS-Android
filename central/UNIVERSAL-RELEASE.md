@@ -10,3 +10,6 @@ Base: Central 0.0.16 (92c5e6c); incorpora registro, activación y supervisión m
 
 ## Despliegue 0.0.17
 Código candidato validado en CI (afa6008). Disparo de despliegue mediante integración Git de Cloudflare; sin cambios de código, configuración, secretos, rutas ni migraciones. Confirmar versión y supervisión POS antes de registrar PET. Mantener acceso privado PET desactivado.
+
+## 0.0.18 piloto privado PET
+TARS_CF_PET_PILOT_ID permite un único negocio PET por UUID exacto, manteniendo TARS_CF_PET_READY desactivado. Configurar solo tras revisar Gateway, identidad WARP, split tunnel y políticas existentes; usar un negocio de prueba y una cuenta autorizada distinta. No autoriza otros negocios PET ni sustituye las verificaciones de /32, TCP/8866 y políticas Access. Central permite copiar el ID del negocio desde la tarjeta de acceso pendiente. Probar denegación cruzada POS/PET, otros puertos, Wi-Fi y datos móviles antes de operar con datos reales. Eliminar la variable bloquea nuevos aprovisionamientos y entrega de tokens, pero NO revoca túneles/rutas ya creados: deshabilitar ruta y detener conector para retirar acceso. No modificar TARS_CF_PRIVATE_READY ni recursos POS.

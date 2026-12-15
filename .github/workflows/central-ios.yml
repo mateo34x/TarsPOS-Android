@@ -1,7 +1,7 @@
 name: TARS Central iOS
 on:
   push:
-    branches: [central-cloud-free, central-fast-v016, central-universal-v017]
+    branches: [central-cloud-free, central-fast-v016, central-universal-v017, central-pet-private-v018]
     paths: ['central/ios/**']
   workflow_dispatch:
 permissions:

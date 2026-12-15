@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 import Security
 
@@ -323,7 +324,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.17").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.18").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -490,7 +491,7 @@ struct Detail:View {
       if !m.snapshotFresh || !b.online || b.isPaused{Text("Último diagnóstico conocido; no representa el estado actual.").font(.caption).foregroundStyle(.orange)}
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if b.isPOS{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{if !(b.remoteAllowed ?? (b.isPOS || (b.isPet && m.petRemoteReady))) && b.remote == nil{Panel{Label("Acceso remoto pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el acceso privado de este producto requiere validación.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
+     if !b.revoked{if !(b.remoteAllowed ?? (b.isPOS || (b.isPet && m.petRemoteReady))) && b.remote == nil{Panel{Label("Acceso remoto pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el acceso privado de este producto requiere validación.").font(.caption).foregroundStyle(.secondary);if b.isPet{Text("ID del negocio para piloto privado").font(.caption);Text(b.id).font(.caption.monospaced()).textSelection(.enabled);Button("Copiar ID"){UIPasteboard.general.string=b.id}}}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.snapshotFresh || !b.online || b.isPaused || b.health?.remoteRestart != true)

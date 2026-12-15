@@ -5,6 +5,7 @@ import {cleanupStep,cleanupStages,cleanupMessage,validateCleanup} from './cleanu
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const remoteEnabled=(env,p)=>p==='pos'||(p==='pet'?env.TARS_CF_PET_READY==='true':String(env.TARS_CF_VALIDATED_PRODUCTS||'').split(',').map(x=>x.trim()).includes(p));
+const remoteBusinessEnabled=(env,b)=>remoteEnabled(env,productOf(b))||(productOf(b)==='pet'&&uuid(env.TARS_CF_PET_PILOT_ID)&&b.id===env.TARS_CF_PET_PILOT_ID);
 const registeredRemote=(db,b)=>{const p=productsOf(db).find(x=>x.id===productOf(b));return !!p&&(!b.remote||((p.id==='pos'||p.id==='pet')?b.remote.port===undefined||b.remote.port===p.port:b.remote.port===p.port));};
 const token=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function parse(req){
@@ -26,7 +27,7 @@ export class CentralStore extends DurableObject {
    const b=db.businesses.find(x=>!x.revoked&&hex64(authHash)&&x.agentHash===authHash);
    if(!b||method!=='POST')return json({error:'No autorizado'},401);
    if(!registeredRemote(db,b))return json({error:'Producto o puerto no registrado'},409);
-   if(!remoteEnabled(this.env,productOf(b)))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
+   if(!remoteBusinessEnabled(this.env,b))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
    if(b.remote?.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
    if(!configured(this.env))return json({error:'Aprovisionamiento no habilitado'},503);
    if(!privateIP(body.ip)||b.remote?.state!=='ready'||b.remote.ip!==body.ip)return json({error:'Prepara acceso privado del negocio en Central con esta IP'},409);
@@ -43,7 +44,7 @@ export class CentralStore extends DurableObject {
   const id=m[1],b=db.businesses.find(x=>x.id===id&&(m[2]==='cleanup-remote'||!x.revoked));
   if(!b||!uuid(id))return json({error:'Negocio no encontrado'},404);
   if(!registeredRemote(db,b))return json({error:'Producto o puerto no registrado'},409);
-  if(!remoteEnabled(this.env,productOf(b))&&['provision','recover-remote'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
+  if(!remoteBusinessEnabled(this.env,b)&&['provision','recover-remote'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
   if(b.remote&&b.remote.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
   this.provisioning.add(id);
@@ -118,7 +119,7 @@ export class CentralStore extends DurableObject {
    const result=this.ctx.storage.transactionSync(()=>{
     const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];
     const db=row?JSON.parse(row.data):initial();
-    const r=transition(db,{route,method,authHash,adminHash,codeHash,newHash,newToken,newId:crypto.randomUUID(),now:Date.now(),body,petRemoteReady:configured(this.env)&&this.env.TARS_CF_PET_READY==='true',remoteProducts:configured(this.env)?productsOf(db).filter(p=>remoteEnabled(this.env,p.id)).map(p=>p.id):[]});
+    const r=transition(db,{route,method,authHash,adminHash,codeHash,newHash,newToken,newId:crypto.randomUUID(),now:Date.now(),body,petRemoteReady:configured(this.env)&&this.env.TARS_CF_PET_READY==='true',petPilotId:configured(this.env)&&uuid(this.env.TARS_CF_PET_PILOT_ID)?this.env.TARS_CF_PET_PILOT_ID:null,remoteProducts:configured(this.env)?productsOf(db).filter(p=>remoteEnabled(this.env,p.id)).map(p=>p.id):[]});
     if(r.changed)this.ctx.storage.sql.exec('INSERT INTO registry(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',JSON.stringify(db));
     return r;
    });
@@ -128,7 +129,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.17',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.18',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(!/^\/v1\/enroll(?:\/[a-z][a-z0-9]{1,15})?$/.test(p)&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);
