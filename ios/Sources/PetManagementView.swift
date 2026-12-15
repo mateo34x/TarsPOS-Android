@@ -32,7 +32,7 @@ struct PetManagementView: View {
     @State private var tender=""
     @State private var bank=""
     @State private var bankVerified=false
-    @State private var pendingSale:JSON?
+    private var pendingSale:Bool{pos.pendingSale != nil || !pos.recoveryError.isEmpty}
     @State private var saleID=UUID().uuidString
     @State private var showPay=false
     @State private var stock=""
@@ -42,7 +42,7 @@ struct PetManagementView: View {
     private var total:Int{selectedService.num("price")+products.reduce(0){$0+$1.num("price")*(cart[$1.str("id")] ?? 0)}}
     private var transferred:Int{payment=="transfer" ? total:payment=="mixed" ? (Int(bank) ?? 0):0}
     private var cashDue:Int{max(0,total-transferred)}
-    private var validSale:Bool{!busy && pendingSale==nil && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || bankVerified)}
+    private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || bankVerified)}
     private func cop(_ n:Int)->String { "$ "+n.formatted(.number.locale(Locale(identifier:"es_CO"))) }
     private func date(_ n:Int)->String {
         guard n>0 else{return "Sin visita registrada"}
@@ -77,11 +77,11 @@ struct PetManagementView: View {
                 LabeledContent("Efectivo",value:cop(current.num("cash")))
                 LabeledContent("Transferencias",value:cop(current.num("transfer")))
                 LabeledContent("Efectivo esperado",value:cop(current.num("expectedCash")))
-                Button("Cerrar caja"){begin("closeCash",current)}.disabled(pendingSale != nil)
+                Button("Cerrar caja"){begin("closeCash",current)}.disabled(pendingSale)
             }
         }}
-        if pendingSale != nil{
-            Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text("Reintenta la solicitud original para no duplicar ventas.").font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy)}}
+        if pendingSale{
+            Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text(pos.recoveryError.isEmpty ? "Reintenta la solicitud original con el mismo servidor y modo para no duplicar ventas.":pos.recoveryError).font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy || !pos.canResumeSale)}}
         }else{
             VStack(alignment:.leading,spacing:6){Text("Total de la venta").font(.subheadline.bold());Text(cop(total)).font(.system(size:42,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption)}
                 .frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
@@ -129,12 +129,13 @@ struct PetManagementView: View {
     private func createSale(){
         guard validSale else{return}
         let items:[JSON]=products.compactMap{p in let q=cart[p.str("id")] ?? 0;return q>0 ? ["id":p.str("id"),"quantity":q,"price":p.num("price")]:nil}
-        pendingSale=["action":selectedService.isEmpty ? "productSale":"checkout","id":selectedService.str("id"),"requestId":saleID,"shiftId":data.obj("current").str("id"),"items":items,"cash":cashDue,"transfer":transferred,"transferConfirmed":transferred==0 || bankVerified]
-        Task{await submitPending()}
+        let payload:JSON=["action":selectedService.isEmpty ? "productSale":"checkout","id":selectedService.str("id"),"requestId":saleID,"shiftId":data.obj("current").str("id"),"items":items,"cash":cashDue,"transfer":transferred,"transferConfirmed":transferred==0 || bankVerified]
+        do{try pos.prepareSale(payload);Task{await submitPending()}}catch{self.error=error.localizedDescription}
     }
     private func submitPending()async{
-        guard !busy,let payload=pendingSale else{return};busy=true
-        do{_ = try await pos.request("pet-agenda",payload);pendingSale=nil;cart=[:];selectedService=[:];saleID=UUID().uuidString;tender="";bank="";bankVerified=false;error="";busy=false;await load()}catch{self.error=error.localizedDescription;busy=false}
+        guard !busy,pos.canResumeSale else{return};busy=true
+        let success=await pos.resumeSale();busy=false
+        if success{cart=[:];selectedService=[:];saleID=UUID().uuidString;tender="";bank="";bankVerified=false;error="";await load()}else{error=pos.notice}
     }
     private var productList:some View{
         NavigationStack{List{Button("Añadir producto"){showProducts=false;begin("saveProduct")};ForEach(Array(products.enumerated()),id:\.offset){entry in let p=entry.element;Button{showProducts=false;begin("saveProduct",p)}label:{VStack(alignment:.leading){Text(p.str("name"));Text(cop(p.num("price"))+" · Stock "+String(p.num("stock"))).font(.caption)}}}}.navigationTitle("Productos").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProducts=false}}}}
