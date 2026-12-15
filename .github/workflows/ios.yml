@@ -20,6 +20,7 @@ jobs:
       - name: Verify Termux service layout
         run: |
           node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
+          node --test server/qa/installer-resume-test.cjs
           bash -n pet/install.sh
           bash -n pet/prepare-printer.sh
           bash -n pet/upgrade-runtime.sh
