@@ -13,11 +13,20 @@ source "$repo/server/installer/supervisor-ready.sh"
 command -v flock >/dev/null || pkg install util-linux -y
 # The flock parent owns the lock; no supervisor or Termux child inherits its FD.
 if [[ "${1:-}" != --locked-install ]];then
- flock -n -o -E 73 "$HOME/.tars-pet-setup.lock" bash "$here/install.sh" --locked-install || { code=$?; if [[ "$code" == 73 ]];then echo "Instalación PET en curso. Cierra el asistente anterior antes de reanudar." >&2;fi;exit "$code"; }
- exit 0
+ while true;do
+  code=0
+  echo 'Comprobando disponibilidad del instalador PET...'
+  flock -w 10 -o -E 75 "$HOME/.tars-pet-setup.lock" bash "$here/install.sh" --locked-install || code=$?
+  if [[ "$code" != 75 ]];then exit "$code";fi
+  echo 'Otra instalación o configuración PET conserva el bloqueo. No se borrarán datos ni se detendrán servicios.'
+  read -r -p 'Cierra o cancela el asistente anterior. Enter para reintentar aquí, q para salir: ' retry || exit 75
+  [[ "$retry" != q && "$retry" != Q ]] || exit 75
+ done
 fi
 shift
+echo '1/5 · Preparando dependencias PET'
 pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool -y
+echo '2/5 · Comprobando instalación y datos conservados'
 [[ ! -L "$root" && ! -L "$state" ]] || exit 1
 mkdir -p -m 700 "$state" "$SVDIR"
 if [[ -e "$root" && ! -f "$root/pet-mode" ]];then echo 'Directorio inesperado, no se modifica.';exit 1;fi
@@ -81,6 +90,7 @@ issue(){
 JS
  fi
 }
+echo '3/5 · Iniciando servicios PET y comprobando API'
 termux-wake-lock || true
 service tars-pet-runtime runtime
 service tars-pet-control control
@@ -96,6 +106,7 @@ mkdir -p "$HOME/.termux/boot"
 if [[ ! -e "$HOME/.termux/boot/tars-pet" ]];then printf '#!%s/bin/bash\ntermux-wake-lock\nsource "%s/etc/profile.d/start-services.sh"\n' "$PREFIX" "$PREFIX" > "$HOME/.termux/boot/tars-pet";chmod 700 "$HOME/.termux/boot/tars-pet";fi
 echo 'Android: 127.0.0.1 (TARS Pet usa puerto 8866). Clave individual privada:'
 cat "$root/.setup-android-key";printf '\n'
+echo '4/5 · Configuración de conexión'
 read -r -p '¿Configurar iPhone por Wi-Fi local con TLS? [s/N] ' lan
 if [[ "$lan" == s || "$lan" == S ]];then
  while true;do
@@ -117,6 +128,7 @@ if [[ "$lan" == s || "$lan" == S ]];then
  cat "$root/.setup-iphone-key";printf '\n'
  printf 'Huella SHA-256: ';openssl x509 -in "$root/tls/cert.pem" -outform DER | sha256sum | cut -d' ' -f1
 fi
+echo '5/5 · Preparación de impresora'
 read -r -p '¿Preparar controlador de impresora USB PET? [s/N] ' usb
 if [[ "$usb" == s || "$usb" == S ]];then bash "$here/prepare-printer.sh" || echo 'Controlador pendiente. Puedes instalarlo desde la guía sin reinstalar PET.';fi
 echo 'TARS Pet listo para pruebas locales. Bot desactivado inicialmente. Vincula una cuenta distinta del POS desde Control del servidor.'
