@@ -8,8 +8,10 @@ root="$HOME/.tars-pet"
 state="$HOME/.tars-pet-services"
 export SVDIR="$PREFIX/var/service"
 [[ -d "$root" && ! -L "$root" && -f "$root/pet-mode" && -f "$root/.setup-android-key" ]] || { echo 'No se encontró una instalación PET compatible';exit 1; }
-exec 9>"$HOME/.tars-pet-setup.lock";flock -n 9
-exec 8>"$root/.remote.lock";flock -n 8
+if [[ "${1:-}" != --locked-upgrade ]];then
+ flock -n -o -E 73 "$HOME/.tars-pet-setup.lock" flock -n -o -E 73 "$root/.remote.lock" bash "$here/upgrade-runtime.sh" --locked-upgrade || { code=$?;echo "Actualización no completada (código $code). No borres datos." >&2;exit "$code"; }
+ exit 0
+fi
 runtime=tars-pet-runtime
 control=tars-pet-control
 for svc in "$runtime" "$control";do
@@ -26,6 +28,14 @@ const fs=require('fs'),root=process.argv[2],key=fs.readFileSync(root+'/.setup-an
 JS
 stage="$(mktemp -d "$HOME/.tars-pet-upgrade.XXXXXX")"
 mkdir "$stage/new" "$stage/old"
+driver="$HOME/TarsPet/printer_dynamic"
+driver_changed=0
+if [[ -e "$driver" ]];then
+ [[ -f "$driver" && ! -L "$driver" ]] || { echo 'Controlador USB inesperado';exit 1; }
+ command -v clang >/dev/null && command -v pkg-config >/dev/null || { echo 'Falta clang/pkg-config para actualizar el controlador USB. Instala las dependencias y repite.';exit 1; }
+ clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
+ chmod 700 "$stage/driver.new"
+fi
 for file in pet.js app-api.js usb-printer.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
 cp "$repo/server/installer/"{runtime.cjs,control.cjs} "$stage/new/"
 for f in "$stage/new/"*;do node --check "$f";[[ -f "$root/${f##*/}" && ! -L "$root/${f##*/}" ]] || exit 1;cp -p "$root/${f##*/}" "$stage/old/";done
@@ -35,6 +45,7 @@ sv status "$control" | grep -q '^run:' && was_control=1 || true
 finish(){
  code=$?;trap - EXIT;set +e
  if [[ "$maintenance" == 1 && "$done_ok" == 0 ]];then
+  if [[ "${driver_changed:-0}" == 1 ]];then install -m 700 "$stage/driver.old" "$driver.restore" && mv -T "$driver.restore" "$driver";fi
   echo 'Actualización no confirmada. Restaurando código anterior, sin borrar datos.' >&2
   if [[ "$changed" == 1 ]];then
    sv -w 30 stop "$control";sv -w 30 stop "$runtime"
@@ -54,6 +65,11 @@ mkdir -p -m 700 "$HOME/tars-pet-respaldos"
 backup="$(mktemp -d "$HOME/tars-pet-respaldos/pre-runtime.XXXXXX")"
 flock -n "$root/.lock" tar --exclude=node_modules --exclude=.lock --exclude=.access-lock -C "$root" -cf "$backup/pet.tar" .
 (cd "$backup";sha256sum pet.tar > SHA256SUMS;sha256sum -c SHA256SUMS)
+if [[ -f "$stage/driver.new" ]];then
+ cp -p "$driver" "$backup/printer_dynamic.previous"
+ cp -p "$driver" "$stage/driver.old"
+ install -m 700 "$stage/driver.new" "$driver.new";mv -T "$driver.new" "$driver";driver_changed=1
+fi
 echo "Respaldo privado verificado: $backup"
 changed=1
 for f in "$stage/new/"*;do install -m 600 "$f" "$root/${f##*/}.new";mv -T "$root/${f##*/}.new" "$root/${f##*/}";done
