@@ -14,6 +14,7 @@ jobs:
       - run: npm ci --prefix server && npm test --prefix server && node --test server/qa/mixed-payment-test.js
       - name: Verify fresh installer
         run: |
+          bash -n app/src/main/assets/local-wifi-setup.sh
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
           bash -n server/installer/central-enroll.sh
