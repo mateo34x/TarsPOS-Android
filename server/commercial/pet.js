@@ -115,7 +115,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   });return a;
  }
  function admin(body){
-  if(manage.actions.has(body.action))return manage.management(db,write,now,today,shift,publicRow,body,proofs);
+  if(manage.actions.has(body.action)){
+   const value=manage.management(db,write,now,today,shift,publicRow,body,proofs);
+   if(body.action!=='management')return value;
+   const revision=crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+   return body.revision===revision?{unchanged:true,revision}:{...value,revision};
+  }
   expire();
   if(body.action==='list'){
    const value=list(body.date||today(now()),body.filter||'all'),revision=crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
