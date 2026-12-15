@@ -162,7 +162,9 @@ enum Vault {
     func resumeSale() async -> Bool {
         guard canResumeSale,let record=pendingSale,let payload=record.request else{return false}
         let route=["productSale","checkout"].contains(payload.str("action")) ? "pet-agenda":"action"
-        guard await send(route,payload) else{return false}
+        busy=true
+        do{let result=try await request(route,payload);notice=result.str("message","Venta registrada");busy=false}
+        catch{busy=false;notice=error.localizedDescription;return false}
         do{try PendingSale.clear();pendingSale=nil;return true}
         catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
     }
@@ -335,7 +337,7 @@ enum Vault {
         let data:Data,response:URLResponse
         do { (data,response) = try await apiSession().data(for:req) }
         catch {
-            if g == generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+            if path == "dashboard" && g == generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
             throw error
         }
         guard g==generation,!Task.isCancelled else{throw CancellationError()}
@@ -367,7 +369,7 @@ enum Vault {
             await refresh()
             do { try await Task.sleep(nanoseconds:delay * 1_000_000_000) }
             catch { return }
-            delay = connected ? 5 : min(delay * 2, 30)
+            delay = connected ? 15 : min(delay * 2, 30)
         }
     }
 
@@ -393,8 +395,12 @@ enum Vault {
                 } else {
                     orders=firstPage + Array(orders.dropFirst(firstPage.count))
                 }
-                lastConnected=Date();dashboard=d;connected=true
-                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
+                if !connected || lastConnected==nil{lastConnected=Date()}
+                var old=dashboard,new=d;old.removeValue(forKey:"updated");new.removeValue(forKey:"updated")
+                if !NSDictionary(dictionary:old).isEqual(to:new){dashboard=d}
+                if !connected{connected=true}
+                let label=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
+                if connectionStatus != label{connectionStatus=label}
                 // PET dashboard authentication is sufficient; /api/inbox is POS-only.
                 if f == filter { return }
             } catch is CancellationError { return }
