@@ -19,6 +19,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         UILaunchScreen: {}
+        NSCameraUsageDescription: Fotografiar comprobantes de transferencia para las ventas de TARS PET.
         NSLocalNetworkUsageDescription: Conectar con el servidor privado TARS PET.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
