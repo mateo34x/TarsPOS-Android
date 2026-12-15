@@ -24,7 +24,7 @@ function petReceipt(a,brand={},copy=false){
  const wrap=x=>{let v=safe(x);while(v.length>41){let end=v.lastIndexOf(' ',41);if(end<1)end=41;line(v.slice(0,end));v=v.slice(end).trim();}if(v)line(v);};
  parts.push(Buffer.from([27,64,27,97,1,27,69,1]));wrap(brand.name||'TARS PET');parts.push(Buffer.from([27,69,0]));wrap(brand.address);if(/^\d{8,15}$/.test(brand.whatsapp||''))line('WhatsApp: '+brand.whatsapp);
  parts.push(Buffer.from([27,97,0]));line('-'.repeat(41));line((copy?'COPIA ':'')+'COMPROBANTE DE SERVICIO');wrap(a.id);line(a.date+' '+clock(a.start));wrap('Cliente: '+a.owner);wrap('Mascota: '+a.pet);wrap('Servicio: '+a.service);line('-'.repeat(41));
- parts.push(Buffer.from([27,69,1]));line('TOTAL $ '+Number(a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));if(a.payment){line('PAGADO');line('Efectivo $ '+a.payment.cash.toLocaleString('es-CO'));line('Transferencia $ '+a.payment.transfer.toLocaleString('es-CO'));}else line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
+ parts.push(Buffer.from([27,69,1]));if(a.payment?.items?.length){line('Servicio $ '+Number(a.price).toLocaleString('es-CO'));for(const x of a.payment.items)wrap(x.quantity+' x '+x.name+' $ '+Number(x.total).toLocaleString('es-CO'));}line('TOTAL $ '+Number(a.payment?.total??a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));if(a.payment){line('PAGADO');line('Efectivo $ '+a.payment.cash.toLocaleString('es-CO'));line('Transferencia $ '+a.payment.transfer.toLocaleString('es-CO'));}else line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
 }
 function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -45,6 +45,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const at=now();let changed=false;
   for(const a of Object.values(db.appointments))if(['review','quoted'].includes(a.status)&&at>=Math.min(a.start,a.expiresAt)){a.status='expired';a.updated=at;changed=true;}
   for(const [jid,d] of Object.entries(db.drafts))if(at-d.updated>DAY){delete db.drafts[jid];changed=true;}
+  for(const [jid,d] of Object.entries(db.rescheduleDrafts))if(at-d.at>DAY){delete db.rescheduleDrafts[jid];changed=true;}
   if(changed)save();
  }
  function available(date,minutes,exclude='',ignoreLead=false,ownerJid=''){
@@ -213,10 +214,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!missing.length)data.service={...serviceAt(i)};
   return {data,missing};
  }
- function dateOptions(d){
+ function dateOptions(d,exclude=''){
   const svc=d.service||serviceAt(d.serviceIndex);if(!svc)return 'Primero indica el servicio.';
   const first=today(now()),near=[],later=[];
-  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=available(date,svc.minutes);if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
+  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=available(date,svc.minutes,exclude);if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
   if(near.length)return 'Tenemos cupos en los próximos tres días:\n'+near.join('\n')+'\n'+prompt.date;
   return later.length?'No tenemos cupos hoy, mañana ni pasado mañana. Las siguientes fechas disponibles son:\n'+later.join('\n')+'\nElige una fecha.':'No encontramos cupos dentro del calendario disponible. Comunícate con la peluquería para revisar alternativas.';
  }
@@ -233,12 +234,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const eligible=()=>Object.values(db.appointments).filter(a=>a.jid===jid&&a.status==='confirmed'&&a.start>now()).sort((a,b)=>a.start-b.start);
   if(rebook){
    const rows=eligible(),a=rebook[1]?rows.find(x=>x.id===rebook[1]):rows.length===1?rows[0]:null;
-   if(a){write(()=>{db.rescheduleDrafts[jid]={id:a.id,start:a.start,stage:'date',at:now()};});reply='Vamos a reagendar a '+a.pet+'. Tu cita anterior se mantiene hasta confirmar el nuevo horario.\n'+dateOptions({service:{minutes:a.minutes}});}
+   if(a){write(()=>{db.rescheduleDrafts[jid]={id:a.id,start:a.start,stage:'date',at:now()};});reply='Vamos a reagendar a '+a.pet+'. Tu cita anterior se mantiene hasta confirmar el nuevo horario.\n'+dateOptions({service:{minutes:a.minutes}},a.id);}
    else reply=rows.length?'¿Cuál cita deseas reagendar?\n'+rows.map(x=>x.pet+' · '+x.date+' '+clock(x.start)+'\nREAGENDAR '+x.id).join('\n'):'No tienes citas confirmadas futuras para reagendar.';
    await send(sock,jid,reply);return true;
   }
   const rd=db.rescheduleDrafts[jid];
-  if(rd&&now()-rd.at<DAY&&!/^(AGENDAR|MIS CITAS|ACEPTAR|CANCELAR)(?:\s|$)/.test(upper)){
+  if(rd&&(now()-rd.at>=DAY||upper==='AGENDAR'))write(()=>{delete db.rescheduleDrafts[jid];});
+  if(rd&&db.rescheduleDrafts[jid]&&!/^(AGENDAR|MIS CITAS|ACEPTAR|CANCELAR)(?:\s|$)/.test(upper)){
    const a=eligible().find(x=>x.id===rd.id&&x.start===rd.start);
    if(!a||upper==='SALIR'){write(()=>{delete db.rescheduleDrafts[jid];});reply='Reprogramación cerrada. No se cambió tu reserva desde este asistente.';}
    else if(rd.stage==='date'){const date=dates(text),slots=available(date,a.minutes,a.id);if(!slots.length)reply='No hay horarios disponibles. Elige otra fecha.';else{write(()=>{rd.date=date;rd.stage='hour';rd.at=now();});reply='Horarios disponibles '+date+':\n'+slots.join(' · ')+'\n¿Cuál prefieres?';}}
