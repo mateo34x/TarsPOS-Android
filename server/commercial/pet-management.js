@@ -25,7 +25,7 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
   const q=norm(body.query);
   const owners=Object.values(db.owners).map(({jid,...o})=>({...o,pets:Object.values(db.pets).filter(p=>p.ownerUid===o.uid)})).filter(o=>!q||norm([o.name,o.phone,...o.pets.map(p=>p.name+' '+(p.breed||''))].join(' ')).includes(q));
   const due=Object.values(db.appointments).filter(a=>a.status==='completed'&&money(a.price)&&!cash.sales[a.id]).sort((a,b)=>b.start-a.start);
-  return {owners:owners.slice(0,100),ownerCount:owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services,products:Object.values(db.products).sort((a,b)=>a.name.localeCompare(b.name,'es'))};
+  return {owners:owners.slice(0,100),ownerCount:owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services,capabilities:{paymentProof:true,rescheduleProposal:true},products:Object.values(db.products).sort((a,b)=>a.name.localeCompare(b.name,'es'))};
  }
  case 'saveOwner':{
   const name=clean(body.name,100),p=phone(body.phone);if(name.length<2||!p)throw Error('Nombre y teléfono válidos requeridos');
@@ -95,7 +95,7 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
   const items=ids.map(id=>{const p=db.products[id],q=qty[id],row=input.find(x=>x.id===id);if(!p||!p.active||p.stock<q)throw Error('Producto no disponible o stock insuficiente');if(row.price!==p.price)throw Error('El precio cambió. Actualiza el carrito.');return {id,name:p.name,price:p.price,quantity:q,total:p.price*q};});
   const total=amount((a?.price??0)+items.reduce((n,x)=>n+x.total,0));if(c+t!==total)throw Error('Efectivo y transferencia deben sumar el total');
   const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items,proofDigest};
-  if(bytes){const file=path.join(proofs,proofDigest+'.jpg');try{fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==proofDigest)throw e;}}
+  if(bytes){const file=path.join(proofs,proofDigest+'.jpg'),tmp=path.join(proofs,'.tmp-'+crypto.randomUUID());try{fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});try{fs.linkSync(tmp,file);}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==proofDigest)throw e;}}finally{try{fs.unlinkSync(tmp);}catch{}}}
   write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;});return {message:'Venta registrada',sale};
  }
  case 'closeCash':{
