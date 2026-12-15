@@ -175,3 +175,12 @@ test('policy-only checks do not publish telemetry or lease jobs; resume requires
  assert.equal(poll({server:'running',api:true}).data.reported,true);
  assert.equal(db.businesses[0].lastSeen,now);
 });
+
+test('universal listing exposes registered port and fails closed for future remote readiness',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64);let now=1700000000000;
+ const req=(route,body={},extra={})=>transition(db,{route,authHash:adminHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ req('/v1/products',{id:'gym',name:'TARS Gym',port:8966});
+ const b=req('/v1/businesses',{name:'Gimnasio',product:'gym'},{newHash:code,newToken:code}).data.business;
+ assert.equal(b.productPort,8966);assert.equal(b.productName,'TARS Gym');assert.equal(b.remoteAllowed,false);
+ assert.equal(req('/v1/businesses',{}, {method:'GET',remoteProducts:['gym']}).data.businesses[0].remoteAllowed,true);
+});

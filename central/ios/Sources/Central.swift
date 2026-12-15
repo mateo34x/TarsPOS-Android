@@ -12,9 +12,11 @@ struct RemoteSetup: Codable {
  }
 }
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
-struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let healthAt:Double?; let resumedAt:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?
+struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let healthAt:Double?; let resumedAt:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?; let productName:String?; let productPort:Int?; let remoteAllowed:Bool?
  var isPet:Bool{product=="pet"}
- var productLabel:String{(product ?? "pos")=="pos" ? "TARS POS" : isPet ? "TARS Pet" : "TARS "+(product ?? "").uppercased()}
+ var productLabel:String{productName ?? ((product ?? "pos")=="pos" ? "TARS POS" : isPet ? "TARS Pet" : "TARS "+(product ?? "").uppercased())}
+ var isPOS:Bool{(product ?? "pos")=="pos"}
+ var portLabel:String{if let productPort{return String(productPort)};return isPOS ? "8766":isPet ? "8866":"No registrado"}
  var isPaused:Bool { paused == true }
  var interval:Int { intervalSeconds ?? 60 }
  var status:String { revoked ? "Revocado" : isPaused ? "En pausa" : !enrolled ? "Pendiente de activar" : online ? (health?.server == "stopped" ? "Servidor apagado" : health?.api == true ? "Operativo" : "Agente en línea · API no disponible") : ((resumedAt ?? 0) > (lastSeen ?? 0) && Date().timeIntervalSince1970*1000-(resumedAt ?? 0)<120000 ? "Restableciendo vigilancia":"Sin señal") }
@@ -486,9 +488,9 @@ struct Detail:View {
       Text("Diagnóstico").font(.headline)
       if let at=b.healthAt ?? b.lastSeen{HStack{Text("Diagnóstico recibido");Spacer();Text(Date(timeIntervalSince1970:at/1000),style:.relative)}.font(.caption)}
       if !m.snapshotFresh || !b.online || b.isPaused{Text("Último diagnóstico conocido; no representa el estado actual.").font(.caption).foregroundStyle(.orange)}
-      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if !b.isPet{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
+      statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if b.isPOS{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
      }}
-     if !b.revoked{if b.isPet && !m.petRemoteReady && b.remote == nil{Panel{Label("Acceso remoto Pet pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el proveedor aún no habilitó el acceso privado Pet.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
+     if !b.revoked{if !(b.remoteAllowed ?? (b.isPOS || (b.isPet && m.petRemoteReady))) && b.remote == nil{Panel{Label("Acceso remoto pendiente",systemImage:"lock.shield");Text("Supervisión disponible; el acceso privado de este producto requiere validación.").font(.caption).foregroundStyle(.secondary)}}else{privateAccessPanel(b)}}else if b.remote != nil{cleanupPanel(b)}
      Panel{
       Text("Soporte").font(.headline)
       Button{op="restart";confirm=true}label:{Label("Reiniciar "+b.productLabel,systemImage:"arrow.clockwise")}.disabled(!m.snapshotFresh || !b.online || b.isPaused || b.health?.remoteRestart != true)
@@ -570,7 +572,7 @@ struct Detail:View {
  }
  private func privateAccessPanel(_ b:Business)->some View{
   Panel{
-   Text("Acceso privado · "+(b.isPet ? "8866":"8766")).font(.headline)
+   Text("Acceso privado · "+b.portLabel).font(.headline)
    if let r=b.remote{existingRemote(r)}else{remoteForm}
        if m.editing.contains(id){ProgressView()}
        Text("Crea una red virtual independiente, políticas de acceso y ruta /32. El Android recibe su token sin mostrarlo. Requiere Cloudflare One con identidad y red virtual autorizadas; prueba desde otra red.").font(.caption).foregroundStyle(.secondary)

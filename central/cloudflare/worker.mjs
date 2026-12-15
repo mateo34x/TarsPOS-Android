@@ -118,7 +118,7 @@ export class CentralStore extends DurableObject {
    const result=this.ctx.storage.transactionSync(()=>{
     const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];
     const db=row?JSON.parse(row.data):initial();
-    const r=transition(db,{route,method,authHash,adminHash,codeHash,newHash,newToken,newId:crypto.randomUUID(),now:Date.now(),body,petRemoteReady:configured(this.env)&&this.env.TARS_CF_PET_READY==='true'});
+    const r=transition(db,{route,method,authHash,adminHash,codeHash,newHash,newToken,newId:crypto.randomUUID(),now:Date.now(),body,petRemoteReady:configured(this.env)&&this.env.TARS_CF_PET_READY==='true',remoteProducts:configured(this.env)?productsOf(db).filter(p=>remoteEnabled(this.env,p.id)).map(p=>p.id):[]});
     if(r.changed)this.ctx.storage.sql.exec('INSERT INTO registry(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',JSON.stringify(db));
     return r;
    });

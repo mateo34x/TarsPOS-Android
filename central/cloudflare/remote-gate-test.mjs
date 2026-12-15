@@ -60,3 +60,11 @@ test('enabling Pet flag cannot adopt a POS network or bypass global readiness',a
  assert.equal((await call(off,'/v1/agent/tunnel',petKey,{ip:pet.remote.ip})).status,503);
  assert.equal((await call(off,route(id,'provision'),admin,{})).status,503);
 });
+
+test('future products remain denied unless explicitly validated; invalid registered port always denied',async()=>{
+ const gym={id,product:'gym',agentHash:petKey,remote:{networkName:'tars-gym-'+id,state:'ready',ip:'192.168.1.2',port:8966}};
+ const s=fixture('false',[gym,pos]);s.read=()=>({businesses:structuredClone([gym,pos]),products:[{id:'gym',name:'TARS Gym',port:8966}]});
+ const a=await call(s,'/v1/agent/tunnel',petKey,{ip:gym.remote.ip});assert.equal(a.status,409);assert.match(a.body.error,/aún no habilitado/);
+ s.env.TARS_CF_VALIDATED_PRODUCTS='gym';gym.remote.port=8766;
+ const b=await call(s,'/v1/agent/tunnel',petKey,{ip:gym.remote.ip});assert.equal(b.status,409);assert.match(b.body.error,/puerto no registrado/);
+});

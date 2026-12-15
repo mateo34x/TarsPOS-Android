@@ -11,7 +11,7 @@ export const productOf=b=>b.product??'pos';
 export const productIdOK=v=>typeof v==='string'&&/^[a-z][a-z0-9]{1,15}$/.test(v);
 export const productsOf=db=>[{id:'pos',name:'TARS POS',port:8766},{id:'pet',name:'TARS PET',port:8866},...(db.products||[])];
 export const initial=()=>({businesses:[],jobs:[],audit:[]});
-export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now,petRemoteReady=false}){
+export function transition(db,{route,method,authHash,adminHash,body={},codeHash,newHash,newToken,newId,now,petRemoteReady=false,remoteProducts=[]}){
  const controlPollSeconds=controlInterval(db.businesses.filter(b=>b.agentHash&&!b.revoked).length);
  const policy=b=>({paused:b.paused===true,nextPollSeconds:b.paused===true?300:interval(b),healthEvents:true,controlPollSeconds});
  const response=(status,data,changed=false)=>({status,data,changed});
@@ -19,7 +19,7 @@ export function transition(db,{route,method,authHash,adminHash,body={},codeHash,
  const admin=equal(authHash,adminHash);
  const agent=admin?null:db.businesses.find(b=>!b.revoked&&equal(b.agentHash,authHash));
  const online=b=>!!b.lastSeen&&b.paused!==true&&b.lastSeen>=(b.resumedAt||0)&&now-b.lastSeen<Math.max(90000,interval(b)*2000+15000)&&!b.revoked;
- const view=b=>({id:b.id,name:b.name,product:productOf(b),created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,resumedAt:b.resumedAt??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
+ const view=b=>({id:b.id,name:b.name,product:productOf(b),productName:productsOf(db).find(p=>p.id===productOf(b))?.name??null,productPort:productsOf(db).find(p=>p.id===productOf(b))?.port??null,remoteAllowed:productOf(b)==='pos'||(productOf(b)==='pet'?petRemoteReady===true:remoteProducts.includes(productOf(b))),created:b.created,lastSeen:b.lastSeen??null,healthAt:b.healthAt??b.lastSeen??null,resumedAt:b.resumedAt??null,online:online(b),revoked:!!b.revoked,enrolled:!!b.agentHash,health:b.health??null,paused:b.paused===true,intervalSeconds:interval(b),remote:remoteView(b.remote)});
  const audit=(business,event)=>{db.audit.push({business,event,at:now});db.audit=db.audit.slice(-1000);};
  const expire=jobs=>{for(const j of jobs){if(j.expires<=now){if(j.state==='queued')j.state='expired';if(j.state==='leased')j.state='uncertain';}}};
  if(/^\/v1\/enroll(?:\/[a-z][a-z0-9]{1,15})?$/.test(route)&&method==='POST'){
