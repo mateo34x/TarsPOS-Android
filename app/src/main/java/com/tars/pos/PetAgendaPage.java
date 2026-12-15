@@ -54,7 +54,7 @@ final class PetAgendaPage extends InstallerPage {
         header.addView(monthLabel,new LinearLayout.LayoutParams(0,d(44),1));header.addView(next,new LinearLayout.LayoutParams(d(44),d(44)));calendar.addView(header);
         dayScroll=new HorizontalScrollView(activity);dayScroll.setHorizontalScrollBarEnabled(false);dayScroll.setClipToPadding(false);
         days=new LinearLayout(activity);days.setPadding(0,d(8),0,0);dayScroll.addView(days);calendar.addView(dayScroll);
-        activity.button(calendar,"Ver calendario completo",()->{monthExpanded=!monthExpanded;renderCalendar(false);});
+        TextView calendarToggle=label("Ver calendario completo  ▾",13,LAVENDER,true);calendarToggle.setGravity(Gravity.CENTER);calendarToggle.setMinHeight(d(44));calendarToggle.setBackground(outline(0xff262333,EDGE,18));calendarToggle.setOnClickListener(v->{monthExpanded=!monthExpanded;calendarToggle.setText(monthExpanded?"Ocultar calendario  ▴":"Ver calendario completo  ▾");renderCalendar(false);});add(calendar,calendarToggle,8,6);
         fullCalendar=activity.vertical();calendar.addView(fullCalendar);
         LinearLayout metrics=new LinearLayout(activity);metrics.setBaselineAligned(false);
         totalLabel=metric(metrics,"Confirmadas","upcoming",0);processLabel=metric(metrics,"En proceso","in_service",8);readyLabel=metric(metrics,"Listos","completed",8);add(body,metrics,0,10);
@@ -109,8 +109,8 @@ final class PetAgendaPage extends InstallerPage {
         Calendar c=calendar();c.set(Calendar.DAY_OF_MONTH,1);int offset=c.get(Calendar.DAY_OF_WEEK)-1,count=c.getActualMaximum(Calendar.DAY_OF_MONTH);
         for(int w=0;w<(offset+count+6)/7;w++){LinearLayout line=new LinearLayout(activity);
             for(int col=0;col<7;col++){int n=w*7+col-offset+1;LinearLayout cell=activity.vertical();cell.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,d(55),1);lp.setMargins(d(2),d(2),d(2),d(2));line.addView(cell,lp);if(n<1||n>count)continue;
-                c.set(Calendar.DAY_OF_MONTH,n);String key=day(c.getTime());int booked=dayCounts.optInt(key);boolean selected=date.equals(key);cell.setBackground(outline(selected?0xff302a43:BG,selected?LAVENDER:EDGE,8));
-                TextView t=label(String.valueOf(n),15,INK,true);cell.addView(t);if(booked>0){TextView badge=label(String.valueOf(booked),11,BG,true);badge.setGravity(Gravity.CENTER);badge.setBackground(activity.bg(LAVENDER,10));cell.addView(badge,new LinearLayout.LayoutParams(d(23),d(18)));}
+                c.set(Calendar.DAY_OF_MONTH,n);String key=day(c.getTime());int booked=dayCounts.optInt(key);boolean selected=date.equals(key);cell.setBackground(outline(selected?0xff302a43:CARD,selected?LAVENDER:0xff282733,11));
+                TextView t=label(String.valueOf(n),15,selected?LAVENDER:INK,true);t.setGravity(Gravity.CENTER);t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);cell.addView(t,new LinearLayout.LayoutParams(-1,d(25)));TextView badge=label(booked>0?String.valueOf(booked):"",10,BG,true);badge.setGravity(Gravity.CENTER);badge.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);if(booked>0)badge.setBackground(activity.bg(LAVENDER,9));LinearLayout.LayoutParams badgePosition=new LinearLayout.LayoutParams(d(22),d(17));badgePosition.gravity=Gravity.CENTER_HORIZONTAL;cell.addView(badge,badgePosition);
                 cell.setContentDescription(key+", "+booked+" citas confirmadas");cell.setOnClickListener(v->{select(key,true);setFilter("all");});
             }fullCalendar.addView(line);
         }
@@ -138,7 +138,12 @@ final class PetAgendaPage extends InstallerPage {
         }))pending=false;
     }
     private String statusText(JSONObject a){String state=a.optString("status");return "in_service".equals(state)?"En servicio":"completed".equals(state)?"Lista para recoger":a.optString("label");}
-    private int statusColor(JSONObject a){switch(a.optString("status")){case "completed":return MINT;case "in_service":return LAVENDER;case "cancelled":case "expired":return 0xffd8a4a4;case "review":case "quoted":return 0xffe5cb9f;default:return MUTED;}}
+    private int statusColor(JSONObject a){switch(a.optString("status")){case "confirmed":case "completed":return MINT;case "in_service":return 0xff9dc9ff;case "cancelled":return 0xfff1a5b3;case "review":return 0xffffcf88;case "quoted":return LAVENDER;default:return MUTED;}}
+    private TextView stateChip(JSONObject a){
+        String state=a.optString("status"),glyph="confirmed".equals(state)||"completed".equals(state)?"✓":"in_service".equals(state)?"◷":"cancelled".equals(state)?"×":"quoted".equals(state)?"↗":"◷";
+        int ink=statusColor(a),fill="confirmed".equals(state)||"completed".equals(state)?0xff19332d:"in_service".equals(state)?0xff1b3046:"cancelled".equals(state)?0xff39232f:"review".equals(state)?0xff392e21:"quoted".equals(state)?0xff2d2745:0xff2d2c34;
+        TextView v=label(glyph+"  "+statusText(a),12,ink,true);v.setGravity(Gravity.CENTER);v.setPadding(d(9),d(4),d(9),d(4));v.setBackground(outline(fill,(ink&0x00ffffff)|0x66000000,20));v.setMaxLines(2);return v;
+    }
     private void display(JSONObject value){
         updateMetrics();rows.removeAllViews();photoViews.clear();JSONArray list=value.optJSONArray("upcoming".equals(filter)?"confirmedAppointments":"requests".equals(filter)?"pendingAppointments":"in_service".equals(filter)?"inServiceAppointments":"appointments");int shown=0;
         if(list!=null)for(int i=0;i<list.length();i++){
@@ -152,7 +157,7 @@ final class PetAgendaPage extends InstallerPage {
             ImageView avatar=new ImageView(activity);avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);avatar.setBackground(activity.bg(0xff302a43,14));avatar.setClipToOutline(true);avatar.setImageResource(R.drawable.ic_pet_avatar);avatar.setContentDescription("Foto de "+a.optString("pet"));Bitmap cached=thumbnails.get(id);if(cached!=null)avatar.setImageBitmap(cached);
             LinearLayout.LayoutParams av=new LinearLayout.LayoutParams(d(54),d(54));av.rightMargin=d(10);row.addView(avatar,av);if(a.optBoolean("hasPhoto")&&!id.isEmpty())photoViews.put(id,avatar);
             LinearLayout copy=activity.vertical();TextView name=label(a.optString("pet"),19,INK,true);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);copy.addView(name);
-            String breed=a.optString("breed");String owner=a.optString("owner");TextView info=label((breed.isEmpty()?a.optString("size"):breed)+(owner.isEmpty()?"":" · "+owner),13,MUTED,false);info.setMaxLines(2);info.setEllipsize(TextUtils.TruncateAt.END);add(copy,info,4,0);if("upcoming".equals(filter)||"requests".equals(filter)||"in_service".equals(filter))add(copy,label(a.optString("date"),12,LAVENDER,false),4,0);TextView state=label(statusText(a),13,statusColor(a),true);state.setMaxLines(2);add(copy,state,4,0);
+            String breed=a.optString("breed");String owner=a.optString("owner");TextView info=label((breed.isEmpty()?a.optString("size"):breed)+(owner.isEmpty()?"":" · "+owner),13,MUTED,false);info.setMaxLines(2);info.setEllipsize(TextUtils.TruncateAt.END);add(copy,info,4,0);if("upcoming".equals(filter)||"requests".equals(filter)||"in_service".equals(filter))add(copy,label(a.optString("date"),12,LAVENDER,false),4,0);TextView state=stateChip(a);LinearLayout.LayoutParams statePosition=new LinearLayout.LayoutParams(-2,-2);statePosition.topMargin=d(5);copy.addView(state,statePosition);
             row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));TextView chevron=label(openId.equals(id)?"⌄":"›",24,MUTED,false);chevron.setGravity(Gravity.CENTER);row.addView(chevron,new LinearLayout.LayoutParams(d(20),d(44)));
             row.setOnClickListener(v->{openId=openId.equals(id)?"":id;display(value);});row.setContentDescription(a.optString("pet")+", "+a.optString("hour")+", "+statusText(a)+", ver detalle");
             if(openId.equals(id))details(card,a);
@@ -166,13 +171,13 @@ final class PetAgendaPage extends InstallerPage {
         add(card,label("Dueño: "+a.optString("owner")+" · +"+a.optString("phone"),14,MUTED,false),8,0);
         add(card,label("Tamaño: "+a.optString("size")+"\nObservaciones: "+a.optString("observations"),14,INK,false),7,0);
         add(card,label(a.isNull("price")?"Precio pendiente":(a.optBoolean("priceFinal")||"completed".equals(a.optString("status"))?"Precio final: $":"Valor estimado: $")+a.optLong("price")+" COP",16,LAVENDER,true),7,10);
-        JSONArray notices=a.optJSONArray("notifications");if(notices!=null)for(int n=0;n<notices.length();n++){JSONObject x=notices.optJSONObject(n);if(x!=null)card.addView(label(x.optString("type")+" · "+x.optString("state"),12,MUTED,false));}
-        if(a.optBoolean("hasPhoto"))actionButton(card,"Ver foto de la mascota",false,false,()->photo(a));
+        JSONArray notices=a.optJSONArray("notifications");if(notices!=null&&notices.length()>0){TextView history=label("↗  Historial de avisos · "+notices.length(),12,MUTED,true);history.setPadding(d(8),d(10),d(8),d(10));history.setMinHeight(d(44));history.setOnClickListener(v->{StringBuilder lines=new StringBuilder();for(int n=0;n<notices.length();n++){JSONObject x=notices.optJSONObject(n);if(x!=null)lines.append(x.optString("type")).append(" · ").append(x.optString("state")).append("\\n");}new MaterialAlertDialogBuilder(activity).setTitle("Historial de avisos").setMessage(lines.toString()).setPositiveButton("Cerrar",null).show();});card.addView(history);}
+        LinearLayout tools=actionRow(card);if(a.optBoolean("hasPhoto"))actionButton(tools,"Ver foto",false,false,()->photo(a));
         String state=a.optString("status");
-        if("review".equals(state))activity.button(card,"Valorar y cotizar",()->quote(a));
+        if("review".equals(state))actionButton(card,"Valorar y cotizar",true,false,()->quote(a));
         JSONObject proposal=a.optJSONObject("rebookProposal");if(proposal!=null)add(card,label("Esperando respuesta del cliente · "+proposal.optString("date")+" "+proposal.optString("hour")+"\n"+proposal.optString("reason"),13,LAVENDER,false),4,8);
-        if("confirmed".equals(state))actionButton(card,"Reagendar cita",false,false,()->rebook(a));
-        if("confirmed".equals(state)||"in_service".equals(state))actionButton(card,"Confirmar / ajustar precio final",false,false,()->finalPrice(a));
+        if("confirmed".equals(state))actionButton(tools,"Reagendar",false,false,()->rebook(a));
+        if("confirmed".equals(state)||"in_service".equals(state))actionButton(card,"Ajustar precio final",false,false,()->finalPrice(a));
         if("confirmed".equals(state))actionButton(card,"Iniciar servicio",true,false,()->confirmState(a,"in_service"));
         if("in_service".equals(state))actionButton(card,"Marcar lista para recoger",true,false,()->confirmState(a,"completed"));
         if("completed".equals(state)){
@@ -204,15 +209,19 @@ final class PetAgendaPage extends InstallerPage {
     private EditText field(LinearLayout panel,String label,String value,boolean numeric){
         EditText edit=new TextInputEditText(activity);edit.setSingleLine(true);edit.setText(value);if(numeric)edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);panel.addView(activity.field(label,edit));return edit;
     }
+    private LinearLayout actionRow(LinearLayout card){LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);card.addView(row,new LinearLayout.LayoutParams(-1,-2));return row;}
     private void actionButton(LinearLayout card,String text,boolean primary,boolean danger,Runnable action){
-        com.google.android.material.button.MaterialButton b=activity.control(text,action);b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setPadding(d(14),0,d(12),0);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?LAVENDER:danger?0xff33252d:BG));b.setTextColor(primary?BG:danger?0xffefaaaa:LAVENDER);b.setCornerRadius(d(12));add(card,b,3,4);
+        int ink=primary?MINT:danger?0xfff1a5b3:LAVENDER,fill=primary?0xff19332d:danger?0xff39232f:0xff2d2745;
+        String icon=danger?"×":primary?"✓":text.startsWith("Ver")?"▧":text.startsWith("Reagendar")?"↻":"$";
+        TextView b=label(icon+"  "+text,13,ink,true);b.setGravity(Gravity.CENTER);b.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);b.setMinHeight(d(44));b.setPadding(d(9),d(5),d(9),d(5));b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),outline(fill,0xff514862,24),null));b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());b.setContentDescription(text);
+        LinearLayout.LayoutParams p=card.getOrientation()==LinearLayout.HORIZONTAL?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);p.setMargins(d(2),d(3),d(2),d(3));card.addView(b,p);
     }
     private void rebook(JSONObject a){
-        Calendar c=calendar();
+        Calendar c=calendar();try{c.setTimeInMillis(a.optLong("start"));}catch(Exception ignored){}
         new DatePickerDialog(activity,(v,y,m,dd)->{
             String target=String.format(Locale.US,"%04d-%02d-%02d",y,m+1,dd);
             call("pet-agenda",activity.obj("action","rescheduleSlots","id",a.optString("id"),"date",target),result->{
-                if(result==null)return;JSONArray slots=result.optJSONArray("slots");if(slots==null||slots.length()==0){new MaterialAlertDialogBuilder(activity).setTitle("Sin cupos").setMessage("El horario anterior se conserva. Elige otra fecha.").setPositiveButton("Elegir fecha",(d,w)->rebook(a)).setNegativeButton("Cerrar",null).show();return;}
+                if(result==null)return;if(result.optInt("availabilityVersion")!=2){new MaterialAlertDialogBuilder(activity).setTitle("Actualiza el servidor PET").setMessage("Se requiere la nueva validación de horarios para reagendar sin conflictos.").setPositiveButton("Cerrar",null).show();return;}JSONArray rawSlots=result.optJSONArray("slots");JSONArray slots=new JSONArray();if(rawSlots!=null)for(int n=0;n<rawSlots.length();n++){String h=rawSlots.optString(n);if(!h.equals(a.optString("hour"))&&!h.equals(result.optString("originalHour")))slots.put(h);}if(slots.length()==0){new MaterialAlertDialogBuilder(activity).setTitle("Sin cupos").setMessage("El horario anterior se conserva. Elige otra fecha.").setPositiveButton("Elegir fecha",(d,w)->rebook(a)).setNegativeButton("Cerrar",null).show();return;}
                 String[] hours=new String[slots.length()];for(int i=0;i<hours.length;i++)hours[i]=slots.optString(i);
                 new MaterialAlertDialogBuilder(activity).setTitle("Horario · "+target).setItems(hours,(d,i)->{
                     LinearLayout panel=activity.vertical();panel.setPadding(d(16),d(8),d(16),d(8));panel.addView(label("La cita anterior seguirá vigente hasta que el cliente acepte por WhatsApp.",14,MUTED,false));
