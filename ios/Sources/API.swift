@@ -159,14 +159,15 @@ enum Vault {
         try record.save()
         pendingSale=record
     }
+    private(set) var petSaleMessage=""
     func resumeSale() async -> Bool {
         guard canResumeSale,let record=pendingSale,let payload=record.request else{return false}
         let route=["productSale","checkout"].contains(payload.str("action")) ? "pet-agenda":"action"
         busy=true
-        do{let result=try await request(route,payload);notice=result.str("message","Venta registrada");busy=false}
-        catch{busy=false;notice=error.localizedDescription;return false}
+        do{let result=try await request(route,payload);petSaleMessage=result.str("message","Venta registrada");busy=false}
+        catch{busy=false;petSaleMessage=error.localizedDescription;return false}
         do{try PendingSale.clear();pendingSale=nil;return true}
-        catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
+        catch{petSaleMessage="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
     }
     @Published var filter = "active" {
         didSet {
