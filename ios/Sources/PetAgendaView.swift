@@ -118,7 +118,7 @@ struct PetAgendaView: View {
                 try? await Task.sleep(nanoseconds:150_000_000)
             }
         }
-        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
+        .sheet(isPresented:$showManagement,onDismiss:{Task{await load()}}){PetManagementView(cashier:managementCash).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){NavigationStack{ScrollView{VStack(spacing:16){
             HStack{Button{moveMonth(-1)}label:{Image(systemName:"chevron.left")};Spacer();Text(dateText(date,"MMMM yyyy").capitalized).font(.headline);Spacer();Button{moveMonth(1)}label:{Image(systemName:"chevron.right")}}
             fullMonth
@@ -196,7 +196,7 @@ struct PetAgendaView: View {
     private func proposeChange()async{
         guard !proposing else{return};proposing=true;defer{proposing=false}
         let payload:JSON=["action":"proposeReschedule","id":rebookID,"date":dateText(rebookDate,"yyyy-MM-dd"),"hour":rebookHour,"expectedStart":rebookStart,"reason":rebookReason]
-        do{let result=try await pos.request("pet-agenda",payload);pos.notice=result.str("message");showRebook=false;await load()}catch{rebookError=error.localizedDescription}
+        do{let result=try await pos.request("pet-agenda",payload);showRebook=false;await load();error=result.str("message")}catch{rebookError=error.localizedDescription}
     }
     private func fetchRebookSlots()async{
         let selected=dateText(rebookDate,"yyyy-MM-dd"),id=rebookID
