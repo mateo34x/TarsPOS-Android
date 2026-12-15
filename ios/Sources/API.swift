@@ -398,7 +398,7 @@ enum Vault {
                 }
                 if !connected || lastConnected==nil{lastConnected=Date()}
                 var old=dashboard,new=d;old.removeValue(forKey:"updated");new.removeValue(forKey:"updated")
-                if !NSDictionary(dictionary:old).isEqual(to:new){dashboard=d}
+                if !NSDictionary(dictionary:old).isEqual(NSDictionary(dictionary:new)){dashboard=d}
                 if !connected{connected=true}
                 let label=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
                 if connectionStatus != label{connectionStatus=label}
