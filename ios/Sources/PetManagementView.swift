@@ -58,33 +58,73 @@ struct PetManagementView: View {
         let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.timeZone=TimeZone(identifier:"America/Bogota");f.dateFormat="dd/MM/yyyy"
         return f.string(from:Date(timeIntervalSince1970:Double(n)/1000))
     }
+    private var connectionScope:String {
+        "\(pos.configurationID)-\(pos.mode)-\(pos.connected)"
+    }
     var body: some View {
-        NavigationStack {
-            Group{
-                if cashier{ScrollView{VStack(alignment:.leading,spacing:16){if !error.isEmpty{Text(error).foregroundStyle(.orange)};if data.isEmpty && (busy || fetching){ProgressView()};if !saleMessage.isEmpty{Label(saleMessage,systemImage:"checkmark.circle.fill").font(.subheadline.bold()).foregroundStyle(TarsTheme.mint)};cashSections}.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())}
-                else{List{if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}}
-            }
-            .navigationTitle(cashier ? "Caja":"Clientes")
-            .toolbar {ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
-                ToolbarItem(placement:.primaryAction){Button("Actualizar"){Task{await load()}}.disabled(busy)}}
-            .task(id:pos.configurationID.uuidString+"-"+pos.mode+"-\(pos.connected)"){
-                guard pos.connected else{return}
-                await load()
-                while cashier && !Task.isCancelled{
-                    do{try await Task.sleep(nanoseconds:8_000_000_000)}catch{return}
-                    await load(silent:true)
-                }
-            }
-            .task(id:pickedProof){guard let item=pickedProof else{return};if let raw=try? await item.loadTransferable(type:Data.self),!Task.isCancelled{captureProof(raw)}}
-            .onChange(of:total){_ in bankVerified=false;proof=nil;pickedProof=nil}
-            .sheet(isPresented:$showCamera){PetProofCamera{raw in showCamera=false;if let raw{captureProof(raw)}}}
-            .sheet(isPresented:$showProof){NavigationStack{ScrollView{if let image=viewingProof{Image(uiImage:image).resizable().scaledToFit().padding()}}.navigationTitle("Comprobante").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProof=false}}}}}
-            .refreshable {await load()}
+        NavigationStack { managementPresentation }
+    }
+    private var managementPresentation: some View {
+        managementSheets
+            .confirmationDialog("Registrar "+cop(total),isPresented:$showPay){
+                Button("Confirmar"){createSale()}
+                Button("Cancelar",role:.cancel){}
+            }message:{Text("Confirma el efectivo recibido y la transferencia verificada, si corresponde.")}
+    }
+    private var managementSheets: some View {
+        managementTasks
             .sheet(isPresented:$showEditor){editor}
             .sheet(isPresented:$showHistory){historyView}
             .sheet(isPresented:$showProducts){productList}
-            .confirmationDialog("Registrar "+cop(total),isPresented:$showPay){Button("Confirmar"){createSale()};Button("Cancelar",role:.cancel){}}message:{Text("Confirma el efectivo recibido y la transferencia verificada, si corresponde.")}
+            .sheet(isPresented:$showCamera){
+                PetProofCamera{raw in showCamera=false;if let raw{captureProof(raw)}}
+            }
+            .sheet(isPresented:$showProof){proofPreview}
+    }
+    private var managementTasks: some View {
+        managementContent
+            .navigationTitle(cashier ? "Caja":"Clientes")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
+                ToolbarItem(placement:.primaryAction){Button("Actualizar"){Task{await load()}}.disabled(busy)}
+            }
+            .task(id:connectionScope){await pollManagement()}
+            .task(id:pickedProof){await importProof()}
+            .onChange(of:total){_ in bankVerified=false;proof=nil;pickedProof=nil}
+            .refreshable{await load()}
+    }
+    @ViewBuilder private var managementContent: some View {
+        if cashier{cashContent}
+        else{List{if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}}
+    }
+    private var cashContent: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16){
+                if !error.isEmpty{Text(error).foregroundStyle(.orange)}
+                if data.isEmpty && (busy || fetching){ProgressView()}
+                if !saleMessage.isEmpty{Label(saleMessage,systemImage:"checkmark.circle.fill").font(.subheadline.bold()).foregroundStyle(TarsTheme.mint)}
+                cashSections
+            }.padding(16)
+        }.background(TarsTheme.bg.ignoresSafeArea())
+    }
+    private var proofPreview: some View {
+        NavigationStack {
+            ScrollView{if let image=viewingProof{Image(uiImage:image).resizable().scaledToFit().padding()}}
+                .navigationTitle("Comprobante")
+                .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProof=false}}}
         }
+    }
+    private func pollManagement() async {
+        guard pos.connected else{return}
+        await load()
+        while cashier && !Task.isCancelled{
+            do{try await Task.sleep(nanoseconds:8_000_000_000)}catch{return}
+            await load(silent:true)
+        }
+    }
+    private func importProof() async {
+        guard let item=pickedProof else{return}
+        if let raw=try? await item.loadTransferable(type:Data.self),!Task.isCancelled{captureProof(raw)}
     }
     @ViewBuilder private var cashSections:some View {
         let current=data.obj("current")
@@ -125,7 +165,22 @@ struct PetManagementView: View {
             Button("Vaciar selección"){cart=[:];selectedService=[:]}
             Text("Método de pago").font(.title2.bold())
             HStack(spacing:8){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","banknote.fill","mixed")}
-            Panel{VStack(alignment:.leading,spacing:12){
+            paymentPanel
+            Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
+        }
+        Text("Movimientos del turno").font(.title2.bold())
+        ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
+            let a=entry.element
+            Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);if !a.str("proofDigest").isEmpty{Button{Task{await loadProof(a.str("id"))}}label:{Label("Ver comprobante",systemImage:"doc.viewfinder")}.font(.caption)};ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)}}}
+        }
+        Text("Últimos cierres").font(.headline)
+        ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
+            let sh=row.element
+            if sh.num("closed")>0{Panel{Text(date(sh.num("closed"))+" · Ventas "+cop(sh.num("total"))+" · Diferencia "+cop(sh.num("difference")))}}
+        }
+    }
+    private var paymentPanel: some View {
+        Panel{VStack(alignment:.leading,spacing:12){
                 if payment=="mixed"{TextField("Monto transferido",text:$bank).keyboardType(.numberPad).onChange(of:bank){_ in bankVerified=false;proof=nil;pickedProof=nil};LabeledContent("Efectivo requerido",value:cop(cashDue))}
                 if payment != "transfer"{TextField("Efectivo recibido",text:$tender).keyboardType(.numberPad);HStack{ForEach([20000,50000,100000],id:\.self){n in Button(cop(n)){tender=String(n)}.font(.caption).buttonStyle(.bordered)}};LabeledContent("Cambio",value:cop(max(0,(Int(tender) ?? 0)-cashDue)))}
                 if payment != "cash"{
@@ -140,18 +195,6 @@ struct PetManagementView: View {
                     Text("La foto se conserva con la venta. Verifica el abono antes de registrar.").font(.caption).foregroundStyle(TarsTheme.muted)
                 }
             }}
-            Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
-        }
-        Text("Movimientos del turno").font(.title2.bold())
-        ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
-            let a=entry.element
-            Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);if !a.str("proofDigest").isEmpty{Button{Task{await loadProof(a.str("id"))}}label:{Label("Ver comprobante",systemImage:"doc.viewfinder")}.font(.caption)};ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)}}}
-        }
-        Text("Últimos cierres").font(.headline)
-        ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
-            let sh=row.element
-            if sh.num("closed")>0{Panel{Text(date(sh.num("closed"))+" · Ventas "+cop(sh.num("total"))+" · Diferencia "+cop(sh.num("difference")))}}
-        }
     }
     private func payButton(_ title:String,_ icon:String,_ value:String)->some View{
         Button{if payment != value{payment=value;bankVerified=false;proof=nil;pickedProof=nil}}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.caption.bold()).minimumScaleFactor(0.7)}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain)
