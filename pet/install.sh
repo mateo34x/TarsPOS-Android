@@ -50,7 +50,7 @@ JS
  mv -T "$stage" "$root"
 else
  for f in runtime.cjs config.cjs control.cjs;do cmp -s "$root/$f" "$repo/server/installer/$f" || { echo 'Versión Pet distinta; se requiere migración explícita. Datos conservados.';exit 1; };done
- cmp -s "$root/pet.js" "$repo/server/commercial/pet.js" || { echo 'Agenda existente requiere actualización explícita.';exit 1; }
+ for f in pet.js pet-management.js app-api.js usb-printer.js;do cmp -s "$root/$f" "$repo/server/commercial/$f" || { echo "Servidor PET distinto ($f). Usa Actualizar PET existente; datos conservados.";exit 1; };done
 fi
 service(){
  local name="$1" mode="$2" dest="$state/$1"
@@ -88,9 +88,9 @@ issue android "$root/.setup-android-key"
 node - "$root" <<'JS'
 const fs=require('fs'),root=process.argv[2],key=fs.readFileSync(root+'/.setup-android-key','utf8');
 (async()=>{for(let i=0;i<40;i++){try{
- const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"list"}',signal:AbortSignal.timeout(1500)});
- if(r.ok&&Array.isArray((await r.json()).appointments)){console.log('Agenda Pet autenticada.');return;}
- }catch{}await new Promise(r=>setTimeout(r,500));}throw Error('Agenda no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1;});
+ const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"management"}',signal:AbortSignal.timeout(1500)});
+ if(r.ok){const d=await r.json();if(Array.isArray(d.owners)&&Array.isArray(d.due)&&Array.isArray(d.services)&&Object.hasOwn(d,'current')){console.log('PET autenticado · Caja, clientes e historial disponibles.');return;}}
+ }catch{}await new Promise(r=>setTimeout(r,500));}throw Error('Servidor PET de gestión no confirmado; no continúes con la configuración');})().catch(e=>{console.error(e.message);process.exitCode=1;});
 JS
 mkdir -p "$HOME/.termux/boot"
 if [[ ! -e "$HOME/.termux/boot/tars-pet" ]];then printf '#!%s/bin/bash\ntermux-wake-lock\nsource "%s/etc/profile.d/start-services.sh"\n' "$PREFIX" "$PREFIX" > "$HOME/.termux/boot/tars-pet";chmod 700 "$HOME/.termux/boot/tars-pet";fi
