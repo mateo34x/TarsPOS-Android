@@ -2,6 +2,7 @@ import {DurableObject} from 'cloudflare:workers';
 import {hex64,initial,transition,productOf,productsOf} from './core.mjs';
 import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverRemote,checkRecoveryAbsent} from './provision.mjs';
 import {cleanupStep,cleanupStages,cleanupMessage,validateCleanup} from './cleanup.mjs';
+import {clientEnrollmentEnabled,authorizeClient} from './client-enrollment.mjs';
 const json=(v,s=200)=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const remoteEnabled=(env,p)=>p==='pos'||(p==='pet'?env.TARS_CF_PET_READY==='true':String(env.TARS_CF_VALIDATED_PRODUCTS||'').split(',').map(x=>x.trim()).includes(p));
@@ -18,6 +19,7 @@ async function parse(req){
 }
 export class CentralStore extends DurableObject {
  provisioning=new Set();
+ enrollmentBusy=false;
  constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS registry (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');}
  read(){const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];return row?JSON.parse(row.data):initial();}
  change(id,fn,includeRevoked=false){return this.ctx.storage.transactionSync(()=>{const db=this.read(),b=db.businesses.find(x=>x.id===id&&(includeRevoked||!x.revoked));if(!b)throw Error('Negocio no encontrado');const result=fn(b,db);this.ctx.storage.sql.exec('INSERT INTO registry(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',JSON.stringify(db));return result;});}
@@ -37,18 +39,30 @@ export class CentralStore extends DurableObject {
     return json({token,tunnelId:b.remote.tunnelId,networkName:b.remote.networkName});
    }catch{return json({error:'Ruta o token no confirmado'},503);}
   }
-  const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(provision|disable-remote|recover-remote|cleanup-remote)$/);
+  const m=route.match(/^\/v1\/businesses\/([a-f0-9-]{36})\/(provision|disable-remote|recover-remote|cleanup-remote|authorize-client)$/);
   if(!m)return null;
   if(!admin||method!=='POST')return json({error:'No autorizado'},401);
   if(!configured(this.env))return json({error:'Configura autorización Cloudflare en el Worker'},503);
   const id=m[1],b=db.businesses.find(x=>x.id===id&&(m[2]==='cleanup-remote'||!x.revoked));
   if(!b||!uuid(id))return json({error:'Negocio no encontrado'},404);
   if(!registeredRemote(db,b))return json({error:'Producto o puerto no registrado'},409);
-  if(!remoteBusinessEnabled(this.env,b)&&['provision','recover-remote'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
+  if(!remoteBusinessEnabled(this.env,b)&&['provision','recover-remote','authorize-client'].includes(m[2]))return json({error:productOf(b)==='pet'?'Acceso remoto Pet aún no habilitado':'Acceso remoto del producto aún no habilitado'},409);
   if(b.remote&&b.remote.networkName!=='tars-'+productOf(b)+'-'+b.id)return json({error:'Identidad de red incorrecta'},409);
   if(this.provisioning.has(id))return json({error:'Operación en curso'},409);
   this.provisioning.add(id);
   try{
+   if(m[2]==='authorize-client'){
+    if(!clientEnrollmentEnabled(this.env))return json({error:'Configura la política dedicada de inscripción Cloudflare One'},409);
+    if(b.remote?.state!=='ready'||!emailOK(b.remote.email)||body.confirm!==id||body.email!==b.remote.email||Object.keys(body).length!==2)return json({error:'Confirma el correo exacto y la ruta privada del negocio'},400);
+    if(this.enrollmentBusy)return json({error:'Otra inscripción en curso'},409);
+    this.enrollmentBusy=true;
+    try{
+     const result=await authorizeClient({env:this.env,remote:b.remote,email:body.email,api:api()});
+     this.change(id,(x,db)=>{db.audit.push({business:id,event:'client_enrollment_verified',at:Date.now()});db.audit=db.audit.slice(-1000);});
+     return json(result);
+    }catch{return json({error:'Inscripción no confirmada. Revisa política dedicada, permisos y cupo; no se crea otro recurso.'},409);}
+    finally{this.enrollmentBusy=false;}
+   }
    if(m[2]==='cleanup-remote'){
     if(body.confirm!==id)return json({error:'Confirma el negocio exacto'},400);
     try{validateCleanup(b,db.businesses);}catch(e){return json({error:cleanupMessage(e)},409);}
@@ -115,7 +129,7 @@ export class CentralStore extends DurableObject {
    if(/^\/v1\/enroll(?:\/[a-z][a-z0-9]{1,15})?$/.test(route)&&!hex64(body.code))return json({error:'Activación inválida'},401);
    const newToken=token();
    const [authHash,adminHash,codeHash,newHash]=await Promise.all([auth?digest(auth):null,digest(adminKey),hex64(body.code)?digest(body.code):null,digest(newToken)]);
-   if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote|recover-remote|cleanup-remote)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}
+   if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote|recover-remote|cleanup-remote|authorize-client)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}
    const result=this.ctx.storage.transactionSync(()=>{
     const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];
     const db=row?JSON.parse(row.data):initial();
@@ -129,7 +143,7 @@ export class CentralStore extends DurableObject {
 }
 export default {async fetch(req,env){
  const p=new URL(req.url).pathname;
- if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.18',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
+ if(p==='/health'&&req.method==='GET')return json({service:'TARS Central',version:'0.0.19',configured:hex64(env.TARS_CENTRAL_ADMIN_KEY),provisioning:configured(env)});
  if(!['GET','POST'].includes(req.method)||!p.startsWith('/v1/'))return json({error:'Ruta no disponible'},404);
  if(!/^\/v1\/enroll(?:\/[a-z][a-z0-9]{1,15})?$/.test(p)&&!/^Bearer [a-f0-9]{64}$/.test(req.headers.get('Authorization')||''))return json({error:'Acceso no autorizado'},401);
  return env.CENTRAL.get(env.CENTRAL.idFromName('tars-central-registry-v1')).fetch(req);

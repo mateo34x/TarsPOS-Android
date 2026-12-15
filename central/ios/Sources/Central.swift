@@ -13,6 +13,7 @@ struct RemoteSetup: Codable {
  }
 }
 struct RemoteResponse: Codable { let remote:RemoteSetup? }
+struct ClientEnrollmentResponse: Codable { let email:String; let authorized:Bool; let managedEmails:Int; let limit:Int }
 struct Business: Codable,Identifiable { let id:String; let name:String; let online:Bool; let revoked:Bool; let enrolled:Bool; let lastSeen:Double?; let healthAt:Double?; let resumedAt:Double?; let health:Health?; let paused:Bool?; let intervalSeconds:Int?; let remote:RemoteSetup?; let product:String?; let productName:String?; let productPort:Int?; let remoteAllowed:Bool?
  var isPet:Bool{product=="pet"}
  var productLabel:String{productName ?? ((product ?? "pos")=="pos" ? "TARS POS" : isPet ? "TARS Pet" : "TARS "+(product ?? "").uppercased())}
@@ -179,6 +180,16 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate {
    await refresh();error=""
   }catch{await refresh();self.error=error.localizedDescription}
  }
+ func authorizeClient(_ id:String,email:String)async -> ClientEnrollmentResponse?{
+  guard connected,!editing.contains(id) else{return nil}
+  let generation=sessionGeneration
+  editing.insert(id);defer{editing.remove(id)}
+  do{
+   let result:ClientEnrollmentResponse=try await request("/v1/businesses/"+id+"/authorize-client",body:["confirm":id,"email":email])
+   guard generation==sessionGeneration,result.authorized,result.email==email else{return nil}
+   error="";return result
+  }catch{if generation==sessionGeneration{self.error=error.localizedDescription};return nil}
+ }
  func recoverRemote(_ id:String)async{
   guard connected,!editing.contains(id) else{return}
   editing.insert(id);defer{editing.remove(id)}
@@ -324,7 +335,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.18").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.19").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -465,6 +476,8 @@ struct Detail:View {
  @State private var confirmRemote=false
  @State private var confirmDisable=false
  @State private var confirmCleanup=false
+ @State private var confirmClient=false
+ @State private var clientResult=""
  private var normalizedIP:String{remoteIP.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")}
  private var validPrivateIP:Bool{
   let parts=normalizedIP.split(separator:".",omittingEmptySubsequences:false)
@@ -524,6 +537,15 @@ struct Detail:View {
    .confirmationDialog("Preparar red privada para este negocio y correo",isPresented:$confirmRemote){Button("Preparar"){Task{await m.provision(id,ip:normalizedIP,email:remoteEmail.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Deshabilitar ruta privada; el POS local seguirá activo",isPresented:$confirmDisable){Button("Deshabilitar",role:.destructive){Task{await m.disableRemote(id)}};Button("Cancelar",role:.cancel){}}
    .confirmationDialog("Retirar infraestructura privada de este negocio revocado",isPresented:$confirmCleanup){Button("Eliminar recursos Cloudflare",role:.destructive){Task{await m.cleanupRemote(id);events=await m.events(id)}};Button("Cancelar",role:.cancel){}} message:{Text("Se retiran únicamente el túnel, las aplicaciones Access y la red registrados. No se borran pedidos ni WhatsApp del Android. Detén antes el conector de este negocio.")}
+   .alert("Autorizar correo del propietario en Cloudflare One",isPresented:$confirmClient){
+    Button("Autorizar"){Task{
+     guard let b=m.businesses.first(where:{$0.id==id}),let r=b.remote,r.state=="ready",!b.revoked else{return}
+     clientResult=""
+     if let result=await m.authorizeClient(id,email:r.email){clientResult="Correo permitido en inscripción WARP: "+result.email+" · "+String(result.managedEmails)+"/"+String(result.limit)+" correos de la lista administrada. Comprueba el cupo real en Cloudflare."}
+     else{clientResult="Inscripción sin confirmar. Revisa la política y el estado de Central."}
+    }}
+    Button("Cancelar",role:.cancel){}
+   }message:{Text("Autoriza únicamente el correo de este negocio. El cliente deberá verificar su propia identidad. No es una invitación al panel administrativo de Cloudflare.")}
    .sheet(item:$presentedActivation){activation in CodeView(code:activation.code)}
  }
 
@@ -586,7 +608,15 @@ struct Detail:View {
         statusRow("IP",r.ip);statusRow("Correo autorizado",r.email)
         Text(r.networkName).font(.caption.monospaced()).textSelection(.enabled)
         if r.state != "ready" && r.state != "disabled"{remoteDiagnostics(r)}
-        if r.state=="ready"{Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(remoteBusy)}
+        if r.state=="ready"{
+         Divider()
+         Text("Acceso del propietario").font(.subheadline.bold())
+         Text("El cliente usa su propio correo en Cloudflare One y su clave individual TARS. No compartas la clave de Central.").font(.caption).foregroundStyle(.secondary)
+         Button("Autorizar correo del cliente"){confirmClient=true}.buttonStyle(PrimaryButton()).disabled(remoteBusy)
+         if !clientResult.isEmpty{Text(clientResult).font(.caption).textSelection(.enabled)}
+         Text("La lista de correos autorizados no representa plazas activas. Retira el correo de inscripción y las sesiones cuando termine el servicio.").font(.caption).foregroundStyle(.secondary)
+         Button("Deshabilitar ruta",role:.destructive){confirmDisable=true}.disabled(remoteBusy)
+        }
         if r.state=="pending"{Button("Continuar preparación"){Task{await m.provision(id,ip:r.ip,email:r.email)}}.disabled(remoteBusy)}
 
   }
@@ -622,6 +652,7 @@ struct Detail:View {
          }
          .accessibilityLabel("IP privada Wi-Fi del Android")
         if !remoteIP.isEmpty && !validPrivateIP{Text("Introduce una IPv4 privada completa, por ejemplo 192.168.1.2.").font(.caption).foregroundStyle(.orange)}
+        Text("Correo personal del cliente (no tu correo de administrador)").font(.subheadline.weight(.semibold))
         TextField("Correo del propietario",text:$remoteEmail).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().padding(12).background(Brand.bg,in:RoundedRectangle(cornerRadius:12))
         Button("Preparar acceso privado"){confirmRemote=true}.buttonStyle(PrimaryButton()).disabled(remoteFormDisabled)
 

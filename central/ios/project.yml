@@ -10,8 +10,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tars.central.admin
-        MARKETING_VERSION: "0.0.18"
-        CURRENT_PROJECT_VERSION: "16"
+        MARKETING_VERSION: "0.0.19"
+        CURRENT_PROJECT_VERSION: "17"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
     info:

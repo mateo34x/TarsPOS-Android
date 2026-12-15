@@ -76,3 +76,18 @@ test('PET pilot only authorizes the exact named business; global readiness remai
  const b=await call(s,route(other.id,'provision'),admin,{});assert.equal(b.status,409);assert.match(b.body.error,/Pet aún no habilitado/);
  s.env.TARS_CF_PRIVATE_READY='false';assert.equal((await call(s,route(id,'provision'),admin,{})).status,503);
 });
+
+test('client enrollment is admin-only, exact business and opt-in; no request leaves the Worker on rejected guards',async()=>{
+ const p={...pet,remote:{...pet.remote,email:'client@example.com'}};
+ const s=fixture('false',[p,pos]);const old=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;throw Error('network forbidden')};
+ try{
+ const body={confirm:id,email:'client@example.com'};
+ assert.equal((await call(s,route(id,'authorize-client'),petKey,body)).status,401);
+ assert.equal((await call(s,route(id,'authorize-client'),admin,body)).status,409);
+ s.env.TARS_CF_PET_PILOT_ID=id;
+ assert.equal((await call(s,route(id,'authorize-client'),admin,body)).status,409);
+ s.env.TARS_CF_CLIENT_ENROLLMENT_READY='true';s.env.TARS_CF_ENROLL_APP_ID='44444444-4444-4444-8444-444444444444';s.env.TARS_CF_ENROLL_POLICY_ID='55555555-5555-4555-8555-555555555555';
+ for(const bad of [{confirm:posId,email:body.email},{confirm:id,email:'other@example.com'},{...body,extra:true}])assert.equal((await call(s,route(id,'authorize-client'),admin,bad)).status,400);
+ assert.equal(calls,0);
+ }finally{globalThis.fetch=old;}
+});
