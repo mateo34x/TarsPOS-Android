@@ -30,6 +30,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos');
  fs.mkdirSync(photos,{recursive:true,mode:0o700});
+ const proofs=path.join(dir,'payment-proofs');fs.mkdirSync(proofs,{recursive:true,mode:0o700});
+ const proofStore={save:(digest,bytes)=>{const dest=path.join(proofs,digest+'.jpg');if(!fs.existsSync(dest))atomic(dest,bytes);},read:digest=>{if(!/^[a-f0-9]{64}$/.test(digest))throw Error('Comprobante inválido');return fs.readFileSync(path.join(proofs,digest+'.jpg')).toString('base64');}};
  let db;
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
@@ -116,7 +118,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   });return a;
  }
  function admin(body){
-  if(manage.actions.has(body.action))return manage.management(db,write,now,today,shift,publicRow,body);
+  if(manage.actions.has(body.action))return manage.management(db,write,now,today,shift,publicRow,body,proofStore);
   expire();
   if(body.action==='list'){
    const result=list(body.date||today(now()),body.filter||'all'),revision=crypto.createHash('sha256').update(JSON.stringify(result)).digest('hex');
