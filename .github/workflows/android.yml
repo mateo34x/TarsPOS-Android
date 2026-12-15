@@ -16,6 +16,8 @@ jobs:
           node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
           node --test pet/remote-gate-test.mjs
           bash -n pet/install.sh
+          bash -n pet/prepare-printer.sh
+          bash -n pet/upgrade-runtime.sh
           bash -n pet/recover-control.sh
           node --check pet/tls.cjs
           node --check pet/verify-tls.cjs
@@ -44,6 +46,8 @@ jobs:
           sudo apt-get install -y libusb-1.0-0-dev pkg-config
           cc -std=gnu11 -O2 -Wall -Wextra -Werror server/installer/printer_dynamic.c -o /tmp/tars-printer $(pkg-config --cflags --libs libusb-1.0)
           if /tmp/tars-printer; then exit 1; fi
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' server/installer/printer_dynamic.c -o /tmp/tars-pet-printer $(pkg-config --cflags --libs libusb-1.0)
+          if /tmp/tars-pet-printer; then exit 1; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

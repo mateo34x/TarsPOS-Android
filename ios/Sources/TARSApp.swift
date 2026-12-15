@@ -822,6 +822,12 @@ struct Settings:View{
             Button("Buscar servidor"){Task{await pos.searchServer()}}.disabled(pos.busy)
             Button("Desconectar",role:.destructive){pos.disconnect()}.disabled(pos.busy)
         }
+        if pos.connected{Section("Negocio"){
+            if pos.mode=="real"{NavigationLink("Configuración del negocio"){BusinessSettingsView()};NavigationLink("Productos"){CatalogSettings()}}
+            else{Text("Cambia a modo real para editar datos comerciales y productos.").font(.caption)}
+            NavigationLink("Mensajes de WhatsApp"){PetMessagesView()}
+            NavigationLink("Impresora USB"){ServerControlView()}
+        }}
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if pos.commercialAvailable || pos.mode=="real"{Text("Real").tag("real")}}.disabled(pos.busy)}
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "HTTPS privado: misma Wi-Fi sin VPN; fuera de la red requiere acceso remoto autorizado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}

@@ -48,10 +48,9 @@ final class BusinessSettingsPage extends InstallerPage {
         activity.button(body, "Elegir logotipo", () -> activity.startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), LOGO_PICKER));
         add("hours","Horarios de atención", InputType.TYPE_CLASS_TEXT);
-        CheckBox pickup = option("Recogida", value.optBoolean("pickup"));
-        CheckBox delivery = option("Domicilio", value.optBoolean("delivery"));
+        // PET identity only. Preserve the inherited modality fields without showing POS delivery controls.
         activity.button(body, "Guardar negocio", () -> {
-            JSONObject payload = activity.obj("revision", state.optInt("revision"), "pickup", pickup.isChecked(), "delivery", delivery.isChecked());
+            JSONObject payload = activity.obj("revision", state.optInt("revision"), "pickup", state.optBoolean("pickup",true), "delivery", state.optBoolean("delivery",true));
             try {
                 for (Map.Entry<String,EditText> entry : fields.entrySet())
                     payload.put(entry.getKey(), entry.getValue().getText().toString().trim());
@@ -61,15 +60,6 @@ final class BusinessSettingsPage extends InstallerPage {
                 if (saved != null) { state = saved; status.setText("Configuración guardada"); activity.refresh(); }
             });
         });
-        activity.button(body, "Disponibilidad · " + (value.optBoolean("open") ? "Abierto" : "Cerrado"), () -> {
-            activity.closeInstallerPage(); activity.go("Negocio");
-        });
-        activity.button(body, "Configuración de domicilios", () -> {
-            DeliverySettingsPage page = new DeliverySettingsPage(activity, this::show);
-            page.show(); page.load();
-        });
-        activity.button(body, "Menú, mensajes y datos bancarios", activity::openWhatsAppMenu);
-        activity.button(body, "Impresora", activity::printerSettings);
         body.addView(status);
     }
 

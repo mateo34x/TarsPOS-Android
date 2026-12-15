@@ -30,23 +30,9 @@ struct BusinessSettingsView: View {
                     }
                     PhotosPicker("Elegir logotipo", selection: $photo, matching: .images)
                 }
-                Section("Atención y entrega") {
+                Section("Horario de atención") {
                     TextField("Horario de atención", text: field("hours"), axis: .vertical)
-                    Toggle("Recogida", isOn: flag("pickup"))
-                    Toggle("Domicilio", isOn: flag("delivery"))
-                    let current = pos.dashboard.obj("businessService")
-                    LabeledContent("Estado", value: current.flag("open") ? "Abierto" : "Cerrado")
-                    if pos.mode == "real" {
-                        TextField("Mensaje de cierre", text: $closing, axis: .vertical)
-                        ConfirmAction(title: current.flag("open") ? "Cerrar negocio" : "Abrir negocio", path: "action",
-                                      payload: ["action":"businessService","open":!current.flag("open"),"message":closing.isEmpty ? current.str("message") : closing])
-                    }
                     Button("Guardar negocio") { Task { await save() } }.disabled(saving)
-                }
-                Section("Operación") {
-                    NavigationLink("Configuración de domicilios") { DeliverySettingsView() }
-                    NavigationLink("Menú, mensajes y datos bancarios") { MenuSettings() }
-                    NavigationLink("Impresora") { PrinterModeView() }
                 }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }

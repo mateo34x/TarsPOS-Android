@@ -73,13 +73,13 @@ final class ServerControlPage extends InstallerPage {
         tile(row,"Ver registros","logs",R.drawable.ic_server_logs,TILE,NEUTRAL,this::openLogs);
         row = row();
         tile(row,"Vincular WhatsApp","pair",R.drawable.ic_server_link,TILE,NEUTRAL,this::pairDialog);
-        
+        tile(row,"Comprobar impresora","printer",R.drawable.ic_print,TILE,NEUTRAL,()->command("Comprobar impresora","printer"));
 
         LinearLayout print = card();
         TextView test = activity.text("Imprimir prueba USB",15,activity.INK,true);
         test.setMinHeight(activity.dp(46)); test.setGravity(Gravity.CENTER_VERTICAL);
         test.setFocusable(true); test.setOnClickListener(v -> command("Imprimir prueba USB","printerTest"));
-        actions.put("printerTest",test); print.addView(test);print.setVisibility(View.GONE);
+        actions.put("printerTest",test); print.addView(test);
 
         LinearLayout auto = card();
         startup = new SwitchCompat(activity);
@@ -132,8 +132,8 @@ final class ServerControlPage extends InstallerPage {
             mark(api,"API",value.optBoolean("api"),"activa","no disponible");
             JSONObject usb=value.optJSONObject("printer");
             boolean detected=usb!=null&&usb.optBoolean("detected");
-            printer.setVisibility(View.GONE);printDetail.setVisibility(View.GONE);
-            if(usb!=null){
+            printer.setVisibility(View.VISIBLE);printDetail.setVisibility(View.VISIBLE);mark(printer,"Impresora USB",detected,"detectada","no detectada");if(usb==null||!usb.optBoolean("driver"))printDetail.setText("Controlador pendiente · prepara la impresora desde la guía.");
+            if(usb!=null&&usb.optBoolean("driver")){
                 String permission=usb.optString("permission");
                 String sent=usb.optString("lastPrint");
                 printDetail.setText(("granted".equals(permission)?"Permiso concedido": "denied".equals(permission)?"Permiso sin confirmar":"Permiso por verificar")+

@@ -55,6 +55,8 @@ struct ServerControlView: View {
                     tile("Crear respaldo","externaldrive.badge.plus",neutral,light,disabled:disabled){selected="backup"}
                     tile("Ver registros","terminal",neutral,light,disabled:false){showingLogs=true}
                     tile("Vincular WhatsApp","link",neutral,light,disabled:disabled||state.flag("linked")){pairPhone="+57 ";pairError="";showingPair=true}
+                    tile("Comprobar impresora","printer",neutral,light,disabled:disabled){selected="printer"}
+                    tile("Imprimir prueba USB","doc.text",neutral,light,disabled:disabled || !running){selected="printerTest"}
                     
                 }
                 VStack(alignment:.leading,spacing:4) {
@@ -162,6 +164,8 @@ struct ServerControlView: View {
                 if !state.str("linkedPhone").isEmpty {Text("Número vinculado: "+state.str("linkedPhone")).font(.footnote).foregroundStyle(.secondary)}
                 indicator("Base de datos",state.flag("database"),"disponible","no disponible")
                 indicator("Servidor API",state.flag("api"),"activo","no disponible")
+                indicator("Impresora USB",usb.flag("detected"),"detectada","no detectada")
+                if !usb.flag("driver"){Text("Controlador pendiente. Prepara la impresora desde la guía.").font(.caption).foregroundStyle(.secondary)}
 
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(16)

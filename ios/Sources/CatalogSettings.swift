@@ -10,7 +10,7 @@ struct CatalogSettings:View{
  var products:[JSON]{pos.dashboard.rows("products")}
  var body:some View{
   List{
-   Section{Text("Catálogo compartido con Android y WhatsApp. Los pedidos anteriores conservan sus precios.").font(.footnote);Button("Añadir producto"){edit(nil)}} 
+   Section{Text("Catálogo de productos del negocio PET. Los precios anteriores se conservan. Las citas se valoran por separado.").font(.footnote);Button("Añadir producto"){edit(nil)}} 
    Section("Productos activos"){
     if !products.contains(where:{$0["active"] as? Bool ?? true}){Text("Catálogo vacío")}
     ForEach(Array(products.indices.filter{products[$0]["active"] as? Bool ?? true}),id:\.self){i in
