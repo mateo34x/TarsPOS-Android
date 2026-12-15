@@ -35,13 +35,13 @@ test('Pet and POS use distinct API keys and TEST/REAL agendas; POS routes unavai
  }finally{await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('PET 0.0.9 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
- const repo=path.resolve(__dirname,'..'),pin='a3e85c9d7cdb33c5b7f1504ae51857f1d1d447dc',branch='pet-management-v008';
+test('PET 0.0.10 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
+ const repo=path.resolve(__dirname,'..'),pin='e96b6b83ddb4ed2bc56fe660abc4fb402c0e58d9',branch='pet-management-v008';
  const read=p=>fs.readFileSync(path.join(repo,p),'utf8');
  const {execFileSync}=require('node:child_process');
  const names=['Copiar instalación nueva','Copiar actualización','Copiar preparación USB','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'];
  for(const f of ['app/src/main/java/com/tars/pos/InstallGuidePage.java','ios/Sources/InstallerSetup.swift']){
-  const src=read(f);assert.match(src,/0\.0\.9/);assert.ok(!src.includes('49b6b3f'));assert.ok(!src.includes('--branch pet-v001'));
+  const src=read(f);assert.match(src,/0\.0\.10/);assert.ok(!src.includes('49b6b3f'));assert.ok(!src.includes('--branch pet-v001'));
   for(const label of names){
    const line=src.split('\n').find(x=>x.includes('"'+label+'"'));assert.ok(line,label);
    const literals=(line.match(/"(?:\\.|[^"\\])*"/g)||[]).map(x=>JSON.parse(x));
