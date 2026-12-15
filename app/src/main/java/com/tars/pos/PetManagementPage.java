@@ -12,7 +12,9 @@ final class PetManagementPage extends InstallerPage {
     private final boolean cashier;
     private final LinearLayout results;
     private final EditText query;
-    private JSONObject snapshot;
+    private JSONObject snapshot,selectedService,pendingSale;
+    private final Map<String,Integer> cart=new LinkedHashMap<>();
+    private String method="cash",saleRequest=UUID.randomUUID().toString();
     PetManagementPage(MainActivity a,boolean cashier){
         super(a,cashier?"TARS Pet · Caja":"TARS Pet · Clientes",a::closeInstallerPage);
         this.cashier=cashier;
@@ -22,7 +24,7 @@ final class PetManagementPage extends InstallerPage {
         body.addView(status);results=a.vertical();body.addView(results);
     }
     private void button(LinearLayout parent,String title,Runnable action){
-        android.widget.Button b=new android.widget.Button(activity);b.setText(title);b.setAllCaps(false);b.setOnClickListener(v->action.run());parent.addView(b);
+        activity.button(parent,title,action);
     }
     private EditText field(String hint,String value,boolean number){
         EditText e=new EditText(activity);e.setHint(hint);e.setText(value);e.setSingleLine(true);
@@ -39,17 +41,7 @@ final class PetManagementPage extends InstallerPage {
     private void render(){
         results.removeAllViews();
         if(cashier){
-            JSONObject sh=snapshot.optJSONObject("current");
-            if(sh==null){label(results,"Caja cerrada");button(results,"Abrir caja",()->cashDialog(null));}
-            else{
-                label(results,"Caja abierta · ventas "+cop(sh.optLong("total"))+"\nEfectivo "+cop(sh.optLong("cash"))+" · Transferencias "+cop(sh.optLong("transfer"))+"\nEfectivo esperado "+cop(sh.optLong("expectedCash")));
-                button(results,"Cerrar caja",()->cashDialog(sh));
-                JSONArray sales=rows(sh,"sales");for(int i=0;i<sales.length();i++){JSONObject sale=sales.optJSONObject(i);if(sale!=null)label(results,sale.optString("pet")+" · "+sale.optString("service")+" · "+cop(sale.optLong("total")));}
-            }
-            label(results,"Servicios pendientes de cobro ("+snapshot.optInt("dueCount")+")");
-            JSONArray due=rows(snapshot,"due");for(int i=0;i<due.length();i++){JSONObject a=due.optJSONObject(i);if(a==null)continue;button(results,a.optString("pet")+" · "+a.optString("service")+" · "+cop(a.optLong("price")),()->checkout(a));}
-            label(results,"Últimos cierres");
-            JSONArray shifts=rows(snapshot,"shifts");for(int i=0;i<shifts.length();i++){JSONObject x=shifts.optJSONObject(i);if(x!=null&&x.has("closed"))label(results,date(x.optLong("closed"))+" · Ventas "+cop(x.optLong("total"))+" · Diferencia "+cop(x.optLong("difference")));}
+            renderCash();
         }else{
             label(results,"Clientes encontrados: "+snapshot.optInt("ownerCount"));
             JSONArray owners=rows(snapshot,"owners");for(int i=0;i<owners.length();i++){JSONObject o=owners.optJSONObject(i);if(o==null)continue;
@@ -63,6 +55,47 @@ final class PetManagementPage extends InstallerPage {
             }
         }
     }
+    private LinearLayout card(LinearLayout parent){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=activity.dp(10);return activity.cardInto(parent,activity.PANEL,p,null);}
+    private long total(){long n=selectedService==null?0:selectedService.optLong("price");JSONArray products=rows(snapshot,"products");for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p!=null)n+=p.optLong("price")*cart.getOrDefault(p.optString("id"),0);}return n;}
+    private void renderCash(){
+        JSONObject sh=snapshot.optJSONObject("current");LinearLayout shiftCard=card(results);
+        label(shiftCard,sh==null?"Caja cerrada":"Caja abierta · "+cop(sh.optLong("total")));
+        if(sh==null)button(shiftCard,"Abrir caja",()->cashDialog(null));
+        else{label(shiftCard,"Base "+cop(sh.optLong("opening"))+" · Efectivo "+cop(sh.optLong("cash"))+"\nTransferencias "+cop(sh.optLong("transfer"))+" · Esperado "+cop(sh.optLong("expectedCash")));if(pendingSale==null)button(shiftCard,"Cerrar caja",()->cashDialog(sh));}
+        if(pendingSale!=null){LinearLayout recovery=card(results);label(recovery,"Venta pendiente de confirmar. Reintenta la solicitud original para evitar duplicados.");button(recovery,"Reintentar venta original",this::submitPending);return;}
+        LinearLayout hero=card(results);hero.setBackground(activity.bg(activity.PALE,24));hero.addView(activity.text("Total de la venta",16,activity.DARK,true));hero.addView(activity.text(cop(total()),36,activity.DARK,true));hero.addView(activity.text(cart.values().stream().mapToInt(Integer::intValue).sum()+" productos"+(selectedService==null?"":" · 1 servicio"),13,activity.DARK,false));
+        label(results,"Servicios pendientes de cobro ("+snapshot.optInt("dueCount")+")");
+        if(selectedService!=null)button(results,"Quitar "+selectedService.optString("pet")+" del carrito",()->{selectedService=null;render();});
+        JSONArray due=rows(snapshot,"due");for(int i=0;i<due.length();i++){JSONObject a=due.optJSONObject(i);if(a==null)continue;LinearLayout c=card(results);label(c,a.optString("pet")+" · "+a.optString("service")+" · "+cop(a.optLong("price")));button(c,selectedService!=null&&selectedService.optString("id").equals(a.optString("id"))?"Servicio seleccionado":"Agregar servicio",()->{selectedService=a;render();});}
+        label(results,"Productos");button(results,"Gestionar catálogo / inventario",this::catalogDialog);
+        JSONArray products=rows(snapshot,"products");
+        for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p==null||!p.optBoolean("active",true))continue;String id=p.optString("id");int q=cart.getOrDefault(id,0);LinearLayout c=card(results);
+            label(c,p.optString("name")+" · "+cop(p.optLong("price"))+"\nStock: "+p.optInt("stock"));LinearLayout controls=new LinearLayout(activity);controls.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            android.widget.Button minus=activity.control("−",()->{if(q<=1)cart.remove(id);else cart.put(id,q-1);render();});minus.setEnabled(q>0);controls.addView(minus,new LinearLayout.LayoutParams(0,activity.dp(44),1));
+            TextView count=activity.text(String.valueOf(q),19,activity.INK,true);count.setGravity(android.view.Gravity.CENTER);controls.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+            android.widget.Button plus=activity.control("+",()->{cart.put(id,q+1);render();});plus.setEnabled(q<Math.min(1000,p.optInt("stock")));controls.addView(plus,new LinearLayout.LayoutParams(0,activity.dp(44),1));c.addView(controls);
+        }
+        if(products.length()==0)label(results,"Añade tu primer producto al catálogo.");
+        button(results,"Vaciar selección",()->{cart.clear();selectedService=null;render();});
+        label(results,"Método de pago");LinearLayout methods=new LinearLayout(activity);String[] ids={"cash","transfer","mixed"},names={"Efectivo","Transferencia","Mixto"};
+        for(int i=0;i<3;i++){String value=ids[i];boolean selected=method.equals(value);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(activity.dp(2),0,activity.dp(2),activity.dp(8));LinearLayout c=activity.cardInto(methods,selected?activity.PALE:activity.PANEL,p,()->{method=value;render();});TextView label=activity.text(names[i],12,selected?activity.DARK:activity.INK,true);label.setGravity(android.view.Gravity.CENTER);c.addView(label);}results.addView(methods);
+        if(sh!=null&&(total()>0||selectedService!=null))button(results,"Registrar venta · "+cop(total()),()->pay(sh));
+        if(sh!=null){label(results,"Movimientos del turno");JSONArray sales=rows(sh,"sales");for(int i=0;i<sales.length();i++){JSONObject x=sales.optJSONObject(i);if(x==null)continue;LinearLayout c=card(results);label(c,x.optString("service")+" · "+x.optString("pet")+" · "+cop(x.optLong("total"))+"\n"+x.optString("method")+" · Efectivo "+cop(x.optLong("cash"))+" · Transferencia "+cop(x.optLong("transfer")));JSONArray items=rows(x,"items");for(int k=0;k<items.length();k++){JSONObject item=items.optJSONObject(k);if(item!=null)label(c,item.optInt("quantity")+" × "+item.optString("name"));}}}
+        label(results,"Últimos cierres");JSONArray shifts=rows(snapshot,"shifts");for(int i=0;i<shifts.length();i++){JSONObject x=shifts.optJSONObject(i);if(x!=null&&x.has("closed"))label(card(results),date(x.optLong("closed"))+" · Ventas "+cop(x.optLong("total"))+" · Diferencia "+cop(x.optLong("difference")));}
+    }
+    private void catalogDialog(){
+        JSONArray products=rows(snapshot,"products");ArrayList<JSONObject> list=new ArrayList<>();ArrayList<String> names=new ArrayList<>();names.add("+ Añadir producto");for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p!=null){list.add(p);names.add(p.optString("name")+" · "+cop(p.optLong("price"))+" · Stock "+p.optInt("stock"));}}
+        new MaterialAlertDialogBuilder(activity).setTitle("Productos").setItems(names.toArray(new String[0]),(d,i)->productEditor(i==0?null:list.get(i-1))).show();
+    }
+    private void productEditor(JSONObject p){EditText name=field("Nombre",str(p,"name"),false),price=field("Precio COP",str(p,"price"),true),stock=field("Stock",p==null?"0":str(p,"stock"),true);LinearLayout l=fields(name,price,stock);CheckBox active=new CheckBox(activity);active.setText("Disponible para venta");active.setChecked(p==null||p.optBoolean("active",true));l.addView(active);
+        form("Producto",l,()->{JSONObject data=activity.obj("action","saveProduct","name",val(name),"price",number(price),"stock",number(stock),"active",active.isChecked());if(p!=null)try{data.put("productId",p.optString("id"));data.put("revision",p.optInt("revision"));}catch(JSONException e){throw new IllegalArgumentException(e);}mutate(data);});}
+    private void pay(JSONObject shift){
+        long total=total();EditText tender=field("Efectivo recibido COP",method.equals("cash")?String.valueOf(total):"",true),transfer=field("Transferencia COP","",true);LinearLayout l=activity.vertical();l.setPadding(activity.dp(18),0,activity.dp(18),0);label(l,"Total "+cop(total));if(method.equals("mixed"))l.addView(transfer);if(!method.equals("transfer"))l.addView(tender);CheckBox verified=new CheckBox(activity);verified.setText("Confirmé el ingreso en la cuenta bancaria");if(!method.equals("cash"))l.addView(verified);
+        TextView change=activity.text("",15,activity.INK,true);l.addView(change);android.text.TextWatcher watch=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){try{long t=method.equals("transfer")?total:method.equals("mixed")?number(transfer):0;long due=total-t;change.setText("Efectivo requerido "+cop(due)+" · Cambio "+cop(Math.max(0,number(tender)-due)));}catch(Exception ignored){}}public void afterTextChanged(android.text.Editable e){}};tender.addTextChangedListener(watch);transfer.addTextChangedListener(watch);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(activity).setTitle("Confirmar "+methodLabel()).setView(l).setNegativeButton("Cancelar",null).setPositiveButton("Registrar",null).create();dialog.show();dialog.getButton(-1).setOnClickListener(v->{try{long t=method.equals("transfer")?total:method.equals("mixed")?number(transfer):0;long c=total-t;if(c<0||t<0||(method.equals("mixed")&&(t==0||c==0))||(!method.equals("transfer")&&number(tender)<c)||(t>0&&!verified.isChecked()))throw new IllegalArgumentException();JSONArray items=new JSONArray();JSONArray products=rows(snapshot,"products");for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p==null)continue;int q=cart.getOrDefault(p.optString("id"),0);if(q>0)items.put(activity.obj("id",p.optString("id"),"quantity",q,"price",p.optLong("price")));}pendingSale=activity.obj("action",selectedService==null?"productSale":"checkout","id",selectedService==null?"":selectedService.optString("id"),"requestId",saleRequest,"shiftId",shift.optString("id"),"items",items,"cash",c,"transfer",t,"transferConfirmed",t==0||verified.isChecked());dialog.dismiss();render();submitPending();}catch(Exception e){Toast.makeText(activity,"Revisa importes y verificación bancaria",Toast.LENGTH_LONG).show();}});
+    }
+    private String methodLabel(){return method.equals("cash")?"efectivo":method.equals("transfer")?"transferencia":"pago mixto";}
+    private void submitPending(){if(pendingSale==null)return;call("pet-agenda",pendingSale,v->{if(v!=null){pendingSale=null;selectedService=null;cart.clear();saleRequest=UUID.randomUUID().toString();Toast.makeText(activity,v.optString("message"),Toast.LENGTH_LONG).show();load();}});}
     private void form(String title,LinearLayout fields,Runnable save){
         new MaterialAlertDialogBuilder(activity).setTitle(title).setView(fields).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(d,w)->{try{save.run();}catch(Exception e){Toast.makeText(activity,"Revisa los datos",Toast.LENGTH_LONG).show();}}).show();
     }
