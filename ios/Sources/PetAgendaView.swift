@@ -227,7 +227,7 @@ struct PetAgendaView: View {
                 ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}
                 if a.flag("hasPhoto"){Button("Ver foto"){Task{await loadPhoto(a.str("id"))}}}
                 if a.str("status")=="review"{Button("Valorar y cotizar"){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
-                if a.str("status")=="confirmed"{Button("Reagendar cita"){rebookID=id;rebookDate=date;rebookSlots=[];rebookHour="";rebookAgreed=false;rebookError="";showRebook=true}}
+                if a.str("status")=="confirmed"{Button("Reagendar cita"){rebookID=a.str("id");rebookDate=date;rebookSlots=[];rebookHour="";rebookAgreed=false;rebookError="";showRebook=true}}
                 if ["confirmed","in_service"].contains(a.str("status")){Button("Confirmar / ajustar precio final"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
                 if a.str("status")=="confirmed"{Button("Iniciar servicio"){ask(["action":"state","id":a.str("id"),"status":"in_service"])}}
                 if a.str("status")=="in_service"{Button("Marcar lista para recoger"){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
