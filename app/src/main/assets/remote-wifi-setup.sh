@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 ip="$1"
-pin="82b8815cf9f248d53c4215518063976742c1acb9"
+pin="cc1a73ba1c2fac932ed3ce23f75f188ce75e1a16"
 branch="pos-design-mixed-v101"
 folder="TARS-POS"
 repo=""
