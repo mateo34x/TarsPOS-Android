@@ -161,7 +161,8 @@ enum Vault {
     }
     func resumeSale() async -> Bool {
         guard canResumeSale,let record=pendingSale,let payload=record.request else{return false}
-        guard await send("action",payload) else{return false}
+        let route=["productSale","checkout"].contains(payload.str("action")) ? "pet-agenda":"action"
+        guard await send(route,payload) else{return false}
         do{try PendingSale.clear();pendingSale=nil;return true}
         catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
     }
