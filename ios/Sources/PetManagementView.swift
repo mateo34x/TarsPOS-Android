@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import PhotosUI
 
 struct PetManagementView: View {
     @EnvironmentObject var pos: POS
@@ -35,6 +37,12 @@ struct PetManagementView: View {
     private var pendingSale:Bool{pos.pendingSale != nil || !pos.recoveryError.isEmpty}
     @State private var saleID=UUID().uuidString
     @State private var showPay=false
+    @State private var proof:Data?
+    @State private var proofItem:PhotosPickerItem?
+    @State private var showCamera=false
+    @State private var proofPreview:UIImage?
+    @State private var viewProof=false
+    @State private var saleMessage=""
     @State private var stock=""
     @State private var productActive=true
     @State private var showProducts=false
@@ -42,7 +50,7 @@ struct PetManagementView: View {
     private var total:Int{selectedService.num("price")+products.reduce(0){$0+$1.num("price")*(cart[$1.str("id")] ?? 0)}}
     private var transferred:Int{payment=="transfer" ? total:payment=="mixed" ? (Int(bank) ?? 0):0}
     private var cashDue:Int{max(0,total-transferred)}
-    private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || bankVerified)}
+    private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || (bankVerified && proof != nil))}
     private func cop(_ n:Int)->String { "$ "+n.formatted(.number.locale(Locale(identifier:"es_CO"))) }
     private func date(_ n:Int)->String {
         guard n>0 else{return "Sin visita registrada"}
@@ -52,7 +60,7 @@ struct PetManagementView: View {
     var body: some View {
         NavigationStack {
             Group{
-                if cashier{ScrollView{VStack(alignment:.leading,spacing:16){if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};cashSections}.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())}
+                if cashier{ScrollView{VStack(alignment:.leading,spacing:16){if !error.isEmpty{Text(error).foregroundStyle(.orange)};if !saleMessage.isEmpty{Label(saleMessage,systemImage:"checkmark.circle.fill").font(.subheadline).foregroundStyle(TarsTheme.mint)};cashSections}.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())}
                 else{List{if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}}
             }
             .navigationTitle(cashier ? "Caja":"Clientes")
@@ -63,7 +71,15 @@ struct PetManagementView: View {
             .sheet(isPresented:$showEditor){editor}
             .sheet(isPresented:$showHistory){historyView}
             .sheet(isPresented:$showProducts){productList}
-            .confirmationDialog("Registrar "+cop(total),isPresented:$showPay){Button("Confirmar"){createSale()};Button("Cancelar",role:.cancel){}}message:{Text("Confirma el efectivo recibido y la transferencia verificada, si corresponde.")}
+            .alert("Registrar "+cop(total),isPresented:$showPay){Button("Confirmar"){createSale()};Button("Cancelar",role:.cancel){}}message:{Text("Confirma el efectivo recibido y la transferencia verificada, si corresponde.")}
+            .fullScreenCover(isPresented:$showCamera){PetProofCamera{image in
+                showCamera=false
+                if let image,let raw=image.jpegData(compressionQuality:0.85){setProof(raw)}
+            }.ignoresSafeArea()}
+            .sheet(isPresented:$viewProof){NavigationStack{ScrollView{if let proofPreview{Image(uiImage:proofPreview).resizable().scaledToFit().padding()}}.navigationTitle("Comprobante").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){viewProof=false}}}}}
+            .task(id:proofItem){if let item=proofItem,let raw=try? await item.loadTransferable(type:Data.self),!Task.isCancelled{setProof(raw)}}
+            .onChange(of:total){_ in bankVerified=false;proof=nil;proofItem=nil}
+            .onChange(of:payment){_ in bankVerified=false;proof=nil;proofItem=nil}
         }
     }
     @ViewBuilder private var cashSections:some View {
@@ -106,16 +122,22 @@ struct PetManagementView: View {
             Text("Método de pago").font(.title2.bold())
             HStack(spacing:8){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","banknote.fill","mixed")}
             Panel{VStack(alignment:.leading,spacing:12){
-                if payment=="mixed"{TextField("Monto transferido",text:$bank).keyboardType(.numberPad).onChange(of:bank){_ in bankVerified=false};LabeledContent("Efectivo requerido",value:cop(cashDue))}
+                if payment=="mixed"{TextField("Monto transferido",text:$bank).keyboardType(.numberPad).onChange(of:bank){_ in bankVerified=false;proof=nil;proofItem=nil};LabeledContent("Efectivo requerido",value:cop(cashDue))}
                 if payment != "transfer"{TextField("Efectivo recibido",text:$tender).keyboardType(.numberPad);HStack{ForEach([20000,50000,100000],id:\.self){n in Button(cop(n)){tender=String(n)}.font(.caption).buttonStyle(.bordered)}};LabeledContent("Cambio",value:cop(max(0,(Int(tender) ?? 0)-cashDue)))}
-                if payment != "cash"{Toggle("Confirmé el ingreso en la cuenta bancaria",isOn:$bankVerified)}
+                if payment != "cash"{
+                    Text("Comprobante de transferencia").font(.headline)
+                    HStack{Button{if UIImagePickerController.isSourceTypeAvailable(.camera){showCamera=true}else{error="Cámara no disponible; adjunta una imagen."}}label:{Label("Tomar foto",systemImage:"camera")}.buttonStyle(.bordered)
+                    PhotosPicker(selection:$proofItem,matching:.images){Label("Galería",systemImage:"photo")}.buttonStyle(.bordered)}
+                    if let proof,let image=UIImage(data:proof){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:180);Button("Quitar foto",role:.destructive){self.proof=nil;proofItem=nil;bankVerified=false}}
+                    Toggle("Confirmé el ingreso en la cuenta bancaria",isOn:$bankVerified)
+                }
             }}
             Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
         }
         Text("Movimientos del turno").font(.title2.bold())
         ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
             let a=entry.element
-            Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)}}}
+            Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)};if a.flag("hasProof"){Button{Task{await loadProof(a.str("id"))}}label:{Label("Ver comprobante",systemImage:"photo")}}}}
         }
         Text("Últimos cierres").font(.headline)
         ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
@@ -129,13 +151,17 @@ struct PetManagementView: View {
     private func createSale(){
         guard validSale else{return}
         let items:[JSON]=products.compactMap{p in let q=cart[p.str("id")] ?? 0;return q>0 ? ["id":p.str("id"),"quantity":q,"price":p.num("price")]:nil}
-        let payload:JSON=["action":selectedService.isEmpty ? "productSale":"checkout","id":selectedService.str("id"),"requestId":saleID,"shiftId":data.obj("current").str("id"),"items":items,"cash":cashDue,"transfer":transferred,"transferConfirmed":transferred==0 || bankVerified]
+        let payload:JSON=["action":selectedService.isEmpty ? "productSale":"checkout","id":selectedService.str("id"),"requestId":saleID,"shiftId":data.obj("current").str("id"),"items":items,"cash":cashDue,"transfer":transferred,"transferConfirmed":transferred==0 || bankVerified,"proof":transferred>0 ? (proof?.base64EncodedString() ?? ""):""]
         do{try pos.prepareSale(payload);Task{await submitPending()}}catch{self.error=error.localizedDescription}
     }
     private func submitPending()async{
         guard !busy,pos.canResumeSale else{return};busy=true
         let success=await pos.resumeSale();busy=false
-        if success{cart=[:];selectedService=[:];saleID=UUID().uuidString;tender="";bank="";bankVerified=false;error="";await load()}else{error=pos.notice}
+        if success{cart=[:];selectedService=[:];saleID=UUID().uuidString;tender="";bank="";bankVerified=false;proof=nil;proofItem=nil;error="";saleMessage="Venta registrada correctamente";await load()}else{error=pos.petSaleMessage}
+    }
+    private func setProof(_ raw:Data){bankVerified=false;proof=jpeg(raw,maxBytes:500000);if proof==nil{error="No se pudo preparar una imagen legible de hasta 500 KB."}}
+    private func loadProof(_ id:String)async{
+        do{let r=try await pos.request("pet-agenda",["action":"saleProof","saleId":id]);guard let data=Data(base64Encoded:r.str("image")),let image=UIImage(data:data) else{throw APIError(message:"Comprobante inválido")};proofPreview=image;viewProof=true}catch{self.error=error.localizedDescription}
     }
     private var productList:some View{
         NavigationStack{List{Button("Añadir producto"){showProducts=false;begin("saveProduct")};ForEach(Array(products.enumerated()),id:\.offset){entry in let p=entry.element;Button{showProducts=false;begin("saveProduct",p)}label:{VStack(alignment:.leading){Text(p.str("name"));Text(cop(p.num("price"))+" · Stock "+String(p.num("stock"))).font(.caption)}}}}.navigationTitle("Productos").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProducts=false}}}}
@@ -198,7 +224,7 @@ struct PetManagementView: View {
     }
     private func load()async{
         guard !busy else{return};busy=true;defer{busy=false}
-        do {data=try await pos.request("pet-agenda",["action":"management","query":query]);error=""} catch {self.error=error.localizedDescription}
+        do {let next=try await pos.request("pet-agenda",["action":"management","query":query]);if !NSDictionary(dictionary:data).isEqual(to:next){data=next};error=""} catch {self.error=error.localizedDescription}
     }
     private func getHistory(_ p:JSON)async{
         guard !busy else{return};busy=true;defer{busy=false}
@@ -219,5 +245,18 @@ struct PetManagementView: View {
         }
         busy=true
         do{_ = try await pos.request("pet-agenda",payload);showEditor=false;error="";busy=false;await load()}catch{self.error=error.localizedDescription;busy=false}
+    }
+}
+
+private struct PetProofCamera:UIViewControllerRepresentable{
+    let finish:(UIImage?)->Void
+    func makeCoordinator()->Coordinator{Coordinator(finish)}
+    func makeUIViewController(context:Context)->UIImagePickerController{let picker=UIImagePickerController();picker.sourceType = .camera;picker.delegate=context.coordinator;return picker}
+    func updateUIViewController(_ uiViewController:UIImagePickerController,context:Context){}
+    final class Coordinator:NSObject,UIImagePickerControllerDelegate,UINavigationControllerDelegate{
+        let finish:(UIImage?)->Void
+        init(_ finish:@escaping(UIImage?)->Void){self.finish=finish}
+        func imagePickerControllerDidCancel(_ picker:UIImagePickerController){finish(nil)}
+        func imagePickerController(_ picker:UIImagePickerController,didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]){finish(info[.originalImage] as? UIImage)}
     }
 }
