@@ -89,7 +89,11 @@ jobs:
           actual_build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")"
           echo "CFBundleVersion: $actual_build (expected $expected_build)"
           test "$actual_build" = "$expected_build"
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 0.0.2
+          expected_version="$(awk -F '"' '/MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)"
+          [[ "$expected_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          actual_version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")"
+          echo "CFBundleShortVersionString: $actual_version (expected $expected_version)"
+          test "$actual_version" = "$expected_version"
           test "$(lipo -archs "$app/TARS")" = arm64
           if codesign -dv "$app/TARS" 2>/dev/null; then
             codesign --remove-signature "$app/TARS"
@@ -98,9 +102,9 @@ jobs:
             echo "La app de distribución para SideStore debe estar sin firma"
             exit 1
           fi
-          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Pet-iOS-0.0.2-unsigned.ipa" Payload)
-          unzip -t out/TARS-Pet-iOS-0.0.2-unsigned.ipa
-          unzip -Z1 out/TARS-Pet-iOS-0.0.2-unsigned.ipa | grep -Fx Payload/TARS.app/Info.plist
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Pet-iOS-${expected_version}-unsigned.ipa" Payload)
+          unzip -t "out/TARS-Pet-iOS-${expected_version}-unsigned.ipa"
+          unzip -Z1 "out/TARS-Pet-iOS-${expected_version}-unsigned.ipa" | grep -Fx Payload/TARS.app/Info.plist
           (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
