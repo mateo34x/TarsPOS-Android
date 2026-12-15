@@ -36,6 +36,13 @@ final class PetAgendaPage extends InstallerPage {
         screen.setBackgroundColor(BG);
         TextView intro=label("Agenda",30,INK,true);intro.setPadding(0,d(4),0,d(3));body.addView(intro);
         body.addView(label(session.test?"Modo de pruebas":"Modo real",12,MUTED,false));
+        LinearLayout management=new LinearLayout(activity);
+        for(String name:new String[]{"Caja","Clientes"}){
+            TextView link=label(name,16,LAVENDER,true);link.setGravity(Gravity.CENTER);link.setPadding(0,d(14),0,d(14));link.setBackground(outline(CARD,EDGE,15));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(d(3),d(8),d(3),d(4));management.addView(link,lp);
+            link.setOnClickListener(v->{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();});
+        }
+        body.addView(management);
         LinearLayout calendar=activity.vertical();calendar.setPadding(d(10),d(8),d(10),d(10));calendar.setBackground(outline(CARD,EDGE,18));
         add(body,calendar,12,12);
         LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);
