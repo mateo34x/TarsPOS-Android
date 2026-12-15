@@ -162,7 +162,12 @@ enum Vault {
     func resumeSale() async -> Bool {
         guard canResumeSale,let record=pendingSale,let payload=record.request else{return false}
         let route=["productSale","checkout"].contains(payload.str("action")) ? "pet-agenda":"action"
-        guard await send(route,payload) else{return false}
+        if route=="pet-agenda"{
+            busy=true
+            defer{busy=false}
+            do{_ = try await request(route,payload)}
+            catch{notice=error.localizedDescription+" · Comprueba el estado antes de repetir.";return false}
+        }else{guard await send(route,payload) else{return false}}
         do{try PendingSale.clear();pendingSale=nil;return true}
         catch{notice="Venta confirmada por el servidor, pero no se pudo limpiar la recuperación local. Revisa el historial.";return false}
     }
@@ -335,7 +340,8 @@ enum Vault {
         let data:Data,response:URLResponse
         do { (data,response) = try await apiSession().data(for:req) }
         catch {
-            if g == generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+            // A cancelled/slow agenda or photo request must not tear down the authenticated connection.
+            if g == generation && !Task.isCancelled && path=="dashboard" && !connected { markDisconnected(error.localizedDescription) }
             throw error
         }
         guard g==generation,!Task.isCancelled else{throw CancellationError()}
@@ -371,6 +377,7 @@ enum Vault {
         }
     }
 
+    private var dashboardFailures=0
     func refresh() async {
         guard networkAvailable,!Task.isCancelled,!busy,!refreshing,!host.isEmpty,!token.isEmpty else{return}
         refreshing=true;defer{refreshing=false}
@@ -388,18 +395,22 @@ enum Vault {
                 let firstPage = d.rows("orders")
                 let ids = firstPage.map { $0.str("id") }
                 if orders.count <= firstPage.count || Array(orders.prefix(firstPage.count)).map({ $0.str("id") }) != ids || d["nextOffset"] is NSNull {
-                    orders=firstPage
-                    nextOffset=d["nextOffset"] as? Int
+                    if !NSArray(array:orders).isEqual(to:firstPage){orders=firstPage}
+                    let next=d["nextOffset"] as? Int;if nextOffset != next{nextOffset=next}
                 } else {
-                    orders=firstPage + Array(orders.dropFirst(firstPage.count))
+                    let merged=firstPage + Array(orders.dropFirst(firstPage.count));if !NSArray(array:orders).isEqual(to:merged){orders=merged}
                 }
-                lastConnected=Date();dashboard=d;connected=true
-                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
+                dashboardFailures=0
+                if lastConnected==nil || Date().timeIntervalSince(lastConnected ?? .distantPast)>60 || !connected{lastConnected=Date()}
+                if !NSDictionary(dictionary:dashboard).isEqual(to:d){dashboard=d}
+                if !connected{connected=true}
+                let label=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
+                if connectionStatus != label{connectionStatus=label}
                 // PET dashboard authentication is sufficient; /api/inbox is POS-only.
                 if f == filter { return }
             } catch is CancellationError { return }
             catch {
-                if g==generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+                if g==generation && !Task.isCancelled { dashboardFailures+=1;if !connected || dashboardFailures>=2{markDisconnected(error.localizedDescription)} }
                 return
             }
         } while !Task.isCancelled && g==generation && !busy
