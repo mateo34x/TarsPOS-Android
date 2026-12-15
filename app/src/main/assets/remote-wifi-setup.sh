@@ -2,8 +2,8 @@
 set -euo pipefail
 umask 077
 ip="$1"
-pin="49b6b3fa15783b43a4469391c62b3395daf281c1"
-branch="pet-v001"
+pin="a3e85c9d7cdb33c5b7f1504ae51857f1d1d447dc"
+branch="pet-management-v008"
 folder="TARS-Pet"
 repo=""
 command -v git >/dev/null || pkg install git -y
