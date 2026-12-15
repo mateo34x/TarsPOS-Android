@@ -28,7 +28,8 @@ function petReceipt(a,brand={},copy=false){
 }
 function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
- const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos');
+ const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos'),proofs=path.join(dir,'payment-proofs');
+ fs.mkdirSync(proofs,{recursive:true,mode:0o700});
  fs.mkdirSync(photos,{recursive:true,mode:0o700});
  let db;
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
@@ -46,6 +47,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   for(const a of Object.values(db.appointments))if(['review','quoted'].includes(a.status)&&at>=Math.min(a.start,a.expiresAt)){a.status='expired';a.updated=at;changed=true;}
   for(const [jid,d] of Object.entries(db.drafts))if(at-d.updated>DAY){delete db.drafts[jid];changed=true;}
   for(const [jid,d] of Object.entries(db.rescheduleDrafts))if(at-d.at>DAY){delete db.rescheduleDrafts[jid];changed=true;}
+  for(const a of Object.values(db.appointments))if(a.rebookProposal&&(a.status!=='confirmed'||a.start!==a.rebookProposal.fromStart||at>=a.rebookProposal.expiresAt)){delete a.rebookProposal;a.updated=at;changed=true;}
   if(changed)save();
  }
  function available(date,minutes,exclude='',ignoreLead=false,ownerJid=''){
@@ -54,7 +56,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const first=instant(date,db.settings.open),last=instant(date,db.settings.close),out=[];
   for(let start=first;start+Math.max(90,minutes)*MIN<=last;start+=db.settings.step*MIN){
    if(start<now()+(ignoreLead?0:db.settings.lead)*MIN)continue;
-   if(Object.values(db.appointments).some(a=>a.id!==exclude&&a.source!=='counter'&&(active(a)||a.status==='completed')&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start))continue;
+   if(Object.values(db.appointments).some(a=>a.id!==exclude&&a.source!=='counter'&&((active(a)||a.status==='completed')&&start<Math.max(a.end,a.start+90*MIN)&&start+Math.max(90,minutes)*MIN>a.start || a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.fromStart===a.start&&a.rebookProposal.expiresAt>now()&&start<a.rebookProposal.start+Math.max(90,a.minutes)*MIN&&start+Math.max(90,minutes)*MIN>a.rebookProposal.start)))continue;
    out.push(clock(start));
   }return out;
  }
@@ -97,13 +99,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const summary={confirmed:all.filter(a=>a.status==='confirmed').length,requests:pending.length,in_service:processing.length,completed:counts.completed||0};
   return {date,today:today(now()),timezone:ZONE,counts,total:rows.length,summary,appointments,pendingAppointments:pending.map(publicRow),confirmedByDate,confirmedAppointments:confirmed.map(publicRow),inServiceAppointments:processing.map(publicRow),settings:structuredClone(db.settings)};
  }
- function reschedule(a,date,hour,expectedStart,notify=true){
+ function rebookSlots(a,date){return available(date,a.minutes,a.id).filter(h=>instant(date,h)!==a.start);}
+ function reschedule(a,date,hour,expectedStart,notify=true,reason='',source='customer'){
   if(!a||a.status!=='confirmed'||a.start<=now()||a.start!==expectedStart)throw Error('La cita cambió o ya no admite reprogramación.');
-  if(!available(date,a.minutes,a.id).includes(hour))throw Error('Horario no disponible. El turno anterior se conserva.');
-  const start=instant(date,hour);if(start===a.start)return a;
+  if(!rebookSlots(a,date).includes(hour))throw Error('Horario no disponible o igual al anterior. El turno anterior se conserva.');
+  const start=instant(date,hour);
   write(()=>{
-   a.reschedules??=[];a.reschedules.push({fromDate:a.date,fromStart:a.start,toDate:date,toStart:start,at:now()});
-   a.date=date;a.start=start;a.end=start+a.minutes*MIN;a.updated=now();
+   a.reschedules??=[];a.reschedules.push({fromDate:a.date,fromStart:a.start,toDate:date,toStart:start,at:now(),reason,source});
+   delete a.rebookProposal;a.date=date;a.start=start;a.end=start+a.minutes*MIN;a.updated=now();
    for(const type of ['reminder','reminder2h']){
     const k=a.id+':'+type,o=db.outbox[k];
     if(o){delete db.outbox[k];db.outbox[k+':previous:'+a.reschedules.length]={...o,state:'superseded'};}
@@ -112,9 +115,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   });return a;
  }
  function admin(body){
-  if(manage.actions.has(body.action))return manage.management(db,write,now,today,shift,publicRow,body);
+  if(manage.actions.has(body.action))return manage.management(db,write,now,today,shift,publicRow,body,proofs);
   expire();
-  if(body.action==='list')return list(body.date||today(now()),body.filter||'all');
+  if(body.action==='list'){
+   const value=list(body.date||today(now()),body.filter||'all'),revision=crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+   return body.revision===revision?{unchanged:true,revision}:{...value,revision};
+  }
   if(body.action==='messages')return {...messages()};
   if(body.action==='setMessages'){
    if(Object.keys(body).some(k=>!['action','welcome','closing'].includes(k))||![body.welcome,body.closing].every(v=>typeof v==='string'&&v.trim().length>=1&&v.length<=1000&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))throw Error('Mensajes inválidos (1–1000 caracteres)');
@@ -170,11 +176,22 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(body.action==='rescheduleSlots'){
    if(a.status!=='confirmed'||a.start<=now()||!validDate(body.date))throw Error('Cita o fecha no disponible');
-   return {date:body.date,slots:available(body.date,a.minutes,a.id),expectedStart:a.start};
+   return {date:body.date,slots:rebookSlots(a,body.date),expectedStart:a.start};
+  }
+  if(body.action==='proposeReschedule'){
+   if(a.status!=='confirmed'||!a.jid||a.start<=now()||a.start!==body.expectedStart)throw Error('La cita cambió o no admite propuesta por WhatsApp');
+   const reason=clean(body.reason,500);if(!reason)throw Error('Indica el motivo del cambio');
+   if(!rebookSlots(a,body.date).includes(body.hour))throw Error('Horario no disponible. Se conserva la cita original.');
+   const start=instant(body.date,body.hour);
+   if(a.rebookProposal&&a.rebookProposal.start===start&&a.rebookProposal.reason===reason)return {message:'Propuesta ya enviada o pendiente de envío',appointment:publicRow(a)};
+   const id=crypto.randomBytes(4).toString('hex').toUpperCase(),expiresAt=Math.min(now()+DAY,a.start,start);
+   write(()=>{a.rebookProposal={id,fromStart:a.start,date:body.date,start,hour:body.hour,reason,expiresAt,created:now()};a.updated=now();
+    queue(a,'rebook-proposal:'+id,'🐾 Hola, necesitamos proponerte un cambio para la cita de '+a.pet+'.\nMotivo: '+reason+'\nCita actual: '+a.date+' '+clock(a.start)+'\nPropuesta: '+body.date+' '+body.hour+'\nTu reserva original sigue vigente. Responde ACEPTAR CAMBIO '+id+' para confirmar, RECHAZAR CAMBIO '+id+' para conservarla o REAGENDAR '+a.id+' para elegir otra fecha.');
+   });return {message:'Propuesta registrada; esperando respuesta del cliente por WhatsApp',appointment:publicRow(a)};
   }
   if(body.action==='reschedule'){
    if(body.customerAgreed!==true)throw Error('Confirma que el cliente acepta el cambio');
-   reschedule(a,body.date,body.hour,body.expectedStart);return {message:'Cita reagendada',appointment:publicRow(a)};
+   reschedule(a,body.date,body.hour,body.expectedStart,true,clean(body.reason,500),'staff-agreed');return {message:'Cita reagendada',appointment:publicRow(a)};
   }
   if(body.action==='finalPrice'){
    if(!['confirmed','in_service'].includes(a.status)||db.cash.sales[a.id]||body.customerAgreed!==true||!Number.isSafeInteger(body.price)||body.price<0||body.price>10000000)throw Error('Precio final inválido o sin aprobación del cliente');
@@ -230,11 +247,25 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   // Mark before sending: duplicate delivery cannot create duplicate appointments.
   if(mid)write(()=>{db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];});
   let reply='';
-  const rebook=upper.match(/^REAGENDAR(?:\s+(PET-[A-F0-9]{8}))?$/);
+  const proposalReply=upper.match(/^(ACEPTAR|RECHAZAR|CAMBIAR)\s+CAMBIO(?:\s+([A-F0-9]{8}))?$/);
+   if(proposalReply){
+    const candidates=Object.values(db.appointments).filter(a=>a.jid===jid&&a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.expiresAt>now()&&(!proposalReply[2]||a.rebookProposal.id===proposalReply[2]));
+    if(candidates.length!==1){await send(sock,jid,candidates.length?'Indica el código de la propuesta que deseas responder.':'No hay una propuesta de cambio vigente. Escribe MIS CITAS o REAGENDAR.');return true;}
+    const a=candidates[0],p=a.rebookProposal;
+    if(proposalReply[1]==='ACEPTAR'){
+     try{reschedule(a,p.date,p.hour,p.fromStart,false,p.reason,'staff-proposal');reply='¡Listo! Cita reagendada: '+a.pet+' · '+a.date+' '+clock(a.start)+'.';}
+     catch{reply='El nuevo horario ya no está disponible. Tu cita original se conserva; escribe REAGENDAR para elegir otra fecha.';}
+    }else{
+     write(()=>{delete a.rebookProposal;a.updated=now();if(proposalReply[1]==='CAMBIAR')db.rescheduleDrafts[jid]={id:a.id,start:a.start,stage:'date',at:now()};});
+     reply=proposalReply[1]==='CAMBIAR'?'Elige otra fecha para '+a.pet+'. Tu cita original sigue vigente.\n'+dateOptions({service:{minutes:a.minutes}},a.id):'Entendido. Conservamos tu cita original: '+a.date+' '+clock(a.start)+'. Si prefieres otro día, escribe REAGENDAR.';
+    }
+    await send(sock,jid,reply);return true;
+   }
+   const rebook=upper.match(/^REAGENDAR(?:\s+(PET-[A-F0-9]{8}))?$/);
   const eligible=()=>Object.values(db.appointments).filter(a=>a.jid===jid&&a.status==='confirmed'&&a.start>now()).sort((a,b)=>a.start-b.start);
   if(rebook){
    const rows=eligible(),a=rebook[1]?rows.find(x=>x.id===rebook[1]):rows.length===1?rows[0]:null;
-   if(a){write(()=>{db.rescheduleDrafts[jid]={id:a.id,start:a.start,stage:'date',at:now()};});reply='Vamos a reagendar a '+a.pet+'. Tu cita anterior se mantiene hasta confirmar el nuevo horario.\n'+dateOptions({service:{minutes:a.minutes}},a.id);}
+   if(a){write(()=>{delete a.rebookProposal;a.updated=now();db.rescheduleDrafts[jid]={id:a.id,start:a.start,stage:'date',at:now()};});reply='Vamos a reagendar a '+a.pet+'. Tu cita anterior se mantiene hasta confirmar el nuevo horario.\n'+dateOptions({service:{minutes:a.minutes}},a.id);}
    else reply=rows.length?'¿Cuál cita deseas reagendar?\n'+rows.map(x=>x.pet+' · '+x.date+' '+clock(x.start)+'\nREAGENDAR '+x.id).join('\n'):'No tienes citas confirmadas futuras para reagendar.';
    await send(sock,jid,reply);return true;
   }
@@ -243,8 +274,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(rd&&db.rescheduleDrafts[jid]&&!/^(AGENDAR|MIS CITAS|ACEPTAR|CANCELAR)(?:\s|$)/.test(upper)){
    const a=eligible().find(x=>x.id===rd.id&&x.start===rd.start);
    if(!a||upper==='SALIR'){write(()=>{delete db.rescheduleDrafts[jid];});reply='Reprogramación cerrada. No se cambió tu reserva desde este asistente.';}
-   else if(rd.stage==='date'){const date=dates(text),slots=available(date,a.minutes,a.id);if(!slots.length)reply='No hay horarios disponibles. Elige otra fecha.';else{write(()=>{rd.date=date;rd.stage='hour';rd.at=now();});reply='Horarios disponibles '+date+':\n'+slots.join(' · ')+'\n¿Cuál prefieres?';}}
-   else if(rd.stage==='hour'){const hour=manage.hourInput(text);if(!available(rd.date,a.minutes,a.id).includes(hour))reply='Horario no disponible. Elige otro o escribe SALIR.';else{write(()=>{rd.hour=hour;rd.stage='confirm';rd.at=now();});reply='¿Confirmas el cambio de '+a.pet+' al '+rd.date+' a las '+hour+'? Responde SI o NO.';}}
+   else if(rd.stage==='date'){const date=dates(text),slots=rebookSlots(a,date);if(!slots.length)reply='No hay horarios disponibles. Elige otra fecha.';else{write(()=>{rd.date=date;rd.stage='hour';rd.at=now();});reply='Horarios disponibles '+date+':\n'+slots.join(' · ')+'\n¿Cuál prefieres?';}}
+   else if(rd.stage==='hour'){const hour=manage.hourInput(text);if(!rebookSlots(a,rd.date).includes(hour))reply='Horario no disponible. Elige otro o escribe SALIR.';else{write(()=>{rd.hour=hour;rd.stage='confirm';rd.at=now();});reply='¿Confirmas el cambio de '+a.pet+' al '+rd.date+' a las '+hour+'? Responde SI o NO.';}}
    else if(['si','dale','listo','confirmo','de una'].includes(natural)){try{reschedule(a,rd.date,rd.hour,rd.start,false);write(()=>{delete db.rescheduleDrafts[jid];});reply='¡Listo! Cita reagendada para '+a.pet+' · '+a.date+' '+clock(a.start)+'.';}catch{write(()=>{rd.stage='date';rd.at=now();});reply='El horario cambió. Tu reserva anterior sigue vigente; elige otra fecha.';}}
    else if(natural==='no'){write(()=>{rd.stage='date';rd.at=now();});reply='Elige otra fecha. Tu reserva anterior sigue vigente.';}else reply='Responde SI para confirmar, NO para elegir otro día o SALIR.';
    await send(sock,jid,reply);return true;
@@ -341,7 +372,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(o.state==='sending'){write(()=>{o.state='uncertain';});continue;}
     if(o.state!=='queued')continue;
     const a=db.appointments[o.appointment];
-    if(!a||(o.type.startsWith('reschedule:')&&(a.status!=='confirmed'||o.type!=='reschedule:'+a.reschedules?.length))||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))||(o.type==='reminder2h'&&(a.status!=='confirmed'||a.start<=at))){write(()=>{o.state='skipped';});continue;}
+    if(!a||(o.type.startsWith('rebook-proposal:')&&(a.status!=='confirmed'||!a.rebookProposal||o.type!=='rebook-proposal:'+a.rebookProposal.id||a.rebookProposal.expiresAt<=at))||(o.type.startsWith('reschedule:')&&(a.status!=='confirmed'||o.type!=='reschedule:'+a.reschedules?.length))||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))||(o.type==='reminder2h'&&(a.status!=='confirmed'||a.start<=at))){write(()=>{o.state='skipped';});continue;}
     if(!getSocket())break;
     write(()=>{o.state='sending';});
     try{await send(sock,o.jid,o.body);write(()=>{o.state='sent';o.sentAt=now();});}
