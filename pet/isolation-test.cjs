@@ -22,9 +22,43 @@ test('Pet and POS use distinct API keys and TEST/REAL agendas; POS routes unavai
  assert.equal((await request(q,petKey,'action','test',{action:'catalog',operation:'add'})).status,400);
  assert.equal((await request(q,posKey,'action','real',{action:'catalog'})).status,401);
  assert.equal((await(await request(q,petKey,'dashboard')).json()).petAvailable,true);
+ const mg=await request(q,petKey,'pet-agenda','test',{action:'management'});assert.equal(mg.status,200);const initial=await mg.json();assert.deepEqual(initial.owners,[]);assert.deepEqual(initial.due,[]);assert.equal(initial.current,null);assert.ok(initial.services.length>0);
+ assert.equal((await request(q,petKey,'pet-agenda','test',{action:'saveOwner',name:'Prueba',phone:'3001234567'})).status,200);
+ assert.equal((await(await request(q,petKey,'pet-agenda','test',{action:'management'})).json()).owners.length,1);
+ assert.equal((await(await request(q,petKey,'pet-agenda','real',{action:'management'})).json()).owners.length,0);
+ assert.equal((await request(q,posKey,'pet-agenda','test',{action:'management'})).status,401);
+
  assert.equal((await request(q,petKey,'pet-agenda','test',{action:'enabled',enabled:true})).status,200);
  assert.equal((await(await request(q,petKey,'pet-agenda','test',{action:'list'})).json()).settings.enabled,true);
  assert.equal((await(await request(q,petKey,'pet-agenda','real',{action:'list'})).json()).settings.enabled,false);
  assert.notEqual(fs.readFileSync(path.join(petRoot,'test','agenda.json'),'utf8'),fs.readFileSync(path.join(petRoot,'real','agenda.json'),'utf8'));
  }finally{await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('PET 0.0.9 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
+ const repo=path.resolve(__dirname,'..'),pin='a3e85c9d7cdb33c5b7f1504ae51857f1d1d447dc',branch='pet-management-v008';
+ const read=p=>fs.readFileSync(path.join(repo,p),'utf8');
+ const {execFileSync}=require('node:child_process');
+ const names=['Copiar instalación nueva','Copiar actualización','Copiar preparación USB','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'];
+ for(const f of ['app/src/main/java/com/tars/pos/InstallGuidePage.java','ios/Sources/InstallerSetup.swift']){
+  const src=read(f);assert.match(src,/0\.0\.9/);assert.ok(!src.includes('49b6b3f'));assert.ok(!src.includes('--branch pet-v001'));
+  for(const label of names){
+   const line=src.split('\n').find(x=>x.includes('"'+label+'"'));assert.ok(line,label);
+   const literals=(line.match(/"(?:\\.|[^"\\])*"/g)||[]).map(x=>JSON.parse(x));
+   const cmd=literals.find(x=>x.includes('git ')&&x.includes('bash '));assert.ok(cmd,label);
+   assert.ok(cmd.includes(pin),label);
+   if(label!=='Copiar reanudación')assert.ok(cmd.includes('--branch '+branch),label);
+   execFileSync('bash',['-n','-c',cmd]);
+  }
+ }
+ const asset=read('app/src/main/assets/remote-wifi-setup.sh');assert.ok(asset.includes('pin="'+pin+'"'));assert.ok(asset.includes('branch="'+branch+'"'));
+ const install=read('pet/install.sh'),upgrade=read('pet/upgrade-runtime.sh');
+ assert.ok(install.includes('server/commercial/"*.js'));assert.ok(install.includes('{"action":"management"}'));assert.ok(upgrade.includes('pet-management.js'));
+ const stage=fs.mkdtempSync(path.join(os.tmpdir(),'pet-fresh-layout-'));
+ try{
+  for(const f of fs.readdirSync(path.join(repo,'server/commercial')).filter(x=>x.endsWith('.js')))fs.copyFileSync(path.join(repo,'server/commercial',f),path.join(stage,f));
+  const fresh=require(path.join(stage,'pet.js')).createPet({dir:path.join(stage,'agenda')});
+  const m=fresh.admin({action:'management'});assert.deepEqual(m.owners,[]);assert.deepEqual(m.due,[]);assert.equal(m.current,null);assert.ok(m.services.length>0);
+  assert.equal(fresh.settings().enabled,false);
+ }finally{fs.rmSync(stage,{recursive:true,force:true});}
 });
