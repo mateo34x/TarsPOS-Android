@@ -77,7 +77,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   const {at,...printer}=usb;
   return {running,serverState,petAvailable:petMode,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
    tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:petMode?'manual':h?.printerMode||'unknown',lastPrint},
-   ...(petMode?{central:centralStatus()}:{}),job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
+   ...(petMode?{central:centralStatus()}:{}),job,events:lastEvents,printerEvents:require('./usb-printer').printJournal().events,printerPaused:require('./usb-printer').printJournal().paused,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
    linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
  }
  const centralDir=path.join(home,'.tars-pet-central-agent');

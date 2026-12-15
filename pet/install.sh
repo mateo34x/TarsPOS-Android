@@ -11,7 +11,11 @@ export SVDIR="$PREFIX/var/service"
 source "$repo/server/installer/supervisor-ready.sh"
 [[ -t 0 ]] || { echo 'Ejecuta desde Termux interactivo.';exit 1; }
 pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool -y
-exec 9>"$HOME/.tars-pet-setup.lock";flock -n 9
+# The flock parent owns the lock; no supervisor or Termux child inherits its FD.
+if [[ "${1:-}" != --locked-install ]];then
+ exec flock -n -o "$HOME/.tars-pet-setup.lock" bash "$here/install.sh" --locked-install
+fi
+shift
 [[ ! -L "$root" && ! -L "$state" ]] || exit 1
 mkdir -p -m 700 "$state" "$SVDIR"
 if [[ -e "$root" && ! -f "$root/pet-mode" ]];then echo 'Directorio inesperado, no se modifica.';exit 1;fi
@@ -92,8 +96,11 @@ echo 'Android: 127.0.0.1 (TARS Pet usa puerto 8866). Clave individual privada:'
 cat "$root/.setup-android-key";printf '\n'
 read -r -p '¿Configurar iPhone por Wi-Fi local con TLS? [s/N] ' lan
 if [[ "$lan" == s || "$lan" == S ]];then
- read -r -p 'IPv4 Wi-Fi actual del Android servidor: ' ip
- node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip"
+ while true;do
+  read -r -p 'IPv4 Wi-Fi actual del Android servidor: ' ip
+  if node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip";then break;fi
+  echo 'IPv4 incompleta o inválida. Introduce los cuatro números (ej. 192.168.1.20).'
+ done
  mkdir -p -m 700 "$root/tls"
  if [[ ! -e "$root/tls/cert.pem" && ! -e "$root/tls/key.pem" ]];then
   openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth" -keyout "$root/tls/key.pem" -out "$root/tls/cert.pem"
