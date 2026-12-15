@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 struct PetAgendaView: View {
     @EnvironmentObject var pos:POS
@@ -16,46 +17,80 @@ struct PetAgendaView: View {
     @State private var showSettings=false
     @State private var pendingAction:JSON?
     @State private var confirm=false
+    @State private var expandedID:String?=nil
+    @State private var thumbnails:[String:UIImage]=[:]
+    @State private var failedPhotos:Set<String>=[]
+    @State private var snapshotScope=""
+    @State private var chooseDate=false
     private let filters=[("all","Todas"),("review","Por valorar"),("quoted","Por aceptar"),("confirmed","Confirmadas"),("in_service","En servicio"),("completed","Finalizadas"),("cancelled","Canceladas"),("expired","Vencidas")]
     private var zone:TimeZone{TimeZone(identifier:"America/Bogota") ?? .current}
     private var key:String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=zone;f.dateFormat="yyyy-MM-dd";return f.string(from:date)}
+    private var calendar:Calendar{var c=Calendar(identifier:.gregorian);c.timeZone=zone;c.locale=Locale(identifier:"es_CO");return c}
+    private var scope:String{"\(key)-\(pos.configurationID)-\(pos.mode)"}
+    private var shown:JSON{snapshotScope==scope ? snapshot:[:]}
+    private var visibleRows:[JSON]{shown.rows("appointments").filter{filter=="all" || $0.str("status")==filter}}
+    private func dateText(_ value:Date,_ pattern:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.timeZone=zone;f.dateFormat=pattern;return f.string(from:value)}
+    private var monthKey:String{dateText(date,"yyyy-MM")}
+    private var monthDays:[Date]{
+        guard let start=calendar.dateInterval(of:.month,for:date)?.start,let range=calendar.range(of:.day,in:.month,for:date) else{return []}
+        return range.compactMap{calendar.date(byAdding:.day,value:$0-1,to:start)}
+    }
+    private func moveMonth(_ step:Int){if let start=calendar.dateInterval(of:.month,for:date)?.start,let next=calendar.date(byAdding:.month,value:step,to:start){date=next}}
+    private var photoScope:String{"\(pos.configurationID)-\(pos.mode)"}
+    private func photoKey(_ row:JSON)->String{photoScope+"-"+row.str("id")}
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:14){
-                PageHeader(title:"TARS Pet",subtitle:"Agenda de peluquería canina · "+(pos.mode=="test" ? "Pruebas":"Real"))
-                if !pos.connected{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta un servidor TARS Pet desde Ajustes. No uses un servidor POS de producción.")}
+                VStack(alignment:.leading,spacing:4){Text("Agenda").font(.system(size:30,weight:.bold));Text(pos.mode=="test" ? "Modo de pruebas":"Modo real").font(.caption).foregroundStyle(TarsTheme.muted)}
+                if !pos.connected{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta el servidor TARS PET desde Ajustes.")}
                 else{
-                    Panel{
-                        VStack(alignment:.leading,spacing:12){
-                            DatePicker("Fecha",selection:$date,displayedComponents:.date).environment(\.timeZone,zone)
-                            HStack{
-                                Button("Hoy"){date=Date()}
-                                Spacer()
-                                Button("Día siguiente"){var cal=Calendar(identifier:.gregorian);cal.timeZone=zone;date=cal.date(byAdding:.day,value:1,to:date) ?? date}
-                            }.font(.subheadline.bold())
-                            Picker("Estado",selection:$filter){ForEach(filters,id:\.0){item in Text(item.1).tag(item.0)}}
+                    monthCalendar
+                    let counts=shown.obj("counts")
+                    HStack(spacing:8){metric("Citas",shown.num("total"),state:"all");metric("En proceso",counts.num("in_service"),state:"in_service");metric("Listos",counts.num("completed"),state:"completed")}
+                    HStack(alignment:.center){
+                        Text(calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM")).font(.system(size:21,weight:.bold))
+                        Spacer(minLength:6)
+                        Menu{ForEach(filters,id:\.0){item in Button{filter=item.0;expandedID=nil}label:{if filter==item.0{Label(item.1,systemImage:"checkmark")}else{Text(item.1)}}}}label:{HStack(spacing:5){Text(filters.first(where:{$0.0==filter})?.1 ?? "Todas").lineLimit(1);Image(systemName:"chevron.down").font(.caption2)}.font(.caption.weight(.semibold)).foregroundStyle(TarsTheme.muted).padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:12))}
+                    }
+                    if !error.isEmpty{Text(error).font(.footnote).foregroundStyle(.orange)}
+                    if shown.isEmpty && error.isEmpty{ProgressView().frame(maxWidth:.infinity).padding(24)}
+                    else if visibleRows.isEmpty{Text("No hay citas para esta fecha y filtro.").font(.subheadline).foregroundStyle(TarsTheme.muted).frame(maxWidth:.infinity).padding(.vertical,26).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}
+                    LazyVStack(spacing:11){
+                        ForEach(Array(visibleRows.enumerated()),id:\.offset){ entry in
+                            appointmentRow(entry.element)
                         }
                     }
-                    let counts=snapshot.obj("counts")
-                    HStack(spacing:8){metric("Citas",snapshot.num("total"));metric("Por valorar",counts.num("review"));metric("Confirmadas",counts.num("confirmed"))}
-                    Button{showSettings=true}label:{Label("Horarios y bot",systemImage:"calendar.badge.clock").frame(maxWidth:.infinity,alignment:.leading).padding(12).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:14))}
-                    .buttonStyle(.plain).disabled(snapshot.obj("settings").isEmpty)
-                    if !error.isEmpty{Text(error).font(.footnote).foregroundStyle(.orange)}
-                    if loading&&snapshot.isEmpty{ProgressView()}
-                    else if snapshot.rows("appointments").isEmpty{EmptyPanel(icon:"calendar",title:"Sin citas",message:"No hay citas para la fecha y el filtro seleccionados.")}
-                    ForEach(snapshot.rows("appointments").indices,id:\.self){i in appointment(snapshot.rows("appointments")[i])}
+                    HStack{Button("Hoy"){date=Date()};Spacer();Button("Horarios y bot"){showSettings=true}.disabled(shown.obj("settings").isEmpty);Spacer();Button("Servicios"){showSettings=true}.disabled(shown.obj("settings").isEmpty)}.font(.subheadline.weight(.semibold)).padding(.vertical,10)
                 }
-            }.padding(16)
+            }.padding(.horizontal,16).padding(.vertical,12)
         }.background(TarsTheme.bg.ignoresSafeArea())
-        .navigationTitle("Agenda").navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden,for:.navigationBar)
         .refreshable{await load()}
-        .task(id:"\(key)-\(filter)-\(pos.configurationID)-\(pos.mode)-\(pos.connected)"){
-            snapshot=[:]
+        .onChange(of:scope){_ in expandedID=nil;error=""}
+        .task(id:scope+"-\(pos.connected)"){
             while !Task.isCancelled&&pos.connected{
                 await load()
                 do{try await Task.sleep(nanoseconds:5_000_000_000)}catch{return}
             }
         }
+        .task(id:photoScope+"-"+visibleRows.map{$0.str("id")}.joined(separator:",")+"-\(pos.connected)"){
+            guard pos.connected else{return}
+            let captured=photoScope
+            for a in visibleRows where a.flag("hasPhoto"){
+                guard !Task.isCancelled,captured==photoScope else{return}
+                let cacheKey=photoKey(a)
+                if thumbnails[cacheKey] != nil || failedPhotos.contains(cacheKey){continue}
+                do{
+                    let result=try await pos.request("pet-agenda",["action":"photo","id":a.str("id")])
+                    guard !Task.isCancelled,captured==photoScope else{return}
+                    guard let bytes=Data(base64Encoded:result.str("image")),let source=CGImageSourceCreateWithData(bytes as CFData,nil),let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:192] as CFDictionary) else{throw APIError(message:"Foto inválida")}
+                    if thumbnails.count>=64{thumbnails.removeAll()}
+                    thumbnails[cacheKey]=UIImage(cgImage:image)
+                }catch{if !Task.isCancelled,captured==photoScope{failedPhotos.insert(cacheKey)}}
+                try? await Task.sleep(nanoseconds:150_000_000)
+            }
+        }
+        .sheet(isPresented:$chooseDate){NavigationStack{DatePicker("Fecha",selection:$date,displayedComponents:.date).datePickerStyle(.graphical).environment(\.timeZone,zone).environment(\.locale,Locale(identifier:"es_CO")).padding().navigationTitle("Elegir fecha").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.medium,.large])}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
         .sheet(isPresented:Binding(get:{quoteID != nil},set:{if !$0{quoteID=nil}})){
             NavigationStack{Form{
@@ -66,10 +101,71 @@ struct PetAgendaView: View {
         .sheet(isPresented:$showSettings){PetHoursView(settings:snapshot.obj("settings")){updated in showSettings=false;Task{await mutate(["action":"settings","settings":updated])}}}
         .confirmationDialog("Confirmar operación",isPresented:$confirm){Button("Continuar"){if let pendingAction{Task{await mutate(pendingAction)}}};Button("Cancelar",role:.cancel){pendingAction=nil}}
     }
-    private func metric(_ name:String,_ count:Int)->some View{VStack(alignment:.leading,spacing:5){Text(String(count)).font(.title2.bold());Text(name).font(.caption).foregroundStyle(TarsTheme.muted)}.frame(maxWidth:.infinity,alignment:.leading).padding(13).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:15))}
+    private var monthCalendar:some View{
+        VStack(spacing:8){
+            HStack{
+                Button{moveMonth(-1)}label:{Image(systemName:"chevron.left").font(.system(size:17,weight:.semibold)).frame(width:44,height:44).background(TarsTheme.bg,in:Circle()).overlay{Circle().strokeBorder(.white.opacity(0.09))}}.accessibilityLabel("Mes anterior")
+                Spacer(minLength:0)
+                Button{chooseDate=true}label:{Text(dateText(date,"MMMM yyyy").capitalized(with:Locale(identifier:"es_CO"))).font(.system(size:19,weight:.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)}.accessibilityLabel("Elegir fecha")
+                Spacer(minLength:0)
+                Button{moveMonth(1)}label:{Image(systemName:"chevron.right").font(.system(size:17,weight:.semibold)).frame(width:44,height:44).background(TarsTheme.bg,in:Circle()).overlay{Circle().strokeBorder(.white.opacity(0.09))}}.accessibilityLabel("Mes siguiente")
+            }.buttonStyle(.plain).foregroundStyle(TarsTheme.accent)
+            ScrollViewReader{proxy in
+                ScrollView(.horizontal,showsIndicators:false){
+                    HStack(spacing:8){
+                        ForEach(monthDays,id:\.self){item in
+                            let selected=calendar.isDate(item,inSameDayAs:date)
+                            let weekday=["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"][calendar.component(.weekday,from:item)-1]
+                            Button{date=item}label:{
+                                VStack(spacing:5){Text(weekday).font(.system(size:13));Text(dateText(item,"d")).font(.system(size:21,weight:.bold)).monospacedDigit()}
+                                    .foregroundStyle(selected ? TarsTheme.accent:.white)
+                                    .frame(width:61,height:70)
+                                    .background(selected ? Color(red:48/255.0,green:42/255.0,blue:67/255.0):TarsTheme.bg,in:RoundedRectangle(cornerRadius:13))
+                                    .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(selected ? TarsTheme.accent:Color.white.opacity(0.10))}
+                            }.buttonStyle(.plain).accessibilityLabel(dateText(item,"EEEE d MMMM yyyy")).accessibilityAddTraits(selected ? .isSelected:[]).id(dateText(item,"yyyy-MM-dd"))
+                        }
+                    }
+                }.onAppear{proxy.scrollTo(key,anchor:.center)}.onChange(of:key){value in withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(value,anchor:.center)}}.id(monthKey)
+            }
+        }.padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18)).overlay{RoundedRectangle(cornerRadius:18).strokeBorder(.white.opacity(0.08))}
+    }
+    private func metric(_ name:String,_ count:Int,state:String)->some View{
+        Button{filter=state;expandedID=nil}label:{
+            VStack(alignment:.leading,spacing:9){Text(shown.isEmpty ? "—":String(count)).font(.system(size:32,weight:.bold)).monospacedDigit().foregroundStyle(TarsTheme.accent);Text(name).font(.system(size:13,weight:.medium)).foregroundStyle(TarsTheme.muted).lineLimit(1).minimumScaleFactor(0.75)}
+                .frame(maxWidth:.infinity,minHeight:104,alignment:.leading).padding(.horizontal,13).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))
+        }.buttonStyle(.plain)
+    }
+    private func statusColor(_ a:JSON)->Color{
+        switch a.str("status"){case "completed":return TarsTheme.mint;case "in_service":return TarsTheme.accent;case "review","quoted":return Color(red:0.90,green:0.80,blue:0.62);case "cancelled","expired":return Color(red:0.85,green:0.65,blue:0.65);default:return TarsTheme.muted}
+    }
+    private func clock(_ value:String)->(String,String){
+        let parts=value.split(separator:":");guard parts.count==2,let h=Int(parts[0]),(0...23).contains(h) else{return(value,"")}
+        return(String(format:"%02d:%@",h%12==0 ? 12:h%12,String(parts[1])),h>=12 ? "PM":"AM")
+    }
+    private func appointmentRow(_ a:JSON)->some View{
+        let id=a.str("id"),time=clock(a.str("hour")),opened=expandedID==id
+        let breed=a.str("breed").isEmpty ? a.str("size"):a.str("breed")
+        return VStack(alignment:.leading,spacing:12){
+            Button{withAnimation(.easeInOut(duration:0.18)){expandedID=opened ? nil:id}}label:{
+                HStack(spacing:10){
+                    VStack(alignment:.leading,spacing:5){Text(time.0).font(.system(size:19,weight:.bold)).monospacedDigit().foregroundStyle(TarsTheme.accent).lineLimit(1).minimumScaleFactor(0.8);Text(time.1).font(.system(size:12,weight:.semibold)).foregroundStyle(TarsTheme.muted)}.frame(width:61,alignment:.leading)
+                    ZStack{
+                        RoundedRectangle(cornerRadius:14).fill(TarsTheme.accent.opacity(0.12))
+                        if let image=thumbnails[photoKey(a)]{Image(uiImage:image).resizable().scaledToFill()}else{Image(systemName:"pawprint.fill").font(.system(size:25)).foregroundStyle(TarsTheme.accent)}
+                    }.frame(width:54,height:54).clipShape(RoundedRectangle(cornerRadius:14)).accessibilityLabel("Foto de "+a.str("pet"))
+                    VStack(alignment:.leading,spacing:4){
+                        Text(a.str("pet")).font(.system(size:19,weight:.bold)).foregroundStyle(.white).lineLimit(1)
+                        Text([breed,a.str("owner")].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:13)).foregroundStyle(TarsTheme.muted).lineLimit(2)
+                        Text(a.str("status")=="completed" ? "Finalizada":a.str("status")=="in_service" ? "En servicio":a.str("label")).font(.system(size:13,weight:.semibold)).foregroundStyle(statusColor(a)).lineLimit(2)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    Image(systemName:opened ? "chevron.down":"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(TarsTheme.muted).frame(width:20)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if opened{Divider();appointment(a)}
+        }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))
+    }
     private func appointment(_ a:JSON)->some View{
-        Panel{
-            VStack(alignment:.leading,spacing:9){
+        VStack(alignment:.leading,spacing:9){
                 HStack{Text(a.str("hour")+" – "+a.str("endHour")).font(.subheadline.bold());Spacer();TagPill(text:a.str("label"),color:a.str("status")=="confirmed" ? TarsTheme.mint:TarsTheme.accent)}
                 Text(a.str("pet")+" · "+a.str("service")).font(.title3.bold())
                 Text(a.str("owner")+" · +"+a.str("phone")).font(.subheadline).foregroundStyle(TarsTheme.muted)
@@ -82,14 +178,13 @@ struct PetAgendaView: View {
                 if a.str("status")=="in_service"{Button("Finalizar servicio"){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
                 if ["review","quoted","confirmed"].contains(a.str("status")){Button("Cancelar cita",role:.destructive){ask(["action":"cancel","id":a.str("id")])}}
             }.disabled(loading)
-        }
     }
     private func ask(_ action:JSON){pendingAction=action;confirm=true}
     private func load()async{
         guard !loading,pos.connected else{return}
-        loading=true;defer{loading=false};let day=key,selected=filter,mode=pos.mode,configuration=pos.configurationID
-        do{let value=try await pos.request("pet-agenda",["action":"list","date":day,"filter":selected]);if !Task.isCancelled&&day==key&&selected==filter&&mode==pos.mode&&configuration==pos.configurationID{snapshot=value;error=""}}
-        catch{if !Task.isCancelled{self.error=error.localizedDescription}}
+        loading=true;defer{loading=false};let day=key,mode=pos.mode,configuration=pos.configurationID
+        do{let value=try await pos.request("pet-agenda",["action":"list","date":day,"filter":"all"]);if !Task.isCancelled&&day==key&&mode==pos.mode&&configuration==pos.configurationID{snapshot=value;snapshotScope=scope;error=""}}
+        catch{if !Task.isCancelled&&day==key&&mode==pos.mode&&configuration==pos.configurationID{snapshot=[:];snapshotScope=scope;self.error=error.localizedDescription}}
     }
     private func mutate(_ payload:JSON)async{
         guard !loading else{error="Espera la consulta actual y vuelve a intentar.";return}

@@ -14,6 +14,7 @@ abstract class InstallerPage {
     final TextView status;
     final Runnable back;
     private boolean pending;
+    boolean embedded;
 
     InstallerPage(MainActivity activity, String title, Runnable back) {
         this.activity = activity;
@@ -48,7 +49,7 @@ abstract class InstallerPage {
     }
 
     final void show() { activity.showInstallerPage(this); androidx.core.view.ViewCompat.requestApplyInsets(screen); }
-    final boolean active() { return activity.installerPage == this && activity.current(session); }
+    final boolean active() { return activity.current(session) && (embedded ? activity.installerPage==null && activity.dashboardAuthenticated && "Inicio".equals(activity.tab) && body.getParent()==activity.body : activity.installerPage == this); }
 
     final boolean call(String route, JSONObject payload, Result result) {
         if (pending || !active()) return false;

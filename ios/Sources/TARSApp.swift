@@ -27,11 +27,11 @@ struct Root: View {
 }
 
 enum TarsTheme {
-    static let bg = Color(red:0.045,green:0.045,blue:0.065)
-    static let surface = Color(red:0.115,green:0.115,blue:0.145)
-    static let accent = Color(red:0.78,green:0.72,blue:0.97)
-    static let mint = Color(red:0.58,green:0.88,blue:0.73)
-    static let muted = Color(red:0.71,green:0.71,blue:0.76)
+    static let bg = Color(red:16/255.0,green:16/255.0,blue:20/255.0)
+    static let surface = Color(red:31/255.0,green:30/255.0,blue:40/255.0)
+    static let accent = Color(red:201/255.0,green:186/255.0,blue:245/255.0)
+    static let mint = Color(red:168/255.0,green:221/255.0,blue:192/255.0)
+    static let muted = Color(red:181/255.0,green:179/255.0,blue:191/255.0)
     static let ink = Color(red:0.10,green:0.08,blue:0.17)
 }
 struct Panel<Content:View>:View {
