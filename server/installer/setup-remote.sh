@@ -8,10 +8,17 @@ export SVDIR="$PREFIX/var/service"
 state="$HOME/.tars-private"
 [[ -f "$root/runtime.cjs" && -f "$root/access.js" ]] || { echo "Primero prepara el POS."; exit 1; }
 exec 8>"$HOME/.tars-remote.lock"
-flock -n 8 || { echo "Ya hay una configuración remota en curso."; exit 1; }
+while true;do
+ code=0;flock -w 10 -E 75 8 || code=$?
+ [[ "$code" != 0 ]] || break
+ [[ "$code" == 75 ]] || exit "$code"
+ echo 'Otra configuración remota POS está activa. No se detendrán servicios.'
+ read -r -p 'Cierra el asistente anterior. Enter para reintentar, q para salir: ' retry || exit 75
+ [[ "$retry" != q && "$retry" != Q ]] || exit 75
+done
 tokenfile="$HOME/.tars-tunnel/token"
 keyfile="$root/.setup-iphone-key"
-run(){ bash "$here/install.sh" "$@"; }
+run(){ bash "$here/install.sh" "$@" 8>&- 9>&-; }
 fail(){ echo "$*" >&2; exit 1; }
 http_code(){ curl --noproxy '*' -s --max-time 5 -o /dev/null -w '%{http_code}' "$@" || true; }
 wait_code(){
@@ -27,10 +34,10 @@ mode="${1:---remote}"
 [[ "$mode" == --remote || "$mode" == --local ]] || fail "Modo inválido."
 echo 'Acceso iPhone: TLS, autenticación y conector privado. No se publican puertos WAN.'
 ip="$(node -e 'const a=(require("os").networkInterfaces().wlan0||[]).filter(x=>x.family==="IPv4"&&!x.internal);if(a.length===1)console.log(a[0].address)' 2>/dev/null || true)"
-if [[ -z "$ip" ]]; then
- read -r -p 'No se detectó la IP Wi-Fi. Introduce la IPv4 privada del Redmi: ' ip
-fi
-node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("node:net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip" || fail 'IPv4 privada inválida.'
+while ! node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("node:net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip";do
+ [[ -z "$ip" ]] || echo 'IPv4 incompleta o inválida. Introduce los cuatro números.'
+ read -r -p 'Introduce la IPv4 privada del Android servidor: ' ip || exit 1
+done
 echo "IP detectada: $ip. Reserva esta IP en el router antes de usar acceso remoto."
 if [[ ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
  run tls "$ip"
