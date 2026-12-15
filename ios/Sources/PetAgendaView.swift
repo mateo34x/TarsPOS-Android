@@ -22,6 +22,8 @@ struct PetAgendaView: View {
     @State private var failedPhotos:Set<String>=[]
     @State private var snapshotScope=""
     @State private var chooseDate=false
+    @State private var showManagement=false
+    @State private var managementCash=false
     private let filters=[("confirmed","Confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
     private var zone:TimeZone{TimeZone(identifier:"America/Bogota") ?? .current}
     private var key:String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=zone;f.dateFormat="yyyy-MM-dd";return f.string(from:date)}
@@ -45,6 +47,7 @@ struct PetAgendaView: View {
                 VStack(alignment:.leading,spacing:4){Text("Agenda").font(.system(size:30,weight:.bold));Text(pos.mode=="test" ? "Modo de pruebas":"Modo real").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if !pos.connected{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta el servidor TARS PET desde Ajustes.")}
                 else{
+                    HStack{Button{managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")}}.font(.headline).padding(.vertical,8)
                     monthCalendar
                     let counts=shown.obj("summary")
                     HStack(spacing:8){metric("Citas",counts.num("confirmed"),state:"confirmed");metric("En proceso",counts.num("in_service"),state:"in_service");metric("Listos",counts.num("completed"),state:"completed")}
@@ -95,6 +98,7 @@ struct PetAgendaView: View {
                 try? await Task.sleep(nanoseconds:150_000_000)
             }
         }
+        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){NavigationStack{DatePicker("Fecha",selection:$date,displayedComponents:.date).datePickerStyle(.graphical).environment(\.timeZone,zone).environment(\.locale,Locale(identifier:"es_CO")).padding().navigationTitle("Elegir fecha").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.medium,.large])}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
         .sheet(isPresented:Binding(get:{quoteID != nil},set:{if !$0{quoteID=nil}})){
