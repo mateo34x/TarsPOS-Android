@@ -21,6 +21,7 @@ jobs:
           node --check pet/verify-tls.cjs
       - name: Verify fresh installer
         run: |
+          bash -n app/src/main/assets/local-wifi-setup.sh
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
           bash -n server/installer/setup-remote.sh

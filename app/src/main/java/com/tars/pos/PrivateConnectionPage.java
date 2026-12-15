@@ -13,7 +13,7 @@ final class PrivateConnectionPage extends InstallerPage {
 
     PrivateConnectionPage(MainActivity activity){
         super(activity,"Conexión privada HTTPS",activity::closeInstallerPage);
-        body.addView(activity.text("Configura el acceso seguro a un servidor autorizado.",15,activity.MUTED,false));
+        body.addView(activity.text("Conéctate a un servidor autorizado por Wi-Fi local sin VPN, o desde otra red con acceso remoto habilitado.",15,activity.MUTED,false));
         activity.addLocalNetworkCard(body,true);
         android.widget.LinearLayout.LayoutParams cardPosition=new android.widget.LinearLayout.LayoutParams(-1,-2);cardPosition.topMargin=activity.dp(12);cardPosition.bottomMargin=activity.dp(12);
         android.widget.LinearLayout form=activity.cardInto(body,activity.PANEL,cardPosition,null);

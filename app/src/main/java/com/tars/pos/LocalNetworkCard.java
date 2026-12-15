@@ -54,7 +54,8 @@ final class LocalNetworkCard extends MaterialCardView {
         return b;
     }
     @SuppressWarnings("deprecation")
-    private String detect(){
+    private String detect(){return detectWifiIP(activity);}
+    static String detectWifiIP(MainActivity activity){
         ArrayList<String> addresses=new ArrayList<>();
         try{
             ConnectivityManager cm=(ConnectivityManager)activity.getSystemService(Context.CONNECTIVITY_SERVICE);
