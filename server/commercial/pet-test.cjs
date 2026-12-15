@@ -46,3 +46,37 @@ test('Pet: solicitudes separadas, confirmadas globales, 90 minutos sin solapamie
   p.admin({action:'setMessages',welcome:'Hola',closing:'Gracias'});assert.deepEqual(p.admin({action:'messages'}),{welcome:'Hola',closing:'Gracias'});assert.throws(()=>p.admin({action:'setMessages',welcome:'',closing:'x'}));
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET management: legacy migration, profiles, walk-in, mixed checkout, no double charge, close and restart',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-management-'));let at=instant('2026-12-15','09:00');
+ try{
+  const make=()=>createPet({dir,now:()=>at});let p=make();let a=b=>p.admin(b);
+  const o=a({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid;
+  assert.throws(()=>a({action:'saveOwner',name:'Otra',phone:'+57 3001234567'}));
+  const pet=a({action:'savePet',ownerUid:o,name:'Luna',breed:'Poodle',size:'Pequeño',intervalDays:21,allergies:'Champú'}).petUid;
+  const req={action:'recordService',requestId:'test-service-00000001',petUid:pet,service:'Baño',price:50000};
+  const id=a(req).id;assert.equal(a(req).id,id);assert.equal(a({action:'petHistory',petUid:pet}).history.length,1);
+  assert.equal(a({action:'petHistory',petUid:pet}).pet.nextSuggested,'2027-01-05');
+  assert.ok(p.available('2026-12-15',60).includes('09:30'));
+  assert.throws(()=>a({action:'checkout',id,cash:50000,transfer:0}));
+  const shift=a({action:'openCash',opening:20000}).current;
+  assert.throws(()=>a({action:'checkout',id,cash:20000,transfer:30000}));
+  assert.throws(()=>a({action:'checkout',id,cash:20000,transfer:20000,transferConfirmed:true}));
+  const payment={action:'checkout',id,cash:20000,transfer:30000,transferConfirmed:true};
+  const paid=a(payment).sale;assert.equal(a(payment).sale.id,paid.id);
+  p=make();assert.equal(a(payment).sale.id,paid.id);
+  const state=a({action:'management',query:'luna'});assert.equal(state.ownerCount,1);assert.equal(state.dueCount,0);assert.equal(state.current.total,50000);assert.equal(state.current.expectedCash,40000);
+  assert.equal(a({action:'closeCash',shiftId:shift.id,counted:39000}).shift.difference,-1000);
+  assert.equal(a({action:'management'}).current,null);
+  assert.equal(a({action:'petHistory',petUid:pet}).history[0].payment.total,50000);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('PET Colombian language: explicit hours, service, date and local phone',()=>{
+ const m=require('./pet-management');
+ assert.equal(m.phone('300 123 4567'),'573001234567');
+ assert.equal(m.hourInput('3 de la tarde'),'15:00');
+ assert.equal(m.hourInput('10 a. m.'),'10:00');
+ assert.equal(m.hourInput('3'),'3');
+ assert.equal(m.serviceIndex('un bañito y corte porfa',defaults.services),1);
+ assert.equal(m.dateInput('pasado mañana','2026-12-15',require('./pet').shift),'2026-12-17');
+});
