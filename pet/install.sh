@@ -10,12 +10,14 @@ test -n "$PREFIX"
 export SVDIR="$PREFIX/var/service"
 source "$repo/server/installer/supervisor-ready.sh"
 [[ -t 0 ]] || { echo 'Ejecuta desde Termux interactivo.';exit 1; }
-pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool -y
+command -v flock >/dev/null || pkg install util-linux -y
 # The flock parent owns the lock; no supervisor or Termux child inherits its FD.
 if [[ "${1:-}" != --locked-install ]];then
- exec flock -n -o "$HOME/.tars-pet-setup.lock" bash "$here/install.sh" --locked-install
+ flock -n -o -E 73 "$HOME/.tars-pet-setup.lock" bash "$here/install.sh" --locked-install || { code=$?; if [[ "$code" == 73 ]];then echo "Instalación PET en curso. Cierra el asistente anterior antes de reanudar." >&2;fi;exit "$code"; }
+ exit 0
 fi
 shift
+pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool -y
 [[ ! -L "$root" && ! -L "$state" ]] || exit 1
 mkdir -p -m 700 "$state" "$SVDIR"
 if [[ -e "$root" && ! -f "$root/pet-mode" ]];then echo 'Directorio inesperado, no se modifica.';exit 1;fi

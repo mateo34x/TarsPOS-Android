@@ -101,7 +101,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(body.action==='printerTest'){
    if(!testMode||typeof printReceipt!=='function')throw Error('Prueba de impresora no disponible');
-   return Promise.resolve().then(()=>printReceipt(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS PET\nPRUEBA USB - SIN COBRO\n\n'),Buffer.from([29,86,0])]))).then(()=>({message:'Datos de prueba enviados. Comprueba el papel.'}));
+   return Promise.resolve().then(()=>printReceipt(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS PET\nPRUEBA USB - SIN COBRO\n\n'),Buffer.from([29,86,0])]),{kind:'test'})).then(()=>({message:'Datos de prueba enviados. Comprueba el papel.'}));
   }
   if(body.action==='settings'){
    if(!validSettings(body.settings))throw Error('Horarios o servicios inválidos');
@@ -135,7 +135,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(copy&&body.confirmCopy!==true)throw Error('Confirma que deseas imprimir una copia tras revisar el papel');
    const ticket=petReceipt(a,businessProfile(),copy);
    write(()=>{a.printStatus='sending';a.lastPrintAt=now();});
-   return Promise.resolve().then(()=>printReceipt(ticket)).then(()=>{write(()=>{a.printStatus='sent';});return {message:'Comprobante enviado. Comprueba el papel'};},()=>{write(()=>{a.printStatus='uncertain';});throw Error('Impresión no confirmada; revisa el papel antes de repetir');});
+   return Promise.resolve().then(()=>printReceipt(ticket,{kind:copy?'copy':'pet',id:String(a.id)})).then(()=>{write(()=>{a.printStatus='sent';});return {message:'Comprobante enviado. Comprueba el papel'};},()=>{write(()=>{a.printStatus='uncertain';});throw Error('Impresión no confirmada; revisa el papel antes de repetir');});
   }
   if(body.action==='photo'){
    if(!/^[a-f0-9-]{36}\.jpg$/.test(a.photo))throw Error('Foto no disponible');

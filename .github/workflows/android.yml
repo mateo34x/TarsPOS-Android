@@ -21,6 +21,7 @@ jobs:
           bash -n pet/recover-control.sh
           node --check pet/tls.cjs
           node --check pet/verify-tls.cjs
+      - run: node --test server/commercial/usb-printer-test.cjs
       - name: Verify fresh installer
         run: |
           bash -n app/src/main/assets/local-wifi-setup.sh
