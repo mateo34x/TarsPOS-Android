@@ -48,6 +48,9 @@ case "$cmd" in
   trap 'rm -rf "$stage"' EXIT
   for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer; do cp "$repo/server/commercial/$n.js" "$stage/"; done
   cp "$here/"{config.cjs,runtime.cjs,control.cjs,recover-control.sh} "$stage/"
+  cp "$here/"{central-enroll.sh,supervisor-ready.sh} "$stage/"
+  cp "$repo/central/agent.mjs" "$stage/pos-central-agent.mjs"
+  cp "$repo/central/agent-ready.mjs" "$stage/pos-central-ready.mjs"
   node - "$stage" "$business" "$address" "$phone" <<'JS'
 const [root,name,address,phone]=process.argv.slice(2);
 require(root+'/config.cjs').create(root,{name,address,phone});

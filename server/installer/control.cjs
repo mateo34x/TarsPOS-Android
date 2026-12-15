@@ -73,10 +73,26 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   const {at,...printer}=usb;
   return {running,serverState,api:!!h,whatsapp:h?.state||'unavailable',database:databaseStatus(),linked:linked(),auto,
    tunnel:{connector:tunnel,tls,edge},printer:{...printer,mode:h?.printerMode||'unknown',lastPrint},
-   job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
+   central:centralStatus(),job,events:lastEvents,pairing:pairing?{code:authorization===pairOwner?(pairing.code||''):'',state:pairing.state}:null,
    linkedPhone:(()=>{if(!linked())return '';try{const p=JSON.parse(fs.readFileSync(path.join(root,'baileys_auth_info','tars-linked.json'),'utf8')).phone;return /^[1-9]\d{7,14}$/.test(p)?'•••• '+p.slice(-4):'';}catch{return '';}})()};
  }
+ function centralStatus(){
+  const available=fs.existsSync(path.join(root,'central-enroll.sh'));
+  try{const dir=path.join(home,'.tars-central-agent'),c=JSON.parse(fs.readFileSync(path.join(dir,'config.json'),'utf8'));
+   if(c.origin!=='https://tarspos-android.mateo15rg.workers.dev'||(c.product!==undefined&&c.product!=='pos')||!(/^[a-f0-9-]{36}$/.test(c.id))||!(/^[a-f0-9]{64}$/.test(c.key)))throw Error('invalid');
+   let ack=null;try{ack=JSON.parse(fs.readFileSync(path.join(dir,'last-control-ack.json'),'utf8'));}catch{}
+   return {available,linked:true,id:c.id,origin:c.origin,lastAck:ack?.id===c.id?ack.at:null};
+  }catch{return {available,linked:false,origin:'https://tarspos-android.mateo15rg.workers.dev'};}
+ }
  const implementations={
+  async centralEnroll(authorization,phone,data){
+   if(!centralStatus().available)throw new ControlError('Actualiza el instalador POS antes de vincular.');
+   const p=spawn(bin('bash'),[path.join(root,'central-enroll.sh'),data.origin],{env,stdio:['pipe','ignore','ignore']});
+   p.stdin.on('error',()=>{});p.stdin.end(data.code+'\n');
+   await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{p.kill();reject(new ControlError('Activación no confirmada. Consulta estado antes de repetir.'));},240000);
+    p.once('error',()=>{clearTimeout(timer);reject(new ControlError('No se pudo iniciar la vinculación.'));});
+    p.once('close',c=>{clearTimeout(timer);c===0?resolve():reject(new ControlError('Vinculación no confirmada. Consulta estado antes de repetir.'));});});
+  },
   async start(){await run('termux-wake-lock',[]).catch(()=>{});await sv('-w','20','start',svc);},
   async stop(){await sv('-w','30','stop',svc);},
   async restart(){await sv('-w','30','stop',svc);await implementations.start();},
@@ -143,12 +159,14 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
    const data=JSON.parse(Buffer.concat(chunks));if(!data||Array.isArray(data)||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
    if(data.action==='pair'){
     if(Object.keys(data).length!==2||typeof data.phone!=='string'||!/^[1-9]\d{7,14}$/.test(data.phone))return send(res,400,{error:'Introduce un número internacional válido (8–15 dígitos).'});
+   }else if(data.action==='centralEnroll'){
+    if(Object.keys(data).length!==3||data.origin!=='https://tarspos-android.mateo15rg.workers.dev'||typeof data.code!=='string'||!/^[a-f0-9]{64}$/.test(data.code))return send(res,400,{error:'Activación POS inválida'});
    }else if(Object.keys(data).length!==1)return send(res,400,{error:'Acción no permitida'});
    if(!authorized(req))return send(res,401,{error:'Clave revocada'});
    if(job?.state==='running')return send(res,409,{error:'Hay una operación en curso'});
    const action=data.action;job={action,state:'running',at:Date.now()};log('Inicio: '+action);
    const authorization=req.headers.authorization;
-   Promise.resolve().then(()=>actions[action](authorization,data.phone)).then(()=>{
+   Promise.resolve().then(()=>actions[action](authorization,data.phone,data)).then(()=>{
     job.state='done';log('Completado: '+action);
    },error=>{
     job.state='error';job.message=error instanceof ControlError?error.message:operationErrors[action]||'Operación no confirmada.';
