@@ -357,54 +357,8 @@ enum Vault {
         guard (200..<300).contains(response.statusCode) else{throw APIError(message:result.str("error","HTTP \(response.statusCode)"))}
         return result
     }
-    func streamInbox() async {
-        guard networkAvailable,!remote,mode=="real" else{return}
-        let g=generation
-        var delay: UInt64 = 5
-        while g==generation && !Task.isCancelled {
-            if connected {
-                let id=UUID()
-                do {
-                    let request=try await makeRequest("inbox/ws",nil,[],webSocket:true)
-                    guard g==generation,!Task.isCancelled else{return}
-                    let socket=try apiSession().webSocketTask(with:request)
-                    socket.maximumMessageSize=5*1024*1024
-                    socket.resume()
-                    defer {
-                        socket.cancel(with:.goingAway,reason:nil)
-                        if inboxStreamID==id { inboxStreamID=nil }
-                    }
-                    try await withTaskCancellationHandler {
-                        while g==generation && !Task.isCancelled {
-                            let frame=try await socket.receive()
-                            guard g==generation,connected,!Task.isCancelled else{return}
-                            let bytes: Data
-                            switch frame {
-                            case .data(let value): bytes=value
-                            case .string(let value): bytes=Data(value.utf8)
-                            @unknown default: throw APIError(message:"Aviso de Inbox inválido")
-                            }
-                            guard let value=try JSONSerialization.jsonObject(with:bytes) as? JSON,
-                                  let conversations=value["conversations"] as? [JSON],
-                                  let online=value["online"] as? Bool else {
-                                throw APIError(message:"Respuesta de Inbox inválida")
-                            }
-                            inboxStreamID=id;inboxLoaded=true;delay=5
-                            chats=conversations
-                            observeInbox(conversations,online:online)
-                        }
-                    } onCancel: {
-                        socket.cancel(with:.goingAway,reason:nil)
-                    }
-                } catch {
-                    // An unavailable or unsupported stream leaves HTTP polling in charge.
-                }
-            }
-            do { try await Task.sleep(nanoseconds:delay * 1_000_000_000) }
-            catch { return }
-            delay=min(delay * 2,30)
-        }
-    }
+    // PET has no POS inbox API or websocket. Agenda is refreshed independently.
+    func streamInbox() async { return }
 
     func poll() async {
         guard networkAvailable else { return }
@@ -441,14 +395,7 @@ enum Vault {
                 }
                 lastConnected=Date();dashboard=d;connected=true
                 connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
-                if !remote && inboxStreamID == nil && (mode == "real" || !inboxLoaded) {
-                    let i=try await request("inbox")
-                    guard g==generation,!busy else{return}
-                    if inboxStreamID == nil {
-                        chats=i.rows("conversations");inboxLoaded=true
-                        observeInbox(chats,online:i.flag("online"))
-                    }
-                }
+                // PET dashboard authentication is sufficient; /api/inbox is POS-only.
                 if f == filter { return }
             } catch is CancellationError { return }
             catch {
