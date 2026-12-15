@@ -5,8 +5,8 @@ const clean=(v,n)=>typeof v==='string'?v.trim().replace(/[\x00-\x1f\x7f]/g,' ').
 const money=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 function amount(v){if(!money(v))throw Error('Valor COP inválido');return v;}
 function phone(v){let p=String(v??'').replace(/[\s()+-]/g,'');if(/^3\d{9}$/.test(p))p='57'+p;return /^[1-9]\d{7,14}$/.test(p)?p:'';}
-const actions=new Set(['management','saveOwner','savePet','petHistory','recordService','openCash','checkout','closeCash','saveProduct','productSale']);
-function management(db,write,now,today,shift,publicRow,body){
+const actions=new Set(['management','saveOwner','savePet','petHistory','recordService','openCash','checkout','closeCash','saveProduct','productSale','saleProof']);
+function management(db,write,now,today,shift,publicRow,body,proofStore){
  const cash=db.cash;db.products??={};
  function summary(sh){
   if(!sh)return null;
@@ -15,6 +15,10 @@ function management(db,write,now,today,shift,publicRow,body){
   return {...sh,cash:cashTotal,transfer,total:cashTotal+transfer,count:sales.length,expectedCash:sh.opening+cashTotal,sales:sales.slice(0,100)};
  }
  switch(body.action){
+ case 'saleProof':{
+  const sale=Object.values(cash.sales).find(s=>s.id===body.saleId);if(!sale?.proofDigest)throw Error('Comprobante no disponible');
+  return {image:proofStore.read(sale.proofDigest)};
+ }
  case 'management':{
   const q=norm(body.query);
   const owners=Object.values(db.owners).map(({jid,...o})=>({...o,pets:Object.values(db.pets).filter(p=>p.ownerUid===o.uid)})).filter(o=>!q||norm([o.name,o.phone,...o.pets.map(p=>p.name+' '+(p.breed||''))].join(' ')).includes(q));
@@ -74,14 +78,16 @@ function management(db,write,now,today,shift,publicRow,body){
   const qty={};for(const row of input){if(!row||typeof row.id!=='string'||!/^PROD-[a-f0-9-]{36}$/.test(row.id)||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>1000||Object.hasOwn(qty,row.id))throw Error('Producto o cantidad inválida');qty[row.id]=row.quantity;}
   const ids=Object.keys(qty).sort();if(!a&&!ids.length)throw Error('Agrega productos a la venta');
   const c=amount(body.cash),t=amount(body.transfer);if(t>0&&body.transferConfirmed!==true)throw Error('Confirma la recepción de la transferencia');
+  const proof=body.proof??'';let proofDigest='';if(proof){if(!t||typeof proof!=='string'||proof.length>700000||!/^[A-Za-z0-9+/]+={0,2}$/.test(proof))throw Error('Comprobante JPG inválido');const bytes=Buffer.from(proof,'base64');if(bytes.length<4||bytes.length>500000||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('Comprobante JPG inválido');proofDigest=crypto.createHash('sha256').update(bytes).digest('hex');}
   const key=a?a.id:'PRODUCT-'+body.requestId,old=cash.sales[key];
   const signature=JSON.stringify(ids.map(id=>[id,qty[id]]));
-  if(old){if(old.cash!==c||old.transfer!==t||JSON.stringify((old.items||[]).map(x=>[x.id,x.quantity]).sort((a,b)=>a[0].localeCompare(b[0])))!==signature)throw Error('La venta ya fue registrada con otros datos');return {message:'Venta ya registrada',sale:old};}
+  if(old){if(old.cash!==c||old.transfer!==t||(old.proofDigest||'')!==proofDigest||JSON.stringify((old.items||[]).map(x=>[x.id,x.quantity]).sort((a,b)=>a[0].localeCompare(b[0])))!==signature)throw Error('La venta ya fue registrada con otros datos');return {message:'Venta ya registrada',sale:old};}
   if(!cash.current)throw Error('Abre la caja antes de cobrar');
   if(ids.length&&body.shiftId!==cash.current)throw Error('El turno de caja cambió. Revisa la venta.');
   const items=ids.map(id=>{const p=db.products[id],q=qty[id],row=input.find(x=>x.id===id);if(!p||!p.active||p.stock<q)throw Error('Producto no disponible o stock insuficiente');if(row.price!==p.price)throw Error('El precio cambió. Actualiza el carrito.');return {id,name:p.name,price:p.price,quantity:q,total:p.price*q};});
   const total=amount((a?.price??0)+items.reduce((n,x)=>n+x.total,0));if(c+t!==total)throw Error('Efectivo y transferencia deben sumar el total');
-  const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items};
+  const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items,hasProof:!!proofDigest,...(proofDigest?{proofDigest}:{})};
+  if(proofDigest)proofStore.save(proofDigest,Buffer.from(proof,'base64'));
   write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;});return {message:'Venta registrada',sale};
  }
  case 'closeCash':{
