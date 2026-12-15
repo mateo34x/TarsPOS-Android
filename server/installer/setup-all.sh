@@ -8,20 +8,33 @@ export SVDIR="$prefix/var/service"
 name=tars-installer-pos
 source "$here/supervisor-ready.sh"
 step(){ printf '\n=== %s ===\n' "$*"; }
-run(){ bash "$here/install.sh" "$@"; }
+# The parent alone owns fd 9; children and persistent supervisors must not inherit it.
+run(){ bash "$here/install.sh" "$@" 9>&-; }
+acquire_setup(){
+ local code retry
+ while true;do
+  code=0
+  flock -w 10 -E 75 9 || code=$?
+  [[ "$code" != 0 ]] || return 0
+  [[ "$code" == 75 ]] || return "$code"
+  echo 'Otra instalación POS conserva el bloqueo. No se borrarán datos ni se detendrán servicios.'
+  read -r -p 'Cierra o cancela el asistente anterior. Enter para reintentar aquí, q para salir: ' retry || return 75
+  [[ "$retry" != q && "$retry" != Q ]] || return 75
+ done
+}
 [[ -t 0 ]] || { echo 'Abre una terminal interactiva de Termux.';exit 1; }
 [[ ! -e "$HOME/TarsXWhatsapp/TarsPOS" && ! -e "$SVDIR/tars-commercial" && ! -L "$SVDIR/tars-commercial" ]] || { echo 'Instalación anterior detectada; no se sobrescribe.';exit 1; }
 step '1/7 Dependencias'
 pkg update
 pkg install git nodejs-lts termux-services termux-api cloudflared openssl-tool coreutils util-linux tar curl clang libusb pkg-config -y
 exec 9>"$HOME/.tars-setup.lock"
-flock -n 9 || { echo 'Ya hay un instalador ejecutándose.';exit 1; }
+acquire_setup
 step '2/7 Negocio y base de datos vacía'
 if [[ -f "$root/runtime.cjs" ]] && { ! cmp -s "$root/runtime.cjs" "$here/runtime.cjs" || ! cmp -s "$root/control.cjs" "$here/control.cjs"; }; then
  echo 'Instalación existente. Se actualizará el código con respaldo, sin cambiar pedidos ni WhatsApp.'
  flock -u 9
  run upgrade
- flock -n 9
+ acquire_setup
 fi
 if [[ -d "$root" ]]; then
  if ! node - "$root" <<'JS'
@@ -95,7 +108,7 @@ if [[ "$iphone" == s && ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-pri
  read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
 fi
 if [[ "$iphone" != n && "$iphone" != N ]];then
- while ! bash "$here/setup-remote.sh" --remote;do
+ while ! bash "$here/setup-remote.sh" --remote 9>&-;do
   echo 'Acceso remoto INCOMPLETO. Se conservan POS, WhatsApp, certificado y claves.'
   echo 'Revisa Wi-Fi, Internet y que el túnel del negocio esté autorizado.'
   read -r -p '¿Reintentar ahora sin salir del instalador? [S/n] ' retry
