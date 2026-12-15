@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <unistd.h>
 int main(int argc,char **argv){
   if(argc!=2){fputs("Se requiere FD de termux-usb\n",stderr);return 2;}
@@ -20,6 +21,12 @@ int main(int argc,char **argv){
   int input=open(file,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
   struct stat st;
   if(input<0||fstat(input,&st)||!S_ISREG(st.st_mode)||st.st_size<=0||st.st_size>1048576){if(input>=0)close(input);fputs("Recibo inválido\n",stderr);return 2;}
+  /* Claim exactly once. Two callbacks opening the same inode cannot both send.
+   * Unlink before USB transfer so the same file cannot be replayed on restart. */
+  struct stat current;
+  if(flock(input,LOCK_EX|LOCK_NB)||lstat(file,&current)||current.st_dev!=st.st_dev||current.st_ino!=st.st_ino||unlink(file)){
+    close(input);fputs("Recibo ya reclamado o no disponible\n",stderr);return 2;
+  }
   libusb_context *ctx=NULL;libusb_device_handle *handle=NULL;struct libusb_config_descriptor *config=NULL;
   int rc=1,claimed=-1,interface=-1,alt=0,matches=0;unsigned char ep=0;
   if(libusb_set_option(NULL,LIBUSB_OPTION_NO_DEVICE_DISCOVERY)<0||libusb_init(&ctx)<0)goto done;

@@ -11,5 +11,6 @@ test('USB journal survives failure, blocks further receipt and never retries',()
   let r=spawnSync(process.execPath,['-e',script],{cwd:dir,env,encoding:'utf8',timeout:10000});assert.equal(r.status,0,r.stderr);
   r=spawnSync(process.execPath,['-e',"const a=require('./usb-printer');a.printer(Buffer.from('ghi')).then(()=>process.exitCode=1,()=>{})"],{cwd:dir,env,encoding:'utf8',timeout:10000});assert.equal(r.status,0,r.stderr);
   assert.equal(fs.readFileSync(path.join(home,'attempts'),'utf8'),'send\n');
+ assert.equal(fs.existsSync(path.join(home,'TarsPOS','receipt.bin')),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

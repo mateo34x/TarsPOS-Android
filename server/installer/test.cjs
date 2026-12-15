@@ -67,7 +67,7 @@ test('supervisor auth and fixed operation allowlist even with stopped upstream',
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-control-'));
  let server;
  try{
-  for(const n of ['access.js','recovery-store.js','catalog.js'])fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
+  for(const n of ['access.js','recovery-store.js','catalog.js','usb-printer.js'])fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
   fs.copyFileSync(path.join(__dirname,'control.cjs'),path.join(root,'control.cjs'));
   const key=require(path.join(root,'access')).issue(root,'test-admin');let count=0;
   server=require(path.join(root,'control.cjs')).createControl({root,home:root,prefix:root,port:0,upstream:1,ops:{start:async()=>{count++;}}});

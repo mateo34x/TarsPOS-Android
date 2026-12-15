@@ -28,6 +28,7 @@ finish(){
  trap - EXIT
  set +e
  if [[ "$maintenance" == 1 && "$completed" == 0 ]]; then
+  if [[ "${driver_changed:-0}" == 1 ]];then install -m 700 "$stage/driver.old" "$driver.restore" && mv -T "$driver.restore" "$driver";fi
   echo 'Actualización interrumpida. Restaurando únicamente el código anterior.' >&2
   if [[ "$installed" == 1 ]]; then
    if [[ "$has_service" == 1 ]];then sv -w 30 stop "$name";fi
@@ -51,6 +52,14 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$stage/new" "$stage/old"
+driver="$HOME/TarsPOS/printer_dynamic"
+driver_changed=0
+if [[ -e "$driver" ]];then
+ [[ -f "$driver" && ! -L "$driver" ]] || { echo 'Controlador USB inesperado';exit 1; }
+ command -v clang >/dev/null && command -v pkg-config >/dev/null || { echo 'Falta clang/pkg-config para actualizar el controlador USB. Instala las dependencias y repite.';exit 1; }
+ clang -std=gnu11 -O2 -Wall -Wextra -Werror "$here/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
+ chmod 700 "$stage/driver.new"
+fi
 for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer;do
  cp "$repo/server/commercial/$n.js" "$stage/new/"
 done
@@ -68,6 +77,11 @@ mkdir -p -m 700 "$HOME/tars-respaldos"
 backup="$(mktemp -d "$HOME/tars-respaldos/pre-r5.XXXXXX")"
 flock -n "$root/.lock" tar --exclude=node_modules --exclude=.lock --exclude=.access-lock -C "$root" -cf "$backup/pos.tar" .
 (cd "$backup";sha256sum pos.tar > SHA256SUMS;sha256sum -c SHA256SUMS)
+if [[ -f "$stage/driver.new" ]];then
+ cp -p "$driver" "$backup/printer_dynamic.previous"
+ cp -p "$driver" "$stage/driver.old"
+ install -m 700 "$stage/driver.new" "$driver.new";mv -T "$driver.new" "$driver";driver_changed=1
+fi
 echo "Respaldo privado verificado: $backup"
 for f in "$stage/new/"*; do
  file="${f##*/}"

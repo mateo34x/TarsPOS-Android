@@ -83,7 +83,7 @@ function printJournal(){
   catch(e){if(e.code==='ENOENT')return {paused:false,events:[]};return {paused:true,events:[{at:Date.now(),message:'Registro USB ilegible; impresión suspendida'}]};}
 }
 function record(j,message,paused=j.paused){
-  j.paused=paused;j.events=[...j.events,{at:Date.now(),message}].slice(-120);
+  j.paused=paused;j.events=[...j.events,{at:Date.now(),message}].slice(-240);
   require('./recovery-store').atomic(journal,JSON.stringify(j));
 }
 let queue=Promise.resolve(),pending=0;
@@ -110,6 +110,12 @@ function printer(bytes,meta={}){
     if(recent.length)await new Promise(r=>setTimeout(r,Math.max(0,1000-(Date.now()-recent.at(-1).at))));
     const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex').slice(0,12);
     const resume=j.paused&&kind==='test';
+    const signature=' '+kind+tag+' · '+bytes.length+' B · '+hash+' · envío iniciado';
+    // Suppress identical automatic dispatches within a minute, including after a restart.
+    if(kind==='order'&&tag&&j.events.some(e=>typeof e.message==='string'&&e.message.endsWith(signature)&&Date.now()-e.at<60000)){
+      record(j,'USB '+job+' '+kind+tag+' · duplicado automático bloqueado');
+      throw Error('Envío duplicado bloqueado; revisa el papel antes de solicitar copia');
+    }
     record(j,'USB '+job+' '+kind+tag+' · '+bytes.length+' B · '+hash+' · envío iniciado',true);
     try{
       await transfer(bytes,resume);
