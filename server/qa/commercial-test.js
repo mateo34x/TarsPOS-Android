@@ -1170,3 +1170,12 @@ test('mixed WhatsApp draft, bank approval, explicit cash collection and reports'
  assert.equal((await req('action',{...finish,cashConfirmed:true})).status,200);
  snap=await(await req('dashboard')).json();assert.equal(snap.orders[0].amountReceived,22000);assert.equal(snap.orders[0].cashPending,0);
 });
+
+require('node:test').test('Logo térmico: valida dimensiones, raster y marca debajo',()=>{
+ const assert=require('node:assert/strict'),{thermalLogo}=require('../commercial/business-settings');
+ const logoRaster={width:8,height:2,data:Buffer.from([0x80,0x01]).toString('base64')};
+ const bytes=thermalLogo(logoRaster);assert.deepEqual([...bytes],[29,118,48,0,1,0,2,0,128,1]);
+ assert.throws(()=>thermalLogo({...logoRaster,width:384}));assert.throws(()=>thermalLogo({...logoRaster,data:'AA=='}));
+ const {receipt}=require('../commercial/commercial');const ticket=receipt({id:'1',source:'pos',items:[],createdAt:Date.now(),payment:'cash',cash:0},false,false,{name:'Mi negocio',logo:'configured',logoRaster});
+ assert.ok(ticket.indexOf(bytes)>=0);assert.ok(ticket.indexOf(Buffer.from('Mi negocio'))>ticket.indexOf(bytes));
+});

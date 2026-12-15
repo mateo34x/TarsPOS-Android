@@ -189,7 +189,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
  async function handle(socket,draft,text,content,messageId,originalMessage){
    const p=phrase(text);
    if((draft.messages||[]).some(m=>m.id===messageId))return true;
-   inboxLog(draft,'in',text||'[Archivo multimedia]',messageId);
+   inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
    save();
    if((draft.editReturn||draft.stage==='editing_details')&&cancelsEdit(text)){
      await leaveEdit(socket,draft);return true;

@@ -52,12 +52,22 @@ async function routeQuote(d,destination,now=Date.now(),fetcher=fetch){
  }catch{return null;}
 }
 
+// Compact, validated monochrome raster (ESC/POS GS v 0). Never accept arbitrary printer commands.
+function thermalLogo(value){
+ if(value===null||value===undefined)return null;
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='data,height,width'||
+   !Number.isInteger(value.width)||value.width<8||value.width>320||value.width%8||
+   !Number.isInteger(value.height)||value.height<1||value.height>192||typeof value.data!=='string'||value.data.length>10240)throw Error('Logotipo térmico inválido');
+ const data=Buffer.from(value.data,'base64'),w=value.width/8,h=value.height;
+ if(data.length!==w*h||data.toString('base64')!==value.data)throw Error('Logotipo térmico inválido');
+ return Buffer.concat([Buffer.from([0x1d,0x76,0x30,0,w&255,w>>8,h&255,h>>8]),data]);
+}
 function openBusiness(dir,legacyMode){
  const source=path.join(dir,'..','business.json');
  const file=path.join(dir,'business-settings.json');
  const base=JSON.parse(fs.readFileSync(source,'utf8'));
  const previous=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
- const initial={name:base.name,address:base.address,phone:base.phone,whatsapp:base.phone,logo:null,hours:'',pickup:true,delivery:true};
+ const initial={name:base.name,address:base.address,phone:base.phone,whatsapp:base.phone,logo:null,logoRaster:null,hours:'',pickup:true,delivery:true};
  let profile={...initial,...previous.profile};
  let revision=previous.revision??0;
  let savedRates=previous.rates;
@@ -84,6 +94,8 @@ function openBusiness(dir,legacyMode){
      ![next.phone,next.whatsapp].every(s=>typeof s==='string'&&/^(?:\d{8,15})?$/.test(s))||
      typeof next.pickup!=='boolean'||typeof next.delivery!=='boolean'||(!next.pickup&&!next.delivery))throw Error('Revisa nombre, teléfonos y modalidades');
   if(next.logo!==null)decodeImage(next.logo);
+  if(next.logo===null||(Object.hasOwn(fields,'logo')&&fields.logo!==profile.logo&&!Object.hasOwn(fields,'logoRaster')))next.logoRaster=null;
+  if(next.logoRaster!==null)thermalLogo(next.logoRaster);
   persist(next,savedRates);
   return viewProfile();
  }
@@ -100,4 +112,4 @@ function openBusiness(dir,legacyMode){
  return {profile:()=>profile,viewProfile,updateProfile,rates,viewRates,updateRates};
 }
 
-module.exports={openBusiness,currencyQuote,routeQuote,coordinates};
+module.exports={openBusiness,currencyQuote,routeQuote,coordinates,thermalLogo};
