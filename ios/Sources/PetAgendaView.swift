@@ -39,6 +39,7 @@ struct PetAgendaView: View {
     @State private var rebookReason=""
     @State private var rebookBusy=false
     @State private var rebookOriginal=""
+    @State private var originalHour=""
     @State private var rebookError=""
     @State private var showRebook=false
     @State private var showManagement=false
@@ -143,7 +144,7 @@ struct PetAgendaView: View {
         NavigationStack{Form{
             DatePicker("Nueva fecha",selection:$rebookDate,displayedComponents:.date).environment(\.timeZone,zone)
             Button("Consultar horarios"){Task{await fetchRebookSlots()}}.disabled(rebookBusy)
-            if !rebookSlots.isEmpty{Picker("Horario",selection:$rebookHour){ForEach(rebookSlots,id:\.self){Text($0).tag($0)}}}
+            if !rebookSlots.isEmpty{Picker("Horario",selection:$rebookHour){Text("Seleccionar horario").tag("");ForEach(rebookSlots,id:\.self){Text($0).tag($0)}}}
             Section("Cita actual"){Text(rebookOriginal);Text("Se conserva hasta que el cliente acepte. El nuevo horario se reserva temporalmente.").font(.caption).foregroundStyle(TarsTheme.muted)}
             Section("Motivo del cambio"){TextField("Explica al cliente por qué necesitas cambiar la cita",text:$rebookReason,axis:.vertical).lineLimit(2...5)}
             if !rebookError.isEmpty{Text(rebookError).foregroundStyle(.orange)}
@@ -191,14 +192,14 @@ struct PetAgendaView: View {
             ForEach(["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"],id:\.self){Text($0).font(.caption2).foregroundStyle(TarsTheme.muted)}
             ForEach(0..<(first+monthDays.count),id:\.self){i in
                 if i<first{Color.clear.frame(height:52)}
-                else{let item=monthDays[i-first];Button{date=item;filter="all";expandedID=nil}label:{VStack(spacing:3){Text(dateText(item,"d")).font(.subheadline.bold());badge(item)}.frame(maxWidth:.infinity,minHeight:52).background(calendar.isDate(item,inSameDayAs:date) ? TarsTheme.accent.opacity(0.25):TarsTheme.bg,in:RoundedRectangle(cornerRadius:8))}.buttonStyle(.plain)}
+                else{let item=monthDays[i-first];Button{date=item;filter="all";expandedID=nil}label:{VStack(spacing:3){Text(dateText(item,"d")).font(.subheadline.weight(.semibold)).monospacedDigit().frame(maxWidth:.infinity,alignment:.center);badge(item)}.frame(maxWidth:.infinity,minHeight:52,alignment:.center).background(calendar.isDate(item,inSameDayAs:date) ? TarsTheme.accent.opacity(0.20):TarsTheme.surface,in:RoundedRectangle(cornerRadius:11)).overlay{RoundedRectangle(cornerRadius:11).strokeBorder(calendar.isDate(item,inSameDayAs:date) ? TarsTheme.accent:Color.white.opacity(0.055))}}.buttonStyle(.plain)}
             }
         }.padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18))
     }
     private func fetchRebookSlots()async{
         guard !rebookBusy else{return};rebookBusy=true;defer{rebookBusy=false}
         let selected=dateText(rebookDate,"yyyy-MM-dd"),id=rebookID
-        do{let r=try await pos.request("pet-agenda",["action":"rescheduleSlots","id":id,"date":selected]);guard selected==dateText(rebookDate,"yyyy-MM-dd"),id==rebookID else{return};rebookSlots=r["slots"] as? [String] ?? [];rebookHour=rebookSlots.first ?? "";rebookStart=r.num("expectedStart");rebookError=rebookSlots.isEmpty ? "No hay cupos. Elige otra fecha.":""}catch{rebookError=error.localizedDescription}
+        do{let r=try await pos.request("pet-agenda",["action":"rescheduleSlots","id":id,"date":selected]);guard selected==dateText(rebookDate,"yyyy-MM-dd"),id==rebookID else{return};guard r.num("availabilityVersion")==2 else{rebookSlots=[];rebookHour="";rebookError="Actualiza el servidor PET para validar los horarios correctamente.";return};rebookSlots=(r["slots"] as? [String] ?? []).filter{$0 != originalHour && $0 != r.str("originalHour")};rebookHour="";rebookStart=r.num("expectedStart");rebookError=rebookSlots.isEmpty ? "No hay cupos. Elige otra fecha.":""}catch{rebookError=error.localizedDescription}
     }
     private func proposeRebook()async{
         guard !rebookBusy,!rebookHour.isEmpty else{return};rebookBusy=true;defer{rebookBusy=false}
@@ -211,7 +212,13 @@ struct PetAgendaView: View {
         }.buttonStyle(.plain)
     }
     private func statusColor(_ a:JSON)->Color{
-        switch a.str("status"){case "completed":return TarsTheme.mint;case "in_service":return TarsTheme.accent;case "review","quoted":return Color(red:0.90,green:0.80,blue:0.62);case "cancelled","expired":return Color(red:0.85,green:0.65,blue:0.65);default:return TarsTheme.muted}
+        switch a.str("status"){case "confirmed","completed":return TarsTheme.mint;case "in_service":return Color(red:0.61,green:0.79,blue:1);case "review":return Color(red:1,green:0.81,blue:0.53);case "quoted":return TarsTheme.accent;case "cancelled":return Color(red:0.95,green:0.65,blue:0.71);default:return TarsTheme.muted}
+    }
+    private func stateChip(_ a:JSON)->some View{
+        let state=a.str("status"),color=statusColor(a)
+        let icon=state=="confirmed" || state=="completed" ? "checkmark.circle":state=="cancelled" ? "xmark.circle":state=="quoted" ? "paperplane":state=="review" ? "exclamationmark.circle":"clock"
+        let label=state=="completed" ? "Lista para recoger":state=="in_service" ? "En servicio":a.str("label")
+        return Label(label,systemImage:icon).font(.caption.weight(.semibold)).foregroundStyle(color).padding(.horizontal,9).padding(.vertical,5).background(color.opacity(0.12),in:Capsule()).overlay{Capsule().strokeBorder(color.opacity(0.28))}.fixedSize(horizontal:false,vertical:true)
     }
     private func clock(_ value:String)->(String,String){
         let parts=value.split(separator:":");guard parts.count==2,let h=Int(parts[0]),(0...23).contains(h) else{return(value,"")}
@@ -232,7 +239,7 @@ struct PetAgendaView: View {
                         Text(a.str("pet")).font(.system(size:19,weight:.bold)).foregroundStyle(.white).lineLimit(1)
                         Text([breed,a.str("owner")].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:13)).foregroundStyle(TarsTheme.muted).lineLimit(2)
                         if filter=="upcoming" || filter=="requests" || filter=="in_service"{Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.accent)}
-                        Text(a.str("status")=="completed" ? "Lista para recoger":a.str("status")=="in_service" ? "En servicio":a.str("label")).font(.system(size:13,weight:.semibold)).foregroundStyle(statusColor(a)).lineLimit(2)
+                        stateChip(a)
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     Image(systemName:opened ? "chevron.down":"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(TarsTheme.muted).frame(width:20)
                 }.contentShape(Rectangle())
@@ -241,21 +248,25 @@ struct PetAgendaView: View {
         }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))
     }
     private func actionButton(_ title:String,_ icon:String,primary:Bool=false,danger:Bool=false,action:@escaping ()->Void)->some View{
-        Button(action:action){HStack(spacing:10){Image(systemName:icon).frame(width:23);Text(title).font(.subheadline.weight(.semibold));Spacer();Image(systemName:"chevron.right").font(.caption2)}.padding(.horizontal,13).frame(minHeight:46).foregroundStyle(primary ? TarsTheme.ink:danger ? Color.red:TarsTheme.accent).background(primary ? TarsTheme.accent:danger ? Color.red.opacity(0.09):TarsTheme.bg,in:RoundedRectangle(cornerRadius:12))}.buttonStyle(.plain)
+        let tint=primary ? TarsTheme.mint:danger ? Color(red:0.95,green:0.65,blue:0.71):TarsTheme.accent
+        return Button(action:action){Label(title,systemImage:icon).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center).padding(.horizontal,10).frame(maxWidth:.infinity,minHeight:44).foregroundStyle(tint).background(tint.opacity(0.12),in:Capsule()).overlay{Capsule().strokeBorder(tint.opacity(0.28))}}.buttonStyle(.plain)
+    }
+    private func rebookButton(_ a:JSON)->some View{
+        actionButton("Reagendar","calendar.badge.clock"){rebookID=a.str("id");rebookDate=Date(timeIntervalSince1970:Double(a.num("start"))/1000);rebookOriginal=a.str("date")+" · "+a.str("hour");originalHour=a.str("hour");rebookSlots=[];rebookHour="";rebookReason="";rebookError="";showRebook=true}
     }
     private func appointment(_ a:JSON)->some View{
         VStack(alignment:.leading,spacing:9){
-                HStack{Text(a.str("hour")+" – "+a.str("endHour")).font(.subheadline.bold());Spacer();TagPill(text:a.str("label"),color:a.str("status")=="confirmed" ? TarsTheme.mint:TarsTheme.accent)}
+                HStack{Text(a.str("hour")+" – "+a.str("endHour")).font(.subheadline.bold());Spacer();stateChip(a)}
                 Text(a.str("pet")+" · "+a.str("service")).font(.title3.bold())
                 Text(a.str("owner")+" · +"+a.str("phone")).font(.subheadline).foregroundStyle(TarsTheme.muted)
                 Text("Tamaño: "+a.str("size"));Text("Observaciones: "+a.str("observations"))
                 Text(a["price"] is NSNull ? "Precio pendiente":(a.flag("priceFinal") || a.str("status")=="completed" ? "Precio final: $":"Valor estimado: $")+String(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
-                ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}
-                if a.flag("hasPhoto"){actionButton("Ver foto","photo"){Task{await loadPhoto(a.str("id"))}}}
-                if a.str("status")=="review"{Button("Valorar y cotizar"){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
+                if !a.rows("notifications").isEmpty{DisclosureGroup("Historial de avisos · "+String(a.rows("notifications").count)){ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}}.font(.caption)}
+                HStack(spacing:8){if a.flag("hasPhoto"){actionButton("Ver foto","photo"){Task{await loadPhoto(a.str("id"))}}};if a.str("status")=="confirmed"{rebookButton(a)}}
+                if a.str("status")=="review"{actionButton("Valorar y cotizar","checkmark.circle",primary:true){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
                 if !a.obj("rebookProposal").isEmpty{let p=a.obj("rebookProposal");VStack(alignment:.leading,spacing:4){Label("Esperando respuesta del cliente",systemImage:"clock").foregroundStyle(.orange);Text(p.str("date")+" · "+p.str("hour"));Text(p.str("reason")).foregroundStyle(TarsTheme.muted)}.font(.caption).padding(10).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:10))}
-                if a.str("status")=="confirmed"{actionButton("Reagendar cita","calendar.badge.clock"){rebookID=a.str("id");rebookDate=Date(timeIntervalSince1970:Double(a.num("start"))/1000);rebookOriginal=a.str("date")+" · "+a.str("hour");rebookSlots=[];rebookHour="";rebookReason="";rebookError="";showRebook=true}}
-                if ["confirmed","in_service"].contains(a.str("status")){actionButton("Confirmar / ajustar precio final","dollarsign.circle"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
+
+                if ["confirmed","in_service"].contains(a.str("status")){actionButton("Ajustar precio final","dollarsign.circle"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
                 if a.str("status")=="confirmed"{actionButton("Iniciar servicio","play.circle.fill",primary:true){ask(["action":"state","id":a.str("id"),"status":"in_service"])}}
                 if a.str("status")=="in_service"{actionButton("Marcar lista para recoger","checkmark.circle.fill",primary:true){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
                 if a.str("status")=="completed"{
