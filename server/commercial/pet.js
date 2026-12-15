@@ -186,7 +186,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(a.rebookProposal&&a.rebookProposal.start===start&&a.rebookProposal.reason===reason)return {message:'Propuesta ya enviada o pendiente de envío',appointment:publicRow(a)};
    const id=crypto.randomBytes(4).toString('hex').toUpperCase(),expiresAt=Math.min(now()+DAY,a.start,start);
    write(()=>{a.rebookProposal={id,fromStart:a.start,date:body.date,start,hour:body.hour,reason,expiresAt,created:now()};a.updated=now();
-    queue(a,'rebook-proposal:'+id,'🐾 Hola, necesitamos proponerte un cambio para la cita de '+a.pet+'.\nMotivo: '+reason+'\nCita actual: '+a.date+' '+clock(a.start)+'\nPropuesta: '+body.date+' '+body.hour+'\nTu reserva original sigue vigente. Responde ACEPTAR CAMBIO '+id+' para confirmar, RECHAZAR CAMBIO '+id+' para conservarla o REAGENDAR '+a.id+' para elegir otra fecha.');
+    queue(a,'rebook-proposal:'+id,'🐾 Hola, necesitamos proponerte un cambio para la cita de '+a.pet+'.\nMotivo: '+reason+'\nCita actual: '+a.date+' '+clock(a.start)+'\nPropuesta: '+body.date+' '+body.hour+'\nTu reserva original sigue vigente. Responde ACEPTAR CAMBIO '+id+' para confirmar, RECHAZAR CAMBIO '+id+' para conservarla o CAMBIAR FECHA '+id+' para elegir otra fecha.');
    });return {message:'Propuesta registrada; esperando respuesta del cliente por WhatsApp',appointment:publicRow(a)};
   }
   if(body.action==='reschedule'){
@@ -247,7 +247,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   // Mark before sending: duplicate delivery cannot create duplicate appointments.
   if(mid)write(()=>{db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];});
   let reply='';
-  const proposalReply=upper.match(/^(ACEPTAR|RECHAZAR|CAMBIAR)\s+CAMBIO(?:\s+([A-F0-9]{8}))?$/);
+  const proposalReply=upper.replace(/^CAMBIAR FECHA\b/,'CAMBIAR CAMBIO').match(/^(ACEPTAR|RECHAZAR|CAMBIAR)\s+CAMBIO(?:\s+([A-F0-9]{8}))?$/);
    if(proposalReply){
     const candidates=Object.values(db.appointments).filter(a=>a.jid===jid&&a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.expiresAt>now()&&(!proposalReply[2]||a.rebookProposal.id===proposalReply[2]));
     if(candidates.length!==1){await send(sock,jid,candidates.length?'Indica el código de la propuesta que deseas responder.':'No hay una propuesta de cambio vigente. Escribe MIS CITAS o REAGENDAR.');return true;}
@@ -363,10 +363,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    expire();const at=now(),day=today(at);
    // Schedule at configured local time one calendar day before. Do not send after start/cancellation.
    for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.date===shift(day,1)&&at>=instant(day,db.settings.reminder)&&a.start>at&&!db.outbox[a.id+':reminder']){
-    write(()=>queue(a,'reminder','🐾 Recordatorio TARS Pet: mañana '+a.date+' a las '+clock(a.start)+' tienes la cita '+a.id+' de '+a.pet+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
+    write(()=>queue(a,'reminder','🐾 Recordatorio TARS Pet: mañana '+a.date+' a las '+clock(a.start)+' tienes la cita '+a.id+' de '+a.pet+'. Si necesitas otro horario, responde REAGENDAR '+a.id+'. Para cancelar: CANCELAR '+a.id+'.'));
    }
    for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.start>at&&a.start-at<=120*MIN&&!db.outbox[a.id+':reminder2h']){
-    write(()=>queue(a,'reminder2h','🐾 Recordatorio TARS Pet: tu cita '+a.id+' de '+a.pet+' es hoy a las '+clock(a.start)+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
+    write(()=>queue(a,'reminder2h','🐾 Recordatorio TARS Pet: tu cita '+a.id+' de '+a.pet+' es hoy a las '+clock(a.start)+'. Si necesitas otro horario, responde REAGENDAR '+a.id+'. Para cancelar: CANCELAR '+a.id+'.'));
    }
    for(const o of Object.values(db.outbox)){
     if(o.state==='sending'){write(()=>{o.state='uncertain';});continue;}
