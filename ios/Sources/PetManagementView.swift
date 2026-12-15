@@ -67,7 +67,14 @@ struct PetManagementView: View {
             .navigationTitle(cashier ? "Caja":"Clientes")
             .toolbar {ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
                 ToolbarItem(placement:.primaryAction){Button("Actualizar"){Task{await load()}}.disabled(busy)}}
-            .task {await load()}
+            .task(id:pos.configurationID.uuidString+"-"+pos.mode+"-\(pos.connected)"){
+                guard pos.connected else{return}
+                await load()
+                while cashier && !Task.isCancelled{
+                    do{try await Task.sleep(nanoseconds:8_000_000_000)}catch{return}
+                    await load(silent:true)
+                }
+            }
             .task(id:pickedProof){guard let item=pickedProof else{return};if let raw=try? await item.loadTransferable(type:Data.self),!Task.isCancelled{captureProof(raw)}}
             .onChange(of:total){_ in bankVerified=false;proof=nil;pickedProof=nil}
             .sheet(isPresented:$showCamera){PetProofCamera{raw in showCamera=false;if let raw{captureProof(raw)}}}
@@ -226,9 +233,10 @@ struct PetManagementView: View {
     private func loadProof(_ id:String)async{
         do{let result=try await pos.request("pet-agenda",["action":"saleProof","saleId":id]);guard let bytes=Data(base64Encoded:result.str("image")),let image=UIImage(data:bytes) else{throw APIError(message:"Comprobante inválido")};viewingProof=image;showProof=true}catch{self.error=error.localizedDescription}
     }
-    private func load()async{
+    private func load(silent:Bool=false)async{
         guard !busy,!fetching else{return};fetching=true;defer{fetching=false}
-        do {let value=try await pos.request("pet-agenda",["action":"management","query":query]);if !NSDictionary(dictionary:data).isEqual(to:value){data=value};error=""} catch {self.error=error.localizedDescription}
+        let context=pos.configurationID,mode=pos.mode,search=query
+        do {let value=try await pos.request("pet-agenda",["action":"management","query":search,"revision":data.str("revision")]);guard !Task.isCancelled,context==pos.configurationID,mode==pos.mode,search==query else{return};if !value.flag("unchanged") && !NSDictionary(dictionary:data).isEqual(to:value){data=value};if !silent{error=""}}catch{if !Task.isCancelled && !silent{self.error=error.localizedDescription}}
     }
     private func getHistory(_ p:JSON)async{
         guard !busy else{return};busy=true;defer{busy=false}
