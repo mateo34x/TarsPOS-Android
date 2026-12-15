@@ -17,6 +17,7 @@ jobs:
         run: |
           bash -n app/src/main/assets/local-wifi-setup.sh
           bash -n server/installer/install.sh
+          node --test server/qa/installer-resume-test.cjs
           bash -n server/installer/setup-all.sh
           bash -n server/installer/central-enroll.sh
           bash -n server/installer/setup-remote.sh
