@@ -15,6 +15,7 @@ jobs:
       - run: |
           node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
           node --test pet/remote-gate-test.mjs
+          node --test server/qa/installer-resume-test.cjs
           bash -n pet/install.sh
           bash -n pet/prepare-printer.sh
           bash -n pet/upgrade-runtime.sh
