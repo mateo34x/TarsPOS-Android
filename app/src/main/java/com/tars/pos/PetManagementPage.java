@@ -68,7 +68,7 @@ final class PetManagementPage extends InstallerPage {
     private JSONArray rows(JSONObject o,String k){JSONArray a=o==null?null:o.optJSONArray(k);return a==null?new JSONArray():a;}
     private String cop(long v){return "$ "+String.format(new Locale("es","CO"),"%,d",v);}
     private String date(long v){if(v<=0)return "Sin visita registrada";SimpleDateFormat f=new SimpleDateFormat("dd/MM/yyyy",new Locale("es","CO"));f.setTimeZone(TimeZone.getTimeZone("America/Bogota"));return f.format(new Date(v));}
-    void load(){call("pet-agenda",activity.obj("action","management","query",val(query)),v->{if(v!=null){if(snapshot==null||!MainActivity.sameJson(snapshot,v,false)){snapshot=v;render();}}});}
+    void load(){call("pet-agenda",activity.obj("action","management","query",val(query),"revision",snapshot==null?"":snapshot.optString("revision")),v->{if(v!=null&&!v.optBoolean("unchanged")){if(snapshot==null||!MainActivity.sameJson(snapshot,v,false)){snapshot=v;render();}}});}
     private void mutate(JSONObject payload){call("pet-agenda",payload,v->{if(v!=null){Toast.makeText(activity,v.optString("message"),Toast.LENGTH_SHORT).show();load();}});}
     private void render(){
         results.removeAllViews();
