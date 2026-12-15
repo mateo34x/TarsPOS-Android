@@ -12,6 +12,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix server && npm test --prefix server && node --test server/qa/mixed-payment-test.js
+      - run: node --test server/commercial/usb-printer-test.cjs
       - name: Verify fresh installer
         run: |
           bash -n app/src/main/assets/local-wifi-setup.sh

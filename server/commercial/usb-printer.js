@@ -59,10 +59,15 @@ function startUsbMonitor(shouldPrompt=()=>true){
   }
   void tick();setInterval(()=>void tick(),3000).unref();
 }
-async function transfer(bytes) {
+async function transfer(bytes,clearStale=false) {
   const device = await usbDevice(3000);
   const home = path.join(process.env.HOME, 'TarsPOS');
   const target = path.join(home, 'receipt.bin');
+  if(clearStale && fs.existsSync(target)){
+    const stat=fs.lstatSync(target);
+    if(!stat.isFile()||Date.now()-stat.mtimeMs<30000)throw Error('Archivo USB pendiente; comprueba la impresora');
+    fs.unlinkSync(target);
+  }
   fs.writeFileSync(target, bytes, {mode:0o600,flag:'wx'});
   try {
     const r = await exec('termux-usb', ['-e', path.join(home,'printer_dynamic'), device], {timeout:25000});
@@ -100,10 +105,14 @@ function printer(bytes,meta={}){
       const last=j.events.filter(e=>typeof e.message==='string'&&/· (envío iniciado|no confirmado)$/.test(e.message)).at(-1);
       if(last&&Date.now()-last.at<30000)throw Error('Espera 30 segundos y revisa físicamente la impresora');
     }
+    const recent=j.events.filter(e=>typeof e.message==='string'&&e.message.endsWith('· envío iniciado')&&Date.now()-e.at<30000);
+    if(kind!=='test'&&recent.length>=8){record(j,'USB '+job+' · límite de frecuencia; cola suspendida',true);throw Error('Límite de seguridad USB; comprueba la impresora');}
+    if(recent.length)await new Promise(r=>setTimeout(r,Math.max(0,1000-(Date.now()-recent.at(-1).at))));
     const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex').slice(0,12);
+    const resume=j.paused&&kind==='test';
     record(j,'USB '+job+' '+kind+tag+' · '+bytes.length+' B · '+hash+' · envío iniciado',true);
     try{
-      await transfer(bytes);
+      await transfer(bytes,resume);
       record(j,'USB '+job+' '+kind+tag+' · enviado al USB (papel no verificado)',false);
     }catch{
       record(j,'USB '+job+' '+kind+tag+' · no confirmado',true);
