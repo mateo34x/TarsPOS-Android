@@ -213,3 +213,28 @@ test('PET transfer evidence is private, durable, required by new cash clients an
   assert.ok(!JSON.stringify(a({action:'management'})).includes(proof));assert.equal(a({action:'management'}).current.total,25000);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET rebooking 0.0.14 excludes original clock and all occupied intervals including proposals',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-blocked-slots-'));const at=instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net';
+ try{
+  createPet({dir,now:()=>at});const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));db.settings.enabled=true;
+  const row=(id,date,hour,status)=>({id,jid,date,start:instant(date,hour),end:instant(date,hour)+90*60000,minutes:90,status,price:50000,owner:'Ana',pet:'Molly',service:'Baño',created:at,updated:at,expiresAt:instant(date,hour)});
+  const id='PET-AAAAAAAA',other='PET-BBBBBBBB';
+  db.appointments[id]=row(id,'2026-12-16','12:00','confirmed');
+  db.appointments[other]=row(other,'2026-12-16','09:00','confirmed');
+  db.appointments['PET-CCCCCCCC']=row('PET-CCCCCCCC','2026-12-16','15:00','in_service');
+  db.appointments['PET-DDDDDDDD']=row('PET-DDDDDDDD','2026-12-17','09:00','confirmed');
+  fs.writeFileSync(file,JSON.stringify(db));
+  const p=createPet({dir,now:()=>at}),get=date=>p.admin({action:'rescheduleSlots',id,date});
+  const s=get('2026-12-16');assert.equal(s.availabilityVersion,2);assert.equal(s.originalHour,'12:00');
+  for(const h of ['09:00','09:30','10:00','11:00','11:30','12:00','12:30','13:00','14:00','14:30','15:00','15:30','16:00'])assert.ok(!s.slots.includes(h),'Unexpected '+h);
+  assert.ok(s.slots.includes('10:30'));assert.ok(s.slots.includes('13:30'));
+  assert.ok(!get('2026-12-17').slots.includes('12:00'));
+  const args={action:'proposeReschedule',id,date:'2026-12-16',expectedStart:s.expectedStart,reason:'Prueba'};
+  assert.throws(()=>p.admin({...args,hour:'12:00'}));assert.throws(()=>p.admin({...args,hour:'11:30'}));assert.throws(()=>p.admin({...args,hour:'09:30'}));
+  const b=p.admin({action:'rescheduleSlots',id:'PET-DDDDDDDD',date:'2026-12-17'});
+  p.admin({action:'proposeReschedule',id:'PET-DDDDDDDD',date:'2026-12-17',hour:'14:00',expectedStart:b.expectedStart,reason:'Prueba'});
+  for(const h of ['13:00','13:30','14:00','14:30','15:00'])assert.ok(!get('2026-12-17').slots.includes(h),'Pending proposal overlaps '+h);
+  assert.equal(p.list('2026-12-16').appointments.find(x=>x.id===id).hour,'12:00');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
