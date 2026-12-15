@@ -19,7 +19,9 @@ import java.util.*;
 
 final class PetAgendaPage extends InstallerPage {
     static final int BG=0xff101014, CARD=0xff1f1e28, LAVENDER=0xffc9baf5, MUTED=0xffb5b3bf, INK=0xfffafafa, MINT=0xffa8ddc0, EDGE=0xff3c3849;
-    private final LinearLayout rows, days;
+    private final LinearLayout rows, days, fullCalendar;
+    private boolean monthExpanded=false;
+    private JSONObject dayCounts=new JSONObject();
     private final HorizontalScrollView dayScroll;
     private final TextView monthLabel, title, filterLabel, totalLabel, processLabel, readyLabel, requestLabel;
     private String date=day(new Date()), filter="confirmed", openId="";
@@ -52,6 +54,8 @@ final class PetAgendaPage extends InstallerPage {
         header.addView(monthLabel,new LinearLayout.LayoutParams(0,d(44),1));header.addView(next,new LinearLayout.LayoutParams(d(44),d(44)));calendar.addView(header);
         dayScroll=new HorizontalScrollView(activity);dayScroll.setHorizontalScrollBarEnabled(false);dayScroll.setClipToPadding(false);
         days=new LinearLayout(activity);days.setPadding(0,d(8),0,0);dayScroll.addView(days);calendar.addView(dayScroll);
+        activity.button(calendar,"Ver calendario completo",()->{monthExpanded=!monthExpanded;renderCalendar(false);});
+        fullCalendar=activity.vertical();calendar.addView(fullCalendar);
         LinearLayout metrics=new LinearLayout(activity);metrics.setBaselineAligned(false);
         totalLabel=metric(metrics,"Confirmadas","upcoming",0);processLabel=metric(metrics,"En proceso","in_service",8);readyLabel=metric(metrics,"Listos","completed",8);add(body,metrics,0,10);
         add(body,label("Confirmadas y en proceso · todas las fechas. Toca una tarjeta para verlas.",12,MUTED,false),0,10);
@@ -80,7 +84,7 @@ final class PetAgendaPage extends InstallerPage {
     private static String capitalize(String x){return x.isEmpty()?x:x.substring(0,1).toUpperCase(ES)+x.substring(1);}
     private void pickDate(){Calendar c=calendar();new DatePickerDialog(activity,(v,y,m,dd)->select(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,dd),true),c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DAY_OF_MONTH)).show();}
     private void moveMonth(int step){Calendar c=calendar();c.set(Calendar.DAY_OF_MONTH,1);c.add(Calendar.MONTH,step);select(day(c.getTime()),true);}
-    private void select(String next,boolean scrollTo){if(date.equals(next)){if(scrollTo)renderCalendar(true);return;}date=next;filter="confirmed";latest=null;openId="";rows.removeAllViews();photoViews.clear();status.setText("Consultando agenda…");updateMetrics();updateHeader();renderCalendar(scrollTo);load();}
+    private void select(String next,boolean scrollTo){if(date.equals(next)){if(scrollTo)renderCalendar(true);return;}date=next;filter="all";if(!next.substring(0,7).equals(dayCounts.optString("_month")))dayCounts=new JSONObject();latest=null;openId="";rows.removeAllViews();photoViews.clear();status.setText("Consultando agenda…");updateMetrics();updateHeader();renderCalendar(scrollTo);load();}
     private void renderCalendar(boolean scrollTo){
         int previousScroll=dayScroll.getScrollX();days.removeAllViews();Calendar c=calendar();
         monthLabel.setText(capitalize(format(c.getTime(),"MMMM yyyy",ES)));
@@ -92,10 +96,24 @@ final class PetAgendaPage extends InstallerPage {
             TextView week=label(weekdays[c.get(Calendar.DAY_OF_WEEK)-1],13,selected?LAVENDER:MUTED,false);week.setGravity(Gravity.CENTER);week.setSingleLine(true);
             TextView number=label(String.valueOf(i),21,selected?LAVENDER:INK,true);number.setGravity(Gravity.CENTER);number.setSingleLine(true);
             cell.addView(week);LinearLayout.LayoutParams n=new LinearLayout.LayoutParams(-1,-2);n.topMargin=d(5);cell.addView(number,n);
+            int booked=dayCounts.optInt(key);if(booked>0){TextView badge=label(String.valueOf(booked),11,BG,true);badge.setGravity(Gravity.CENTER);badge.setBackground(activity.bg(LAVENDER,10));cell.addView(badge,new LinearLayout.LayoutParams(d(24),d(20)));}
             cell.setContentDescription(format(c.getTime(),"EEEE d MMMM yyyy",ES)+(selected?", seleccionado":"")+(today.equals(key)?", hoy":""));cell.setSelected(selected);cell.setOnClickListener(v->select(key,false));
-            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(d(61),d(70));p.rightMargin=d(8);days.addView(cell,p);if(selected)chosen=cell;
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(d(61),d(90));p.rightMargin=d(8);days.addView(cell,p);if(selected)chosen=cell;
         }
+        renderFullCalendar();
         final View target=chosen;dayScroll.post(()->{if(scrollTo&&target!=null)dayScroll.scrollTo(Math.max(0,target.getLeft()-(dayScroll.getWidth()-target.getWidth())/2),0);else dayScroll.scrollTo(previousScroll,0);});
+    }
+    private void renderFullCalendar(){
+        fullCalendar.removeAllViews();fullCalendar.setVisibility(monthExpanded?View.VISIBLE:View.GONE);if(!monthExpanded)return;
+        LinearLayout header=new LinearLayout(activity);for(String name:new String[]{"Dom","Lun","Mar","Mié","Jue","Vie","Sáb"}){TextView t=label(name,11,MUTED,true);t.setGravity(Gravity.CENTER);header.addView(t,new LinearLayout.LayoutParams(0,d(25),1));}fullCalendar.addView(header);
+        Calendar c=calendar();c.set(Calendar.DAY_OF_MONTH,1);int offset=c.get(Calendar.DAY_OF_WEEK)-1,count=c.getActualMaximum(Calendar.DAY_OF_MONTH);
+        for(int w=0;w<(offset+count+6)/7;w++){LinearLayout line=new LinearLayout(activity);
+            for(int col=0;col<7;col++){int n=w*7+col-offset+1;LinearLayout cell=activity.vertical();cell.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,d(55),1);lp.setMargins(d(2),d(2),d(2),d(2));line.addView(cell,lp);if(n<1||n>count)continue;
+                c.set(Calendar.DAY_OF_MONTH,n);String key=day(c.getTime());int booked=dayCounts.optInt(key);boolean selected=date.equals(key);cell.setBackground(outline(selected?0xff302a43:BG,selected?LAVENDER:EDGE,8));
+                TextView t=label(String.valueOf(n),15,INK,true);cell.addView(t);if(booked>0){TextView badge=label(String.valueOf(booked),11,BG,true);badge.setGravity(Gravity.CENTER);badge.setBackground(activity.bg(LAVENDER,10));cell.addView(badge,new LinearLayout.LayoutParams(d(23),d(18)));}
+                cell.setContentDescription(key+", "+booked+" citas confirmadas");cell.setOnClickListener(v->{select(key,true);setFilter("all");});
+            }fullCalendar.addView(line);
+        }
     }
     private TextView metric(LinearLayout parent,String name,String state,int left){
         LinearLayout card=activity.vertical();card.setPadding(d(13),d(14),d(10),d(13));card.setGravity(Gravity.CENTER_VERTICAL);card.setBackground(activity.bg(CARD,17));
@@ -104,7 +122,7 @@ final class PetAgendaPage extends InstallerPage {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,d(104),1);p.leftMargin=d(left);parent.addView(card,p);card.setOnClickListener(v->setFilter(state));return count;
     }
     private void setFilter(String selected){filter=selected;openId="";updateHeader();if(latest!=null)display(latest);else load();}
-    private void updateHeader(){String dayTitle=date.equals(day(new Date()))?"Citas de hoy":"Citas del "+format(calendar().getTime(),"d MMM",ES);title.setText("upcoming".equals(filter)?"Citas confirmadas · todas las fechas":"requests".equals(filter)?"Solicitudes pendientes":"in_service".equals(filter)?"En proceso":"completed".equals(filter)?"Listos del "+format(calendar().getTime(),"d MMM",ES):"all".equals(filter)?"Historial del día":dayTitle);for(int i=0;i<states.length;i++)if(states[i].equals(filter))filterLabel.setText(labels[i]+"  ▾");}
+    private void updateHeader(){String dayTitle=date.equals(day(new Date()))?"Citas de hoy":"Citas del "+format(calendar().getTime(),"d MMM",ES);title.setText("upcoming".equals(filter)?"Citas confirmadas · todas las fechas":"requests".equals(filter)?"Solicitudes pendientes":"in_service".equals(filter)?"En proceso":"completed".equals(filter)?"Listos del "+format(calendar().getTime(),"d MMM",ES):"all".equals(filter)?dayTitle:dayTitle);for(int i=0;i<states.length;i++)if(states[i].equals(filter))filterLabel.setText(labels[i]+"  ▾");}
     private void updateMetrics(){JSONObject counts=latest==null?null:latest.optJSONObject("summary");totalLabel.setText(counts==null?"—":String.valueOf(counts.optInt("confirmed")));processLabel.setText(counts==null?"—":String.valueOf(counts.optInt("in_service")));readyLabel.setText(counts==null?"—":String.valueOf(counts.optInt("completed")));requestLabel.setText(counts==null?"—":String.valueOf(counts.optInt("requests")));if(latest!=null&&counts==null)status.setText("Actualiza el servidor PET para ver los totales globales y solicitudes.");}
     void start(){activity.timer.removeCallbacks(poll);activity.timer.post(poll);}
     private void tick(){if(!active())return;if(!requestInFlight())pending=false;if(activity.active)load();activity.timer.postDelayed(poll,5000);}
@@ -115,7 +133,7 @@ final class PetAgendaPage extends InstallerPage {
             pending=false;if(!date.equals(requested)){load();return;}
             if(value==null){latest=null;rows.removeAllViews();photoViews.clear();updateMetrics();return;}
             if(latest!=null&&MainActivity.sameJson(latest,value,true)){queueThumbnails();return;}
-            latest=value;display(value);
+            latest=value;JSONObject counts=value.optJSONObject("confirmedByDate");dayCounts=counts==null?new JSONObject():counts;try{dayCounts=new JSONObject(dayCounts.toString());dayCounts.put("_month",date.substring(0,7));}catch(Exception ignored){}renderCalendar(false);display(value);
         }))pending=false;
     }
     private String statusText(JSONObject a){String state=a.optString("status");return "in_service".equals(state)?"En servicio":"completed".equals(state)?"Lista para recoger":a.optString("label");}
@@ -151,6 +169,7 @@ final class PetAgendaPage extends InstallerPage {
         if(a.optBoolean("hasPhoto"))activity.button(card,"Ver foto de la mascota",()->photo(a));
         String state=a.optString("status");
         if("review".equals(state))activity.button(card,"Valorar y cotizar",()->quote(a));
+        if("confirmed".equals(state))activity.button(card,"Reagendar cita",()->rebook(a));
         if("confirmed".equals(state)||"in_service".equals(state))activity.button(card,"Confirmar / ajustar precio final",()->finalPrice(a));
         if("confirmed".equals(state))activity.button(card,"Iniciar servicio",()->confirmState(a,"in_service"));
         if("in_service".equals(state))activity.button(card,"Marcar lista para recoger",()->confirmState(a,"completed"));
@@ -182,6 +201,17 @@ final class PetAgendaPage extends InstallerPage {
     }
     private EditText field(LinearLayout panel,String label,String value,boolean numeric){
         EditText edit=new TextInputEditText(activity);edit.setSingleLine(true);edit.setText(value);if(numeric)edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);panel.addView(activity.field(label,edit));return edit;
+    }
+    private void rebook(JSONObject a){
+        Calendar c=calendar();
+        new DatePickerDialog(activity,(v,y,m,dd)->{
+            String target=String.format(Locale.US,"%04d-%02d-%02d",y,m+1,dd);
+            call("pet-agenda",activity.obj("action","rescheduleSlots","id",a.optString("id"),"date",target),result->{
+                if(result==null)return;JSONArray slots=result.optJSONArray("slots");if(slots==null||slots.length()==0){new MaterialAlertDialogBuilder(activity).setTitle("Sin cupos").setMessage("El horario anterior se conserva. Elige otra fecha.").setPositiveButton("Elegir fecha",(d,w)->rebook(a)).setNegativeButton("Cerrar",null).show();return;}
+                String[] hours=new String[slots.length()];for(int i=0;i<hours.length;i++)hours[i]=slots.optString(i);
+                new MaterialAlertDialogBuilder(activity).setTitle("Horario · "+target).setItems(hours,(d,i)->activity.confirm("Confirmar cambio","Confirma que el cliente acepta "+target+" a las "+hours[i]+". Se conserva la cita hasta guardar el cambio.",()->mutate(activity.obj("action","reschedule","id",a.optString("id"),"date",target,"hour",hours[i],"expectedStart",result.optLong("expectedStart"),"customerAgreed",true)))).show();
+            });
+        },c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DAY_OF_MONTH)).show();
     }
     private void finalPrice(JSONObject a){
         LinearLayout panel=activity.vertical();
