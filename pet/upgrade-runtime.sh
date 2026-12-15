@@ -36,9 +36,16 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for file in pet.js app-api.js usb-printer.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
+for file in pet.js pet-management.js app-api.js usb-printer.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
 cp "$repo/server/installer/"{runtime.cjs,control.cjs} "$stage/new/"
-for f in "$stage/new/"*;do node --check "$f";[[ -f "$root/${f##*/}" && ! -L "$root/${f##*/}" ]] || exit 1;cp -p "$root/${f##*/}" "$stage/old/";done
+for f in "$stage/new/"*;do
+ node --check "$f"
+ name="${f##*/}"
+ [[ ! -L "$root/$name" ]] || exit 1
+ if [[ -f "$root/$name" ]];then cp -p "$root/$name" "$stage/old/"
+ elif [[ "$name" == pet-management.js && ! -e "$root/$name" ]];then touch "$stage/management-added"
+ else exit 1;fi
+done
 was_runtime=0;was_control=0;changed=0;maintenance=0;done_ok=0
 sv status "$runtime" | grep -q '^run:' && was_runtime=1 || true
 sv status "$control" | grep -q '^run:' && was_control=1 || true
@@ -50,6 +57,7 @@ finish(){
   if [[ "$changed" == 1 ]];then
    sv -w 30 stop "$control";sv -w 30 stop "$runtime"
    for f in "$stage/old/"*;do install -m 600 "$f" "$root/${f##*/}.restore" && mv -T "$root/${f##*/}.restore" "$root/${f##*/}";done
+   if [[ -f "$stage/management-added" ]];then rm -f "$root/pet-management.js";fi
   fi
   [[ "$was_runtime" == 1 ]] && sv -w 20 start "$runtime"
   [[ "$was_control" == 1 ]] && sv -w 20 start "$control"
@@ -79,7 +87,7 @@ if [[ "$was_control" == 1 ]];then sv -w 20 start "$control";fi
 if [[ "$was_runtime" == 1 && "$was_control" == 1 ]];then
  node - "$root" <<'JS'
 const fs=require('fs'),key=fs.readFileSync(process.argv[2]+'/.setup-android-key','utf8');
-(async()=>{for(let i=0;i<30;i++){try{const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"list"}',signal:AbortSignal.timeout(2000)});if(r.ok&&(await r.json()).summary)return;}catch{}await new Promise(r=>setTimeout(r,1000));}throw Error('Agenda no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1});
+(async()=>{for(let i=0;i<30;i++){try{const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"management"}',signal:AbortSignal.timeout(2000)});if(r.ok&&Array.isArray((await r.json()).owners))return;}catch{}await new Promise(r=>setTimeout(r,1000));}throw Error('Agenda no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1});
 JS
 fi
 done_ok=1
