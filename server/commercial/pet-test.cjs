@@ -140,6 +140,20 @@ test('PET calendar: confirmed-only badges, staff reschedule conflict/stale guard
   await send('REAGENDAR');assert.match(sent.at(-1),/Cuál cita/);await send('REAGENDAR '+id);
   await send('2026-12-18');await send('09:00');await send('SI');assert.match(sent.at(-1),/Cita reagendada/);
   assert.equal(p.list('2026-12-18').appointments[0].id,id);assert.deepEqual(p.list('2026-12-18').confirmedByDate,{'2026-12-17':1,'2026-12-18':1});
+  const snap=p.admin({action:'list',date:'2026-12-18'});assert.deepEqual(p.admin({action:'list',date:'2026-12-18',revision:snap.revision}),{unchanged:true,revision:snap.revision});
+  assert.deepEqual(p.admin({action:'calendar',month:'2026-12'}).confirmedByDate,snap.confirmedByDate);
+  const same=p.admin({action:'rescheduleSlots',id,date:'2026-12-18'});assert.ok(!same.slots.includes('09:00'));
+  assert.throws(()=>p.admin({action:'proposeReschedule',id,date:'2026-12-18',hour:'09:00',expectedStart:same.expectedStart,reason:'Cambio de horario'}));
+  const req={action:'proposeReschedule',id,date:'2026-12-19',hour:'10:00',expectedStart:same.expectedStart,reason:'Mantenimiento'};
+  let proposed=p.admin(req).appointment;assert.equal(proposed.date,'2026-12-18');assert.equal(proposed.changeProposal.state,'pending');assert.equal(proposed.changeProposal.reason,'Mantenimiento');
+  assert.equal(p.admin(req).appointment.changeProposal.id,proposed.changeProposal.id);
+  assert.notEqual(p.admin({action:'list',date:'2026-12-18',revision:snap.revision}).unchanged,true);
+  await p.handle({key:{remoteJid:'573001234568@s.whatsapp.net',id:'foreign-change'},message:{}},{},'ACEPTAR CAMBIO '+proposed.changeProposal.id);assert.equal(p.list('2026-12-18').appointments[0].changeProposal.state,'pending');
+  await send('RECHAZAR CAMBIO '+proposed.changeProposal.id);assert.equal(p.list('2026-12-18').appointments[0].changeProposal.state,'rejected');assert.match(sent.at(-1),/original se mantiene/);
+  await send('SALIR');
+  proposed=p.admin({...req,hour:'11:00'}).appointment;await send('ACEPTAR CAMBIO '+proposed.changeProposal.id);
+  const changed=p.list('2026-12-19').appointments[0];assert.equal(changed.id,id);assert.equal(changed.changeProposal.state,'accepted');assert.equal(changed.reschedules.at(-1).reason,'Mantenimiento');assert.equal(changed.reschedules.at(-1).source,'proposal');
+  assert.deepEqual(p.admin({action:'calendar',month:'2026-12'}).confirmedByDate,{'2026-12-17':1,'2026-12-19':1});
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -151,7 +165,10 @@ test('PET retail cash: inventory, cash/transfer/mixed, combined service, retry a
   const sh=a({action:'openCash',opening:10000}).current;
   const sale=(id,quantity,cash,transfer,verified=true)=>({action:'productSale',requestId:id,shiftId:sh.id,items:[{id:productId,quantity,price:20000}],cash,transfer,transferConfirmed:verified});
   const cash=sale('product-sale-cash-0001',1,20000,0);const first=a(cash).sale;assert.equal(first.method,'cash');assert.equal(a(cash).sale.id,first.id);
-  const transfer=sale('product-sale-trans-0002',1,0,20000);assert.throws(()=>a({...transfer,transferConfirmed:false}));assert.equal(a(transfer).sale.method,'transfer');
+  const proof=Buffer.from([255,216,255,217]).toString('base64');
+  const transfer={...sale('product-sale-trans-0002',1,0,20000),proof};assert.throws(()=>a({...transfer,transferConfirmed:false}));assert.throws(()=>a({...transfer,proof:''}));assert.throws(()=>a({...transfer,proof:'abcd'}));
+  const bank=a(transfer).sale;assert.equal(bank.method,'transfer');assert.equal(bank.hasProof,true);assert.equal(a({action:'saleProof',saleId:bank.id}).image,proof);assert.equal(a(transfer).sale.id,bank.id);assert.throws(()=>a({...transfer,proof:Buffer.from([255,216,1,255,217]).toString('base64')}));
+  assert.ok(!JSON.stringify(a({action:'management'})).includes(proof));
   const mixed=sale('product-sale-mixed-0003',1,10000,10000);assert.equal(a(mixed).sale.method,'mixed');
   assert.throws(()=>a(sale('product-sale-stock-0004',4,80000,0)));
   assert.equal(a({action:'management'}).products[0].stock,3);
@@ -161,7 +178,7 @@ test('PET retail cash: inventory, cash/transfer/mixed, combined service, retry a
   const combined={...sale('combined-sale-0000001',2,40000,50000),action:'checkout',id};
   const result=a(combined).sale;assert.equal(result.total,90000);assert.equal(result.serviceTotal,50000);assert.equal(result.items.length,1);assert.equal(result.items[0].quantity,2);
   assert.equal(a(combined).sale.id,result.id);assert.equal(a({action:'management'}).products[0].stock,1);
-  p=createPet({dir,now});assert.equal(a(cash).sale.id,first.id);assert.equal(a(combined).sale.id,result.id);
+  p=createPet({dir,now});assert.equal(a({action:'saleProof',saleId:bank.id}).image,proof);assert.equal(a(cash).sale.id,first.id);assert.equal(a(combined).sale.id,result.id);
   const state=a({action:'management'});assert.equal(state.current.total,150000);assert.equal(state.current.cash,70000);assert.equal(state.current.transfer,80000);assert.equal(state.current.expectedCash,80000);assert.equal(state.dueCount,0);
   assert.equal(a({action:'closeCash',shiftId:sh.id,counted:80000}).shift.difference,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
