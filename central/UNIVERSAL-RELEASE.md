@@ -16,3 +16,5 @@ TARS_CF_PET_PILOT_ID permite un único negocio PET por UUID exacto, manteniendo 
 
 ## Disparo de despliegue 0.0.18
 Candidato 409bd82 validado en CI. Commit exclusivamente documental para iniciar Workers Builds tras seleccionar la rama de producción central-pet-private-v018. No altera código, credenciales, rutas, migraciones ni autorizaciones.
+
+Segundo disparo de Workers Builds tras confirmación de guardado de rama de producción y Build command vacío. Sin cambios funcionales.
