@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 struct InstallerSetup:View{
     @EnvironmentObject var pos:POS
@@ -12,16 +13,18 @@ struct InstallerSetup:View{
     var body:some View{
         Form{
             Section("1 · Preparar servidor Android"){
-                Text("En el Android nuevo, usa TARS POS Installer en Termux: el comando único de instalación (all). Configura Cloudflare Private y genera una clave individual durante el asistente.")
-                Link("Guía de instalación",destination:URL(string:"https://github.com/mateo34x/TarsPOS-Android/blob/installer-v100/server/installer/README.md")!)
+                Text("Instala TARS PET en un Android nuevo mediante Termux. Incluye agente 0.0.7-PET; vincula Central y WhatsApp después desde la aplicación.")
+                Button("Copiar comando de instalación PET"){UIPasteboard.general.string="pkg install git -y && git clone --branch pet-v001 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Pet && git -C ~/TARS-Pet checkout --detach 3bc74f4bf76181b56d9a4159a67f70cbc986453d && bash ~/TARS-Pet/pet/install.sh"}
+                Text("No ejecutar sobre PET ya instalado. No sustituye POS.").font(.caption)
+                Link("Guía de instalación",destination:URL(string:"https://github.com/mateo34x/TarsPOS-Android/blob/pet-v001/pet/README.md")!)
                 Toggle("Servidor y ruta privada verificados",isOn:$ready)
             }
             Section("2 · Conexión HTTPS"){
-                TextField("https://IP-privada:8766",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("https://IP-privada:8866",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Huella SHA-256",text:$pin).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Copia la huella directamente del Android. Activa Cloudflare One del negocio. No se aceptan certificados diferentes.")
+                Text("Copia la huella directamente del Android. Usa la misma Wi-Fi o activa Cloudflare One si el túnel está autorizado. No se aceptan certificados diferentes.")
                     .font(.footnote)
                 Button("Probar y guardar conexión"){
                     Task {

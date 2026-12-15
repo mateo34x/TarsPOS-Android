@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 import PhotosUI
 import PDFKit
@@ -788,10 +789,12 @@ struct Settings:View{
     @State private var certificate=""
     @State private var tunnelStatus=""
     @State private var probing=false
+    @State private var showPetInstall=false
     var body:some View{Form{
         Section("Instalador"){
             if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
-            Text("TARS Pet utiliza su propio servidor Android y claves. Acceso HTTPS local por Wi-Fi; Central y acceso por Internet pendientes.").font(.footnote)
+            Button{showPetInstall=true}label:{Label("Instalar desde cero · agente 0.0.7-PET",systemImage:"terminal")}
+            Text("TARS PET usa su propio servidor Android. Vincula Central y WhatsApp desde Control del servidor. El túnel privado requiere autorización.").font(.footnote)
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
         Section("TARS AutoConnect / servidor privado"){
@@ -822,7 +825,7 @@ struct Settings:View{
         Section("Modo"){Picker("Entorno",selection:Binding(get:{pos.mode},set:{pos.switchMode($0);Task{await pos.refresh()}})){Text("Pruebas").tag("test");if pos.commercialAvailable || pos.mode=="real"{Text("Real").tag("real")}}.disabled(pos.busy)}
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "HTTPS privado: requiere Cloudflare One y certificado verificado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).alert("Instalación nueva PET",isPresented:$showPetInstall){Button("Copiar comando"){UIPasteboard.general.string="pkg install git -y && git clone --branch pet-v001 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-Pet && git -C ~/TARS-Pet checkout --detach 3bc74f4bf76181b56d9a4159a67f70cbc986453d && bash ~/TARS-Pet/pet/install.sh"};Button("Cancelar",role:.cancel){}}message:{Text("Pega el comando en Termux del Android servidor. Incluye el agente 0.0.7-PET. No usar sobre un negocio ya instalado.")}.onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
     private func connectPrivate(save: Bool) async {
         probing=true
         defer {probing=false}
