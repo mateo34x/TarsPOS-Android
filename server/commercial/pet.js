@@ -207,71 +207,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    write(()=>{delete db.drafts[jid];});reply='Solicitud cerrada. Escribe AGENDAR cuando quieras comenzar.\n'+messages().closing;
   }else if(!draft(jid)&&/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural)){
    const i=manage.serviceIndex(text,db.settings.services),svc=db.settings.services[i],entries=svc?db.priceCatalog.filter(x=>x.service===svc.name):[];
-   reply=(svc?'Para '+svc.name.toLowerCase()+':\n':'')+(entries.length?entries.slice(0,12).map(x=>x.breed+' desde referencia 
-   if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
-    write(()=>{db.drafts[jid]={stage:'owner',updated:now()};});reply=messages().welcome+'\n¡Claro! Te ayudo a sacar la cita para tu peludito. El precio depende de la valoración. Escribe SALIR si quieres parar.\n'+prompt.owner;
-   }else reply='Escribe AGENDAR para solicitar una cita o MIS CITAS para consultar o cancelar.';
-  }else{
-   const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
-   switch(d.stage){
-    case 'owner':if(text.length<2){reply=prompt.owner;break;}d.owner=clean(text,100);next('phone');reply=prompt.phone;break;
-    case 'phone':{const phone=manage.phone(text);if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;const linked=Object.values(db.owners).find(x=>x.jid===jid);const matches=jid.endsWith('@s.whatsapp.net')&&phone===jid.split('@')[0]?Object.values(db.owners).filter(x=>!x.jid&&manage.phone(x.phone)===phone):[];const owner=linked||(matches.length===1?matches[0]:null);const pets=owner?Object.values(db.pets).filter(x=>x.ownerUid===owner.uid):[];if(pets.length){d.petChoices=pets.map(x=>x.uid);next('petChoice');reply='Selecciona tu mascota:\n'+pets.map((x,i)=>(i+1)+'. '+x.name+' · '+(x.breed||x.size)).join('\n')+'\n0. Registrar otra mascota';}else{next('pet');reply=prompt.pet;}break;}
-    case 'petChoice':{if(text==='0'){next('pet');reply=prompt.pet;break;}const i=Number(text)-1,pet=db.pets[d.petChoices?.[i]];if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para registrar otra mascota.';break;}d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed||'';next(d.breed?'size':'breed');reply=d.breed?prompt.size:prompt.breed;break;}
-    case 'pet':if(text.length<1){reply=prompt.pet;break;}d.pet=clean(text,80);next('breed');reply=prompt.breed;break;
-    case 'breed':if(text.length<2){reply=prompt.breed;break;}d.breed=clean(text,100);next('size');reply=prompt.size;break;
-    case 'size':if(text.length<3){reply=prompt.size;break;}d.size=clean(text,200);next('photo');reply=prompt.photo;break;
-    case 'photo':{
-     const media=m.message?.ephemeralMessage?.message||m.message||{};
-     if(!media.imageMessage||!downloadPhoto){reply=prompt.photo;break;}
-     try{const b=await downloadPhoto(m,sock,1000000);if(!Buffer.isBuffer(b)||b.length<4||b.length>1000000||b[0]!==255||b[1]!==216||b[b.length-2]!==255||b[b.length-1]!==217)throw Error('format');
-      d.photo=crypto.randomUUID()+'.jpg';fs.writeFileSync(path.join(photos,d.photo),b,{flag:'wx',mode:0o600});next('service');reply=services();
-     }catch{reply='No pude guardar la foto. Envíala como imagen JPG de hasta 1 MB, no como documento.';}break;}
-    case 'service':{const i=manage.serviceIndex(text,db.settings.services);if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}d.serviceIndex=i;d.service={...serviceAt(i)};next('observations');const price=db.priceCatalog.find(x=>x.breed.toLocaleLowerCase('es')===(d.breed||'').toLocaleLowerCase('es')&&x.service===d.service.name)?.price;reply=(price==null?'':'Precio de referencia: $'+price+' COP, sujeto a valoración.\n')+prompt.observations;break;}
-    case 'observations':if(!text){reply=prompt.observations;break;}d.observations=clean(text,500);next('date');reply=prompt.date;break;
-    case 'date':{
-     const date=dates(text),svc=d.service||serviceAt(d.serviceIndex),slots=svc?available(date,svc.minutes,'',false,jid):[];
-     if(!slots.length){reply='No hay horarios disponibles para esa fecha. '+prompt.date;break;}
-     d.date=date;next('hour');reply='Disponibilidad '+date+':\n'+slots.join(' · ')+'\n'+prompt.hour;break;}
-    case 'hour':{
-     const hour=manage.hourInput(text),svc=d.service||serviceAt(d.serviceIndex);if(!svc||!available(d.date,svc.minutes,'',false,jid).includes(hour)){reply='Ese horario no está disponible o falta indicar a. m. / p. m. '+prompt.hour;break;}
-     d.hour=hour;next('confirm');reply='Revisa la solicitud:\n'+d.owner+' · '+d.pet+'\n'+d.size+'\n'+svc.name+' · '+d.date+' '+d.hour+'\nObservaciones: '+d.observations+'\nPrecio pendiente de valoración. '+prompt.confirm;break;}
-    case 'confirm':
-     if(['si','si porfa','si por favor','dale','listo','de una','confirmo','hagale','esta bien','perfecto'].includes(natural)){try{const a=create(d,jid);reply='Solicitud '+a.id+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{next('date');reply='Ese turno ya no está disponible. '+prompt.date;}}
-     else if(['no','no gracias','cambiar horario','otra hora'].includes(natural)){next('date');reply=prompt.date;}else reply=prompt.confirm;break;
-    default:write(()=>{delete db.drafts[jid];});reply='Escribe AGENDAR para volver a comenzar.';
-   }
-  }
-  await send(sock,jid,reply);return true;
- }
- function handle(m,sock,body){const task=chain.then(()=>handleInner(m,sock,body));chain=task.catch(()=>{});return task;}
- async function tick(sock,getSocket=()=>sock){
-  if(busyTick||!sock||!db.settings.enabled)return;busyTick=true;
-  try{
-   expire();const at=now(),day=today(at);
-   // Schedule at configured local time one calendar day before. Do not send after start/cancellation.
-   for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.date===shift(day,1)&&at>=instant(day,db.settings.reminder)&&a.start>at&&!db.outbox[a.id+':reminder']){
-    write(()=>queue(a,'reminder','🐾 Recordatorio TARS Pet: mañana '+a.date+' a las '+clock(a.start)+' tienes la cita '+a.id+' de '+a.pet+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
-   }
-   for(const a of Object.values(db.appointments))if(a.status==='confirmed'&&a.start>at&&a.start-at<=120*MIN&&!db.outbox[a.id+':reminder2h']){
-    write(()=>queue(a,'reminder2h','🐾 Recordatorio TARS Pet: tu cita '+a.id+' de '+a.pet+' es hoy a las '+clock(a.start)+'. Si no puedes asistir, responde CANCELAR '+a.id+'.'));
-   }
-   for(const o of Object.values(db.outbox)){
-    if(o.state==='sending'){write(()=>{o.state='uncertain';});continue;}
-    if(o.state!=='queued')continue;
-    const a=db.appointments[o.appointment];
-    if(!a||(o.type==='quote'&&(a.status!=='quoted'||a.start<=at))||(o.type==='reminder'&&(a.status!=='confirmed'||a.date!==shift(day,1)))||(o.type==='reminder2h'&&(a.status!=='confirmed'||a.start<=at))){write(()=>{o.state='skipped';});continue;}
-    if(!getSocket())break;
-    write(()=>{o.state='sending';});
-    try{await send(sock,o.jid,o.body);write(()=>{o.state='sent';o.sentAt=now();});}
-    catch{write(()=>{o.state='uncertain';});}
-    break;
-   }
-  }finally{busyTick=false;}
- }
- return {handle,tick,admin,list,available,settings:()=>structuredClone(db.settings)};
-}
-module.exports={createPet,today,shift,instant,defaults,petReceipt};
-+x.price+' COP').join('\n')+'\n':'')+'El precio final depende del tamaño, estado del pelo y valoración. Si quieres sacar una cita, dime AGENDAR o que necesitas un turno.';
+   reply=(svc?'Para '+svc.name.toLowerCase()+':\n':'')+(entries.length?entries.slice(0,12).map(x=>x.breed+' precio de referencia '+x.price+' COP').join('\n')+'\n':'')+'El precio final depende del tamaño, estado del pelo y valoración. Si quieres sacar una cita, dime AGENDAR o que necesitas un turno.';
   }else if(upper==='AGENDAR'||!draft(jid)){
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
     write(()=>{db.drafts[jid]={stage:'owner',updated:now()};});reply=messages().welcome+'\n¡Claro! Te ayudo a sacar la cita para tu peludito. El precio depende de la valoración. Escribe SALIR si quieres parar.\n'+prompt.owner;
