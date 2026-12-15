@@ -24,6 +24,15 @@ struct PetAgendaView: View {
     @State private var failedPhotos:Set<String>=[]
     @State private var snapshotScope=""
     @State private var chooseDate=false
+    @State private var monthExpanded=false
+    @State private var rebookID=""
+    @State private var rebookDate=Date()
+    @State private var rebookSlots:[String]=[]
+    @State private var rebookHour=""
+    @State private var rebookStart=0
+    @State private var rebookAgreed=false
+    @State private var rebookError=""
+    @State private var showRebook=false
     @State private var showManagement=false
     @State private var managementCash=false
     private let filters=[("confirmed","Confirmadas del día"),("upcoming","Todas confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
@@ -33,7 +42,7 @@ struct PetAgendaView: View {
     private var scope:String{"\(key)-\(pos.configurationID)-\(pos.mode)"}
     private var shown:JSON{snapshotScope==scope ? snapshot:[:]}
     private var visibleRows:[JSON]{if filter=="upcoming"{return shown.rows("confirmedAppointments")};if filter=="requests"{return shown.rows("pendingAppointments")};if filter=="in_service"{return shown.rows("inServiceAppointments")};return shown.rows("appointments").filter{filter=="all" || $0.str("status")==filter}}
-    private var sectionTitle:String{switch filter{case "upcoming":return "Citas confirmadas · todas las fechas";case "requests":return "Solicitudes pendientes";case "in_service":return "En proceso";case "completed":return "Listos del "+dateText(date,"d MMM");case "all":return "Historial del día";default:return calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM")}}
+    private var sectionTitle:String{switch filter{case "upcoming":return "Citas confirmadas · todas las fechas";case "requests":return "Solicitudes pendientes";case "in_service":return "En proceso";case "completed":return "Listos del "+dateText(date,"d MMM");case "all":return calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM");default:return calendar.isDate(date,inSameDayAs:Date()) ? "Citas de hoy":"Citas del "+dateText(date,"d MMM")}}
     private func dateText(_ value:Date,_ pattern:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.timeZone=zone;f.dateFormat=pattern;return f.string(from:value)}
     private var monthKey:String{dateText(date,"yyyy-MM")}
     private var monthDays:[Date]{
@@ -51,6 +60,8 @@ struct PetAgendaView: View {
                 else{
                     HStack{Button{managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")}}.font(.headline).padding(.vertical,8)
                     monthCalendar
+                    Button{monthExpanded.toggle()}label:{Label(monthExpanded ? "Ocultar calendario completo":"Ver calendario completo",systemImage:"calendar")}.font(.subheadline.bold())
+                    if monthExpanded{fullMonth}
                     let counts=shown.obj("summary")
                     HStack(spacing:8){metric("Confirmadas",counts.num("confirmed"),state:"upcoming");metric("En proceso",counts.num("in_service"),state:"in_service");metric("Listos",counts.num("completed"),state:"completed")}
                     Text("Confirmadas y en proceso · todas las fechas. Toca una tarjeta para verlas.").font(.caption).foregroundStyle(TarsTheme.muted)
@@ -75,7 +86,7 @@ struct PetAgendaView: View {
         }.background(TarsTheme.bg.ignoresSafeArea())
         .toolbar(.hidden,for:.navigationBar)
         .refreshable{await load()}
-        .onChange(of:key){_ in filter="confirmed"}.onChange(of:scope){_ in expandedID=nil;error=""}
+        .onChange(of:key){_ in filter="all"}.onChange(of:scope){_ in expandedID=nil;error=""}
         .onChange(of:photoScope){_ in thumbnails.removeAll();failedPhotos.removeAll()}
         .task(id:scope+"-\(pos.connected)"){
             while !Task.isCancelled&&pos.connected{
@@ -102,6 +113,14 @@ struct PetAgendaView: View {
         }
         .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){NavigationStack{DatePicker("Fecha",selection:$date,displayedComponents:.date).datePickerStyle(.graphical).environment(\.timeZone,zone).environment(\.locale,Locale(identifier:"es_CO")).padding().navigationTitle("Elegir fecha").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){chooseDate=false}}}}.presentationDetents([.medium,.large])}
+        .sheet(isPresented:$showRebook){NavigationStack{Form{
+            DatePicker("Nueva fecha",selection:$rebookDate,displayedComponents:.date).environment(\.timeZone,zone)
+            Button("Consultar horarios"){Task{await fetchRebookSlots()}}
+            if !rebookSlots.isEmpty{Picker("Horario",selection:$rebookHour){ForEach(rebookSlots,id:\.self){Text($0).tag($0)}}}
+            Toggle("El cliente acepta el cambio",isOn:$rebookAgreed)
+            if !rebookError.isEmpty{Text(rebookError).foregroundStyle(.orange)}
+            Button("Confirmar cambio"){let payload:JSON=["action":"reschedule","id":rebookID,"date":dateText(rebookDate,"yyyy-MM-dd"),"hour":rebookHour,"expectedStart":rebookStart,"customerAgreed":true];showRebook=false;Task{await mutate(payload)}}.disabled(!rebookAgreed || rebookHour.isEmpty)
+        }.onChange(of:rebookDate){_ in rebookSlots=[];rebookHour="";rebookAgreed=false}.navigationTitle("Reagendar cita").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showRebook=false}}}}}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
         .sheet(isPresented:Binding(get:{finalPriceID != nil},set:{if !$0{finalPriceID=nil}})){
             NavigationStack{Form{Section("Precio definitivo"){Text("Informa el valor definitivo y obtén la aprobación del cliente antes de guardarlo.");TextField("Precio COP",text:$finalPriceText).keyboardType(.numberPad)}
@@ -132,9 +151,9 @@ struct PetAgendaView: View {
                             let selected=calendar.isDate(item,inSameDayAs:date)
                             let weekday=["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"][calendar.component(.weekday,from:item)-1]
                             Button{date=item}label:{
-                                VStack(spacing:5){Text(weekday).font(.system(size:13));Text(dateText(item,"d")).font(.system(size:21,weight:.bold)).monospacedDigit()}
+                                VStack(spacing:5){Text(weekday).font(.system(size:13));Text(dateText(item,"d")).font(.system(size:21,weight:.bold)).monospacedDigit();badge(item)}
                                     .foregroundStyle(selected ? TarsTheme.accent:.white)
-                                    .frame(width:61,height:70)
+                                    .frame(width:61,height:90)
                                     .background(selected ? Color(red:48/255.0,green:42/255.0,blue:67/255.0):TarsTheme.bg,in:RoundedRectangle(cornerRadius:13))
                                     .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(selected ? TarsTheme.accent:Color.white.opacity(0.10))}
                             }.buttonStyle(.plain).accessibilityLabel(dateText(item,"EEEE d MMMM yyyy")).accessibilityAddTraits(selected ? .isSelected:[]).id(dateText(item,"yyyy-MM-dd"))
@@ -143,6 +162,24 @@ struct PetAgendaView: View {
                 }.onAppear{proxy.scrollTo(key,anchor:.center)}.onChange(of:key){value in withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(value,anchor:.center)}}.id(monthKey)
             }
         }.padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18)).overlay{RoundedRectangle(cornerRadius:18).strokeBorder(.white.opacity(0.08))}
+    }
+    private func badge(_ item:Date)->some View{
+        let count=shown.obj("confirmedByDate").num(dateText(item,"yyyy-MM-dd"))
+        return Group{if count>0{Text(String(count)).font(.caption2.bold()).foregroundStyle(TarsTheme.bg).padding(.horizontal,6).padding(.vertical,3).background(TarsTheme.accent,in:Capsule())}else{Color.clear.frame(height:16)}}
+    }
+    private var fullMonth:some View{
+        let first=monthDays.first.map{calendar.component(.weekday,from:$0)-1} ?? 0
+        return LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:7),spacing:4){
+            ForEach(["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"],id:\.self){Text($0).font(.caption2).foregroundStyle(TarsTheme.muted)}
+            ForEach(0..<(first+monthDays.count),id:\.self){i in
+                if i<first{Color.clear.frame(height:52)}
+                else{let item=monthDays[i-first];Button{date=item;filter="all";expandedID=nil}label:{VStack(spacing:3){Text(dateText(item,"d")).font(.subheadline.bold());badge(item)}.frame(maxWidth:.infinity,minHeight:52).background(calendar.isDate(item,inSameDayAs:date) ? TarsTheme.accent.opacity(0.25):TarsTheme.bg,in:RoundedRectangle(cornerRadius:8))}.buttonStyle(.plain)}
+            }
+        }.padding(10).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18))
+    }
+    private func fetchRebookSlots()async{
+        let selected=dateText(rebookDate,"yyyy-MM-dd"),id=rebookID
+        do{let r=try await pos.request("pet-agenda",["action":"rescheduleSlots","id":id,"date":selected]);guard selected==dateText(rebookDate,"yyyy-MM-dd"),id==rebookID else{return};rebookSlots=r["slots"] as? [String] ?? [];rebookHour=rebookSlots.first ?? "";rebookStart=r.num("expectedStart");rebookError=rebookSlots.isEmpty ? "No hay cupos. Elige otra fecha.":""}catch{rebookError=error.localizedDescription}
     }
     private func metric(_ name:String,_ count:Int,state:String)->some View{
         Button{filter=state;expandedID=nil}label:{
@@ -190,6 +227,7 @@ struct PetAgendaView: View {
                 ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}
                 if a.flag("hasPhoto"){Button("Ver foto"){Task{await loadPhoto(a.str("id"))}}}
                 if a.str("status")=="review"{Button("Valorar y cotizar"){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
+                if a.str("status")=="confirmed"{Button("Reagendar cita"){rebookID=id;rebookDate=date;rebookSlots=[];rebookHour="";rebookAgreed=false;rebookError="";showRebook=true}}
                 if ["confirmed","in_service"].contains(a.str("status")){Button("Confirmar / ajustar precio final"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
                 if a.str("status")=="confirmed"{Button("Iniciar servicio"){ask(["action":"state","id":a.str("id"),"status":"in_service"])}}
                 if a.str("status")=="in_service"{Button("Marcar lista para recoger"){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
