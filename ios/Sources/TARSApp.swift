@@ -15,14 +15,35 @@ struct Root: View {
     @State private var tab=0
     var body: some View {
         TabView(selection:$tab) {
-            NavigationStack {PetAgendaView()}.tabItem{Label("Agenda",systemImage:"calendar")}.tag(0)
-            NavigationStack {Settings()}.tabItem{Label("Ajustes",systemImage:"gearshape")}.tag(4)
+            NavigationStack {PetAgendaView().toolbar(.hidden,for:.tabBar)}.tabItem{Label("Agenda",systemImage:"calendar")}.tag(0)
+            NavigationStack {Settings().toolbar(.hidden,for:.tabBar)}.tabItem{Label("Ajustes",systemImage:"gearshape")}.tag(4)
         }
+        .safeAreaInset(edge:.bottom,spacing:0){navigationBar}
         .tint(TarsTheme.accent)
         .preferredColorScheme(.dark)
-        .toolbarBackground(TarsTheme.surface,for:.tabBar)
         .task(id:"\(phase)-\(pos.networkChange)-\(pos.configurationID)"){if phase == .active{await pos.poll()}}
         .alert("TARS Pet",isPresented:Binding(get:{!pos.notice.isEmpty},set:{if !$0{pos.notice=""}})){Button("Aceptar"){pos.notice=""}} message:{Text(pos.notice)}
+    }
+    private var navigationBar:some View{
+        HStack(spacing:12){
+            navigationItem("Agenda","calendar",0)
+            navigationItem("Ajustes","slider.horizontal.3",4)
+        }.padding(.horizontal,24).padding(.vertical,6)
+            .background(TarsTheme.surface)
+            .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.07)).frame(height:1)}
+    }
+    private func navigationItem(_ title:String,_ icon:String,_ value:Int)->some View{
+        let selected=tab==value
+        return Button{tab=value}label:{
+            VStack(spacing:4){
+                Image(systemName:icon).font(.system(size:25,weight:.medium))
+                    .frame(width:64,height:34)
+                    .background(selected ? TarsTheme.accent.opacity(0.17):Color.clear,in:Capsule())
+                Text(title).font(.system(size:11,weight:selected ? .semibold:.medium))
+            }.foregroundStyle(selected ? TarsTheme.accent:TarsTheme.muted)
+                .frame(maxWidth:.infinity,minHeight:56)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
     }
 }
 
