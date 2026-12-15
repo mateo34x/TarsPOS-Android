@@ -45,7 +45,7 @@ if [[ ! -f "$dir/consent-set" ]];then
 fi
 if [[ ! -d "$dest" ]];then
  stage="$(mktemp -d "$dir/.service.XXXXXX")";trap 'rm -rf "$stage"' EXIT
- printf '#!%s/bin/bash\numask 077\nexec flock -n %q node %q\n' "$PREFIX" "$dir/agent.lock" "$here/central-agent.mjs" > "$stage/run"
+ printf '#!%s/bin/bash\numask 077\nexec flock -n -F %q node %q\n' "$PREFIX" "$dir/agent.lock" "$here/central-agent.mjs" > "$stage/run"
  chmod 700 "$stage/run";touch "$stage/down";mv -T "$stage" "$dest"
 fi
 if [[ ! -L "$svc" ]];then ln -sT "$dest" "$svc";fi

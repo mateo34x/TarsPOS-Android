@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const exec=promisify(execFile);
+async function main(){
 const home=os.homedir(),dir=path.join(home,'.tars-pet-central-agent'),file=path.join(dir,'config.json'),root=path.join(home,'.tars-pet');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const secureOrigin=v=>{const u=new URL(v);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Se requiere origen HTTPS sin ruta.');return u.origin;};
@@ -26,7 +28,7 @@ const localKey=()=>fs.readFileSync(path.join(root,'.setup-android-key'),'utf8').
 async function local(method='GET'){
  const r=await fetch('http://127.0.0.1:8866/api/server-control',{method,headers:{Authorization:'Bearer '+localKey(),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({action:'restart'})}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('Supervisor no disponible');const result=await r.json();if(method==='GET'&&result.petAvailable!==true)throw Error('Supervisor incorrecto');return result;
 }
-async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.6-pet'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.6-pet'};}}
+async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.7-pet'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.7-pet'};}}
 const journal=path.join(dir,'last-job.json');
 async function runJob(j){
  if(!j||j.action!=='restart'||!/^[a-f0-9-]{36}$/.test(j.id))return;
@@ -45,43 +47,83 @@ async function runJob(j){
  }
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
-const policyFile=path.join(dir,'policy.json');
-let delay=60,paused=false,events=false,lastHealth=null;
-const runtime={version:'0.0.6-pet',pid:process.pid};
-const attemptFile=path.join(dir,'last-attempt.json');
+const policyFile=path.join(dir,'policy.json'),attemptFile=path.join(dir,'last-attempt.json');
+const runtime={version:'0.0.7-pet',pid:process.pid};
+let paused=false,eventsEnabled=false,lastHealth=null,controlSeconds=0,interval=60;
+let nextHeartbeat=0,nextControl=Infinity,nextLocal=Infinity;
 try{paused=JSON.parse(fs.readFileSync(policyFile,'utf8')).paused===true;}catch{}
 write(path.join(dir,'runtime-version.json'),runtime);
+function policy(r){
+ const next=policySchedule({paused,eventsEnabled,lastHealth,interval,controlSeconds,nextHeartbeat,nextControl,nextLocal},r,Date.now());
+ ({paused,eventsEnabled,lastHealth,interval,controlSeconds,nextHeartbeat,nextControl,nextLocal}=next);
+ write(policyFile,{paused,nextPollSeconds:interval,controlPollSeconds:controlSeconds});
+}
+function record(r,h){
+ const at=Date.now();
+ write(path.join(dir,'last-control-ack.json'),{id:cfg.id,at,paused,api:h.api===true,reported:r.reported===true,nextPollSeconds:interval,...runtime});
+ if(!paused&&r.reported===true&&!h.controlOnly)write(path.join(dir,'last-ack.json'),{id:cfg.id,at,api:h.api===true,remoteRestart:h.remoteRestart===true,nextPollSeconds:interval,...runtime});
+ write(attemptFile,{id:cfg.id,at,kind:paused?'paused':r.reported===true?(h.api===true?'reported':'local_unavailable'):'control',nextPollSeconds:interval,...runtime});
+}
 for(;;){
- try{
-  const h={product:'pet',...(paused?{controlOnly:true}:await health())};
-  const r=await post(origin,'/v1/agent/poll',h,cfg.key);
-  paused=r.paused===true;events=r.healthEvents===true;if(r.reported===true&&!h.controlOnly)lastHealth=JSON.stringify(h);
-  const interval=[60,120,180,300,600,900].includes(r.nextPollSeconds)?r.nextPollSeconds:60;
-  const at=Date.now();
-  write(policyFile,{paused,nextPollSeconds:interval});
-  write(path.join(dir,'last-control-ack.json'),{id:cfg.id,at,paused,api:h.api===true,reported:r.reported===true,nextPollSeconds:interval,...runtime});
-  delay=interval;
-  if(!paused&&r.reportRequired===true)delay=1;
-  if(!paused&&r.reported===true&&!h.controlOnly)write(path.join(dir,'last-ack.json'),{id:cfg.id,at,api:h.api===true,remoteRestart:h.remoteRestart===true,nextPollSeconds:interval,...runtime});
-  write(attemptFile,{id:cfg.id,at,kind:paused?'paused':r.reported===true?(h.api===true?'reported':'local_unavailable'):'control',nextPollSeconds:interval,...runtime});
-  if(!paused&&r.job)await runJob(r.job);
- }catch(e){
-  const http=typeof e?.message==='string'?e.message.match(/^Central HTTP (\d{3})$/):null;
-  delay=Math.max(60,delay);
-  try{write(attemptFile,{id:cfg.id,at:Date.now(),kind:http?'http':'connection',...(http?{status:Number(http[1])}:{}),nextPollSeconds:delay,...runtime});}catch{}
-  console.error('Central no disponible; se conserva TARS Pet local.');
- }
- const deadline=Date.now()+delay*1000+Math.floor(Math.random()*3000);
- while(Date.now()<deadline){
-  await pause(Math.min(5000,Math.max(0,deadline-Date.now())));
-  if(paused||!events||!lastHealth||Date.now()>=deadline)continue;
+ const now=Date.now();
+ if(now>=nextHeartbeat){
+  try{
+   const h={product:'pet',...(paused?{controlOnly:true}:await health())};
+   const r=await post(origin,'/v1/agent/poll',h,cfg.key);
+   nextHeartbeat=Date.now()+interval*1000;
+   policy(r);
+   if(!paused&&(r.reportRequired===true||h.controlOnly))nextHeartbeat=0;
+   else nextHeartbeat=Date.now()+interval*1000;
+   if(!paused&&!h.controlOnly&&r.reported===true)lastHealth=JSON.stringify(h);
+   if(!paused&&eventsEnabled)nextLocal=Date.now()+2000;
+   record(r,h);
+   if(!paused&&r.job)await runJob(r.job);
+  }catch(e){
+   const http=String(e?.message).match(/^Central HTTP (\d{3})$/);
+   const wait=http?.[1]==='429'?30:60;
+   nextHeartbeat=Date.now()+wait*1000;
+   nextControl=controlSeconds?Date.now()+Math.max(controlSeconds,wait)*1000:Infinity;
+   nextLocal=Infinity;
+   try{write(attemptFile,{id:cfg.id,at:Date.now(),kind:http?'http':'connection',...(http?{status:Number(http[1])}:{}),nextPollSeconds:wait,...runtime});}catch{}
+   console.error('Central no disponible; se conserva TARS Pet local.');
+  }
+ }else if(now>=nextControl){
+  try{
+   const r=await post(origin,'/v1/agent/poll',{product:'pet',controlOnly:true,policyOnly:true},cfg.key);
+   policy(r);
+  }catch{nextControl=Date.now()+Math.max(controlSeconds,30)*1000;}
+ }else if(now>=nextLocal){
+  nextLocal=Date.now()+2000;
+  if(paused||!eventsEnabled||lastHealth===null){nextLocal=Infinity;continue;}
   try{
    const h={product:'pet',...await health()},signature=JSON.stringify(h);
-   if(signature===lastHealth)continue;
-   const r=await post(origin,'/v1/agent/health',h,cfg.key);
-   paused=r.paused===true;events=r.healthEvents===true;
-   if(r.reported===true)lastHealth=signature;
-   if(paused)break;
-  }catch{break;}
+   if(signature!==lastHealth){
+    const r=await post(origin,'/v1/agent/health',h,cfg.key);
+    if(r.paused===true){policy(r);nextHeartbeat=Date.now()+interval*1000;}
+    else if(r.reported===true)lastHealth=signature;
+   }
+  }catch(e){
+   const code=String(e?.message);
+   if(code==='Central HTTP 401'||code==='Central HTTP 403'){nextLocal=Infinity;}
+   else nextLocal=Date.now()+(code==='Central HTTP 429'?5000:10000);
+  }
  }
+ await pause(Math.max(20,Math.min(1000,Math.min(nextHeartbeat,nextControl,nextLocal)-Date.now())));
 }
+
+}
+// Deterministic scheduling shared by the live loop and regression tests.
+// Lightweight policy checks never publish health or request a restart job.
+export function policySchedule(state,r,now){
+ const paused=r.paused===true,eventsEnabled=r.healthEvents===true;
+ const interval=[60,120,180,300,600,900].includes(r.nextPollSeconds)?r.nextPollSeconds:60;
+ const controlSeconds=[10,20,30,60,120].includes(r.controlPollSeconds)?r.controlPollSeconds:0;
+ const next={...state,paused,eventsEnabled,interval,controlSeconds,nextControl:controlSeconds?now+controlSeconds*1000:Infinity};
+ if(paused){next.lastHealth=null;next.nextLocal=Infinity;next.nextHeartbeat=now+interval*1000;}
+ else if(state.paused||r.reportRequired===true){next.nextHeartbeat=0;next.lastHealth=null;next.nextLocal=Infinity;}
+ else if(eventsEnabled&&next.nextLocal===Infinity&&next.lastHealth!==null){next.nextLocal=now+2000;}
+ else if(!eventsEnabled){next.nextLocal=Infinity;}
+ return next;
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await main();
