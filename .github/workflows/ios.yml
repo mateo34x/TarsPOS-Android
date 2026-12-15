@@ -24,6 +24,7 @@ jobs:
           node --check server/termux/private-tls.cjs
           bash ios/qa/private-tls-test.sh
           bash -n server/installer/install.sh
+          node --test server/qa/installer-resume-test.cjs
           bash -n server/installer/setup-all.sh
           bash -n server/installer/central-enroll.sh
           bash -n server/installer/delivery-setup.sh
