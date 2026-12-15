@@ -27,7 +27,7 @@ struct PendingSale: Codable {
         do {
             let data=try Data(contentsOf:url)
             let record=try JSONDecoder().decode(PendingSale.self,from:data)
-            guard let request=record.request,request.str("action")=="create",UUID(uuidString:record.requestID) != nil,
+            guard let request=record.request,["create","productSale","checkout"].contains(request.str("action")),UUID(uuidString:record.requestID) != nil,
                   ["test","real"].contains(record.mode),!record.host.isEmpty,record.identity.count==64
             else{throw APIError(message:"Registro de recuperación inválido")}
             return record
