@@ -166,3 +166,50 @@ test('PET retail cash: inventory, cash/transfer/mixed, combined service, retry a
   assert.equal(a({action:'closeCash',shiftId:sh.id,counted:80000}).shift.difference,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET quiet refresh and client-approved staff rescheduling',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-proposal-'));const at=instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net',other='573001234568@s.whatsapp.net';let n=0;const sent=[];
+ try{
+  createPet({dir,now:()=>at});const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));db.settings.enabled=true;
+  const id='PET-AAAAAAAA',start=instant('2026-12-16','10:00');
+  db.appointments[id]={id,jid,date:'2026-12-16',start,end:start+90*60000,status:'confirmed',price:50000,minutes:90,owner:'Ana',pet:'Molly',service:'Baño',created:at,updated:at};fs.writeFileSync(file,JSON.stringify(db));
+  const p=createPet({dir,now:()=>at,sendMessage:async(_,j,t)=>sent.push({j,t})});
+  const list=()=>p.admin({action:'list',date:'2026-12-16'});
+  const before=list();assert.equal(before.confirmedByDate['2026-12-16'],1);
+  assert.deepEqual(p.admin({action:'list',date:'2026-12-16',revision:before.revision}),{unchanged:true,revision:before.revision});
+  assert.ok(!p.admin({action:'rescheduleSlots',id,date:'2026-12-16'}).slots.includes('10:00'));
+  const base={action:'proposeReschedule',id,date:'2026-12-17',hour:'11:00',expectedStart:start,reason:'Mantenimiento'};
+  assert.throws(()=>p.admin({...base,reason:''}));assert.throws(()=>p.admin({...base,date:'2026-12-16',hour:'10:00'}));
+  let proposal=p.admin(base).appointment.rebookProposal;assert.equal(p.admin(base).appointment.rebookProposal.id,proposal.id);
+  assert.ok(!p.available('2026-12-17',90).includes('11:00'));
+  assert.equal(list().appointments[0].start,start);assert.notEqual(list().revision,before.revision);assert.equal(list().confirmedByDate['2026-12-17'],undefined);
+  await p.tick({});assert.ok(sent.some(x=>x.j===jid&&x.t.includes('Mantenimiento')));
+  const send=(t,j=jid)=>p.handle({key:{remoteJid:j,id:String(++n)},message:{}},{},t);
+  await send('ACEPTAR CAMBIO '+proposal.id,other);assert.equal(list().appointments[0].start,start);
+  await send('RECHAZAR CAMBIO '+proposal.id);assert.equal(list().appointments[0].start,start);assert.ok(p.available('2026-12-17',90).includes('11:00'));
+  proposal=p.admin(base).appointment.rebookProposal;await send('ACEPTAR CAMBIO '+proposal.id);
+  assert.equal(list().appointments.length,0);const moved=p.list('2026-12-17').appointments[0];assert.equal(moved.id,id);assert.equal(moved.reschedules[0].reason,'Mantenimiento');
+  assert.deepEqual(p.list('2026-12-17').confirmedByDate,{'2026-12-17':1});
+  await send('REAGENDAR');await send('2026-12-17');assert.ok(!sent.at(-1).t.split('\n')[1].split(' · ').includes('11:00'));
+  await send('2026-12-18'); // currently hour stage; restart self-service explicitly
+  await send('REAGENDAR');await send('2026-12-18');await send('10:00');await send('SI');
+  assert.equal(p.list('2026-12-18').appointments[0].id,id);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PET transfer evidence is private, durable, required by new cash clients and idempotent',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-proof-'));const now=()=>instant('2026-12-15','09:00');
+ try{
+  let p=createPet({dir,now}),a=b=>p.admin(b);
+  const productId=a({action:'saveProduct',name:'Collar',price:25000,stock:3}).productId;
+  const shiftId=a({action:'openCash',opening:10000}).current.id;
+  const sale={action:'productSale',requestId:'proof-sale-000001',shiftId,items:[{id:productId,quantity:1,price:25000}],cash:5000,transfer:20000,transferConfirmed:true,proofRequired:true};
+  assert.throws(()=>a(sale));assert.throws(()=>a({...sale,proof:'YWJjZA=='}));
+  const proof=Buffer.from([255,216,255,217]).toString('base64');const saved=a({...sale,proof}).sale;
+  assert.ok(saved.proofDigest);assert.equal(a({action:'saleProof',saleId:saved.id}).image,proof);
+  assert.equal(a({...sale,proof}).sale.id,saved.id);assert.equal(a({action:'management'}).products[0].stock,2);
+  assert.throws(()=>a({...sale,proof:Buffer.from([255,216,255,1,255,217]).toString('base64')}));
+  p=createPet({dir,now});assert.equal(a({...sale,proof}).sale.id,saved.id);assert.equal(a({action:'saleProof',saleId:saved.id}).image,proof);
+  assert.ok(!JSON.stringify(a({action:'management'})).includes(proof));assert.equal(a({action:'management'}).current.total,25000);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
