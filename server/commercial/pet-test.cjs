@@ -119,3 +119,50 @@ test('PET booking: one form, duplicate photo delivery, 3-day capacity, multiple 
   assert.ok([c,d,e,f].every(x=>x.status==='review'));
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET calendar: confirmed-only badges, staff reschedule conflict/stale guard and customer self-rebooking',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-reschedule-'));const at=instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net',sent=[];let n=0;
+ try{
+  createPet({dir,now:()=>at});const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));db.settings.enabled=true;
+  const row=(id,date,hour,status)=>({id,jid,date,start:instant(date,hour),end:instant(date,hour)+90*60000,status,price:50000,minutes:90,expiresAt:instant(date,hour),owner:'Ana',pet:id,service:'Baño',ownerUid:'owner',petUid:'pet',created:at,updated:at});
+  db.appointments={'PET-AAAAAAAA':row('PET-AAAAAAAA','2026-12-16','09:00','confirmed'),'PET-BBBBBBBB':row('PET-BBBBBBBB','2026-12-17','09:00','confirmed'),'PET-CCCCCCCC':row('PET-CCCCCCCC','2026-12-16','12:00','review'),'PET-DDDDDDDD':row('PET-DDDDDDDD','2026-12-16','14:00','completed'),'PET-EEEEEEEE':row('PET-EEEEEEEE','2026-12-16','16:00','cancelled')};fs.writeFileSync(file,JSON.stringify(db));
+  const p=createPet({dir,now:()=>at,sendMessage:async(_,j,t)=>sent.push(t)}),id='PET-AAAAAAAA';
+  assert.deepEqual(p.list('2026-12-16').confirmedByDate,{'2026-12-16':1,'2026-12-17':1});assert.deepEqual(p.list('2027-01-01').confirmedByDate,{});
+  const a=p.admin({action:'rescheduleSlots',id,date:'2026-12-17'});
+  assert.ok(!a.slots.includes('09:00'));assert.ok(a.slots.includes('10:30'));
+  const cmd={action:'reschedule',id,date:'2026-12-17',hour:'10:30',expectedStart:a.expectedStart,customerAgreed:true};
+  assert.throws(()=>p.admin({...cmd,hour:'09:00'}));assert.throws(()=>p.admin({...cmd,customerAgreed:false}));
+  assert.equal(p.list('2026-12-16').confirmedByDate['2026-12-16'],1);
+  const moved=p.admin(cmd).appointment;assert.equal(moved.id,id);assert.equal(moved.ownerUid,'owner');assert.equal(moved.petUid,'pet');assert.equal(moved.price,50000);assert.equal(moved.reschedules.length,1);assert.throws(()=>p.admin(cmd));
+  assert.deepEqual(p.list('2026-12-17').confirmedByDate,{'2026-12-17':2});
+  assert.ok(p.available('2026-12-16',90).includes('09:00'));
+  const send=t=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{}},{},t);
+  await send('REAGENDAR');assert.match(sent.at(-1),/Cuál cita/);await send('REAGENDAR '+id);
+  await send('2026-12-18');await send('09:00');await send('SI');assert.match(sent.at(-1),/Cita reagendada/);
+  assert.equal(p.list('2026-12-18').appointments[0].id,id);assert.deepEqual(p.list('2026-12-18').confirmedByDate,{'2026-12-17':1,'2026-12-18':1});
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PET retail cash: inventory, cash/transfer/mixed, combined service, retry and reconciliation',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-retail-'));const now=()=>instant('2026-12-15','09:00');
+ try{
+  let p=createPet({dir,now}),a=b=>p.admin(b);
+  const productId=a({action:'saveProduct',name:'Champú',price:20000,stock:6}).productId;
+  const sh=a({action:'openCash',opening:10000}).current;
+  const sale=(id,quantity,cash,transfer,verified=true)=>({action:'productSale',requestId:id,shiftId:sh.id,items:[{id:productId,quantity,price:20000}],cash,transfer,transferConfirmed:verified});
+  const cash=sale('product-sale-cash-0001',1,20000,0);const first=a(cash).sale;assert.equal(first.method,'cash');assert.equal(a(cash).sale.id,first.id);
+  const transfer=sale('product-sale-trans-0002',1,0,20000);assert.throws(()=>a({...transfer,transferConfirmed:false}));assert.equal(a(transfer).sale.method,'transfer');
+  const mixed=sale('product-sale-mixed-0003',1,10000,10000);assert.equal(a(mixed).sale.method,'mixed');
+  assert.throws(()=>a(sale('product-sale-stock-0004',4,80000,0)));
+  assert.equal(a({action:'management'}).products[0].stock,3);
+  assert.throws(()=>a({action:'saveProduct',productId,name:'Champú',price:21000,stock:6,revision:1}));
+  const owner=a({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid,pet=a({action:'savePet',ownerUid:owner,name:'Molly',size:'Mediano'}).petUid;
+  const id=a({action:'recordService',requestId:'manual-service-000012',petUid:pet,service:'Baño',price:50000}).id;
+  const combined={...sale('combined-sale-0000001',2,40000,50000),action:'checkout',id};
+  const result=a(combined).sale;assert.equal(result.total,90000);assert.equal(result.serviceTotal,50000);assert.equal(result.items.length,1);assert.equal(result.items[0].quantity,2);
+  assert.equal(a(combined).sale.id,result.id);assert.equal(a({action:'management'}).products[0].stock,1);
+  p=createPet({dir,now});assert.equal(a(cash).sale.id,first.id);assert.equal(a(combined).sale.id,result.id);
+  const state=a({action:'management'});assert.equal(state.current.total,150000);assert.equal(state.current.cash,70000);assert.equal(state.current.transfer,80000);assert.equal(state.current.expectedCash,80000);assert.equal(state.dueCount,0);
+  assert.equal(a({action:'closeCash',shiftId:sh.id,counted:80000}).shift.difference,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
