@@ -16,6 +16,7 @@ jobs:
         run: |
           bash -n server/installer/install.sh
           bash -n server/installer/setup-all.sh
+          bash -n server/installer/central-enroll.sh
           bash -n server/installer/setup-remote.sh
           if [ -d central ]; then bash -n central/install-agent.sh; node --check central/agent.mjs; node --test central/agent-ready-test.mjs central/cloudflare/core-test.mjs; fi
           bash -n server/installer/supervisor-ready.sh

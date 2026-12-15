@@ -86,9 +86,15 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
  }
  const implementations={
   async centralEnroll(authorization,phone,data){
-   if(!centralStatus().available)throw new ControlError('Actualiza el instalador POS antes de vincular.');
-   const p=spawn(bin('bash'),[path.join(root,'central-enroll.sh'),data.origin],{env,stdio:['pipe','ignore','ignore']});
-   p.stdin.on('error',()=>{});p.stdin.end(data.code+'\n');
+   return implementations.centralSetup(data,false);
+  },
+  async centralRepair(){return implementations.centralSetup({},true);},
+  async centralSetup(data,resume){
+   const status=centralStatus();
+   if(!status.available)throw new ControlError('Actualiza el instalador POS antes de vincular.');
+   if(resume!==status.linked)throw new ControlError(status.linked?'Ya vinculado. Usa verificar agente.':'Registra el código de activación primero.');
+   const p=spawn(bin('bash'),[path.join(root,'central-enroll.sh'),resume?'--resume':data.origin],{env,stdio:['pipe','ignore','ignore']});
+   p.stdin.on('error',()=>{});p.stdin.end(resume?'':data.code+'\n');
    await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{p.kill();reject(new ControlError('Activación no confirmada. Consulta estado antes de repetir.'));},240000);
     p.once('error',()=>{clearTimeout(timer);reject(new ControlError('No se pudo iniciar la vinculación.'));});
     p.once('close',c=>{clearTimeout(timer);c===0?resolve():reject(new ControlError('Vinculación no confirmada. Consulta estado antes de repetir.'));});});
@@ -156,7 +162,7 @@ function createControl({root=__dirname,home=process.env.HOME,prefix=process.env.
   if(req.method!=='POST')return send(res,405,{error:'Método inválido'});
   try{
    let chunks=[],len=0;for await(const chunk of req){len+=chunk.length;if(len>1024)return send(res,413,{error:'Solicitud demasiado grande'});chunks.push(chunk);}
-   const data=JSON.parse(Buffer.concat(chunks));if(!data||Array.isArray(data)||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
+   const data=JSON.parse(Buffer.concat(chunks));if(!data||Array.isArray(data)||data.action==='centralSetup'||!Object.hasOwn(actions,data.action)||typeof actions[data.action]!=='function')return send(res,400,{error:'Acción no permitida'});
    if(data.action==='pair'){
     if(Object.keys(data).length!==2||typeof data.phone!=='string'||!/^[1-9]\d{7,14}$/.test(data.phone))return send(res,400,{error:'Introduce un número internacional válido (8–15 dígitos).'});
    }else if(data.action==='centralEnroll'){

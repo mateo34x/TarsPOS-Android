@@ -60,7 +60,7 @@ final class ServerControlPage extends InstallerPage {
         centralLabel=detail(centralCard);
         centralButton=activity.text("Vincular con Central",16,activity.PALE,true);
         centralButton.setMinHeight(activity.dp(48));centralButton.setGravity(Gravity.CENTER_VERTICAL);
-        centralButton.setOnClickListener(v->centralDialog());centralCard.addView(centralButton);
+        centralButton.setOnClickListener(v->{JSONObject c=latest==null?null:latest.optJSONObject("central");if(c!=null&&c.optBoolean("linked")){send("centralRepair");}else centralDialog();});centralCard.addView(centralButton);
         centralCard.setVisibility(View.GONE);
         LinearLayout row = row();
         tile(row,"Iniciar","start",R.drawable.ic_server_play,0xff173928,GREEN,() -> command("Iniciar","start"));

@@ -411,3 +411,28 @@ test('R15 no commercial phone required; pairing payload requires explicit intern
   assert.equal(cfg.read(root).phone,'');
  }finally{if(server)await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('POS app enrollment accepts only admin, fixed HTTPS origin, exact payload; repair does not require a new code',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-pos-central-app-'));let server;
+ try{
+  cfg.create(root,{name:'QA',address:'',phone:''});
+  for(const n of ['access.js','recovery-store.js','catalog.js','usb-printer.js'])fs.copyFileSync(path.join(__dirname,'../commercial',n),path.join(root,n));
+  fs.copyFileSync(path.join(__dirname,'control.cjs'),path.join(root,'control.cjs'));
+  const key=require(path.join(root,'access')).issue(root,'qa');
+  let calls=[];
+  server=require(path.join(root,'control.cjs')).createControl({root,home:root,prefix:root,port:0,ops:{centralEnroll:async(auth,phone,data)=>{assert.equal(auth,'Bearer '+key);calls.push(data.action);},centralRepair:async()=>{calls.push('centralRepair');},centralSetup:async()=>{throw Error('internal helper must never be exposed');}}});
+  await new Promise(r=>server.once('listening',r));
+  const url='http://127.0.0.1:'+server.address().port+'/api/server-control',code='b'.repeat(64),origin='https://tarspos-android.mateo15rg.workers.dev';
+  const post=(body,token=key)=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  for(const body of [{action:'centralEnroll',origin:'http://localhost',code},{action:'centralEnroll',origin,code:'invalid'},{action:'centralEnroll',origin,code,extra:true},{action:'centralSetup'},{action:'centralRepair',code}])assert.equal((await post(body)).status,400);
+  assert.equal((await post({action:'centralEnroll',origin,code},'a'.repeat(64))).status,401);
+  assert.equal((await post({action:'centralEnroll',origin,code})).status,202);
+  for(let i=0;i<20&&calls.length===0;i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(calls,['centralEnroll']);
+  assert.equal((await post({action:'centralRepair'})).status,202);
+  for(let i=0;i<20&&calls.length<2;i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(calls,['centralEnroll','centralRepair']);
+  const snapshot=await (await fetch(url,{headers:{Authorization:'Bearer '+key}})).text();
+  assert.ok(!snapshot.includes(code));assert.ok(!snapshot.includes(key));
+ }finally{if(server)await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
+});

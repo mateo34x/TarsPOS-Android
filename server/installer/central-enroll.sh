@@ -5,9 +5,10 @@ umask 077
 here="$(cd "$(dirname "$0")" && pwd -P)"
 root="$HOME/.tars-pos-installer";dir="$HOME/.tars-central-agent"
 [[ "$here" == "$root" && -f "$root/.setup-android-key" && ! -e "$root/pet-mode" && ! -L "$dir" ]]
-[[ $# == 1 && "$1" == 'https://tarspos-android.mateo15rg.workers.dev' ]]
-read -r code
-[[ "$code" =~ ^[a-f0-9]{64}$ ]]
+[[ $# == 1 ]]
+origin='https://tarspos-android.mateo15rg.workers.dev'
+resume=false
+if [[ "$1" == --resume ]];then resume=true;else [[ "$1" == "$origin" ]];read -r code;[[ "$code" =~ ^[a-f0-9]{64}$ ]];fi
 export SVDIR="$PREFIX/var/service"
 source "$here/supervisor-ready.sh"
 mkdir -p -m 700 "$dir"
@@ -17,11 +18,14 @@ if [[ -e "$svc" || -L "$svc" ]];then
  [[ -L "$svc" && "$(readlink "$svc")" == "$dest" && -f "$dir/config.json" ]] || exit 1
 fi
 if [[ ! -f "$dir/config.json" ]];then
+ [[ "$resume" == false ]]
  [[ ! -e "$dest" && ! -e "$svc" && ! -L "$svc" ]] || exit 1
- printf '%s' "$code" | node "$here/pos-central-agent.mjs" enroll "$1"
+ printf '%s' "$code" | node "$here/pos-central-agent.mjs" enroll "$origin"
+elif [[ "$resume" == false ]];then
+ echo 'Agente ya vinculado; usa verificar agente.' >&2;exit 1
 fi
 unset code
-node - "$dir/config.json" "$1" <<'JS'
+node - "$dir/config.json" "$origin" <<'JS'
 const fs=require('fs'),c=JSON.parse(fs.readFileSync(process.argv[2]));
 if(c.origin!==process.argv[3]||(c.product!==undefined&&c.product!=='pos')||!(/^[a-f0-9-]{36}$/.test(c.id))||!(/^[a-f0-9]{64}$/.test(c.key)))process.exit(1);
 JS

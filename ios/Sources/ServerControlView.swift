@@ -104,7 +104,7 @@ struct ServerControlView: View {
         return VStack(alignment:.leading,spacing:10){
             Label(c.flag("linked") ? "Central · Vinculado":"Central · Sin vincular",systemImage:"link.circle").font(.headline)
             Button(c.flag("linked") ? "Verificar / recuperar agente":"Vincular con Central"){
-                centralOrigin="https://tarspos-android.mateo15rg.workers.dev";centralCode="";showingCentral=true
+                if c.flag("linked"){Task{await execute("centralRepair")}}else{centralOrigin="https://tarspos-android.mateo15rg.workers.dev";centralCode="";showingCentral=true}
             }.disabled(disabled || !c.flag("available")).tint(brand)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(cardColor,in:RoundedRectangle(cornerRadius:16))
     }
