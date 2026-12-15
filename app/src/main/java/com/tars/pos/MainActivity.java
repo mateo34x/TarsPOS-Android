@@ -990,7 +990,7 @@ public class MainActivity extends AppCompatActivity {
   return "customer".equals(c.optString("assigned"))?"Atención pendiente":"Atención asignada";
  }
 
- private private boolean validMapPoint(JSONObject point){if(point==null)return false;double lat=point.optDouble("lat",Double.NaN),lng=point.optDouble("lng",Double.NaN);return Double.isFinite(lat)&&Double.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180;}
+ private boolean validMapPoint(JSONObject point){if(point==null)return false;double lat=point.optDouble("lat",Double.NaN),lng=point.optDouble("lng",Double.NaN);return Double.isFinite(lat)&&Double.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180;}
  void openMapPoint(JSONObject point){if(!validMapPoint(point))return;try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query="+point.optDouble("lat")+","+point.optDouble("lng"))));}catch(Exception e){Toast.makeText(this,"No hay aplicación para abrir Google Maps",Toast.LENGTH_LONG).show();}}
  void draftOperations(LinearLayout slot,JSONObject conversation,JSONObject draft){
   if(draft==null||!draft.optString("id").startsWith("d-"))return;
