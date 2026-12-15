@@ -63,7 +63,7 @@ async function transfer(bytes) {
   const device = await usbDevice(3000);
   const home = path.join(process.env.HOME, 'TarsPOS');
   const target = path.join(home, 'receipt.bin');
-  fs.writeFileSync(target, bytes, {mode:0o600});
+  fs.writeFileSync(target, bytes, {mode:0o600,flag:'wx'});
   try {
     const r = await exec('termux-usb', ['-e', path.join(home,'printer_dynamic'), device], {timeout:25000});
     if (!r.stdout.includes('ENVIO USB EXITOSO')) throw Error(r.stdout || r.stderr || 'Envio no confirmado');
@@ -71,11 +71,46 @@ async function transfer(bytes) {
     throw Error('Impresion no confirmada: ' + (e.stdout || e.stderr || e.message).trim());
   } finally { try {fs.unlinkSync(target);} catch {} }
 }
-let queue=Promise.resolve();
-function printer(bytes){
-  const operation=queue.then(()=>transfer(bytes));
-  queue=operation.catch(()=>{});
+// Persistent USB safety journal. No receipt bytes, keys, names or addresses.
+const journal=path.join(__dirname,'.printer-events.json');
+function printJournal(){
+  try{const j=JSON.parse(fs.readFileSync(journal,'utf8'));if(!j||!Array.isArray(j.events)||typeof j.paused!=='boolean')throw Error('invalid');return j;}
+  catch(e){if(e.code==='ENOENT')return {paused:false,events:[]};return {paused:true,events:[{at:Date.now(),message:'Registro USB ilegible; impresión suspendida'}]};}
+}
+function record(j,message,paused=j.paused){
+  j.paused=paused;j.events=[...j.events,{at:Date.now(),message}].slice(-120);
+  require('./recovery-store').atomic(journal,JSON.stringify(j));
+}
+let queue=Promise.resolve(),pending=0;
+function printer(bytes,meta={}){
+  if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>65536)return Promise.reject(Error('Tamaño de recibo no permitido'));
+  if(pending>=8)return Promise.reject(Error('Cola USB llena; revisar antes de repetir'));
+  const tag=typeof meta.id==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(meta.id)?' #'+meta.id:'';
+  const kind=['order','copy','correction','test','pet'].includes(meta.kind)?meta.kind:'receipt';
+  const job=require('node:crypto').randomBytes(5).toString('hex');
+  pending++;
+  const operation=queue.then(async()=>{
+    const j=printJournal();
+    if(j.paused&&kind!=='test'){
+      record(j,'USB '+job+' '+kind+tag+' · bloqueado por seguridad');
+      throw Error('Impresión suspendida; comprueba el papel y ejecuta una prueba USB manual');
+    }
+    // Only an explicitly requested USB test can resume after an uncertain send.
+    if(j.paused&&kind==='test'){
+      const last=j.events.filter(e=>typeof e.message==='string'&&/· (envío iniciado|no confirmado)$/.test(e.message)).at(-1);
+      if(last&&Date.now()-last.at<30000)throw Error('Espera 30 segundos y revisa físicamente la impresora');
+    }
+    const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex').slice(0,12);
+    record(j,'USB '+job+' '+kind+tag+' · '+bytes.length+' B · '+hash+' · envío iniciado',true);
+    try{
+      await transfer(bytes);
+      record(j,'USB '+job+' '+kind+tag+' · enviado al USB (papel no verificado)',false);
+    }catch{
+      record(j,'USB '+job+' '+kind+tag+' · no confirmado',true);
+      throw Error('Impresión no confirmada; cola suspendida, no se reintentará automáticamente');
+    }
+  });
+  queue=operation.catch(()=>{}).finally(()=>{pending--;});
   return operation;
 }
-
-module.exports={usbDevice,preparePrinter,startUsbMonitor,printer};
+module.exports={usbDevice,preparePrinter,startUsbMonitor,printer,printJournal};

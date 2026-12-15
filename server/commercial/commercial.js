@@ -218,13 +218,14 @@ const printLabel=o=>({sent:'Recibo enviado.',disabled:'Impresión desactivada.',
 const currentPrint=new WeakMap();
 let automaticPrints=Promise.resolve();
 async function printOrder(o,corrected=false){
+  if(DYNAMIC&&o.test&&print===printer){o.printStatus='simulated';save();return;}
  if(!autoPrint()){
   if(o.printStatus==='uncertain')(o.printHistory??=[]).push({at:Date.now(),state:'uncertain',reason:'previous-revision'});
   o.printStatus=skipped();save();return;
  }
  const ticket=receipt(o,false,corrected,profile());
  o.printStatus='sending';save();
- async function transfer(){try{await print(ticket);return 'sent';}catch{return 'uncertain';}}
+ async function transfer(){try{await print(ticket,{kind:corrected?'correction':'order',id:String(o.id)});return 'sent';}catch{return 'uncertain';}}
  if(!backgroundPrinting){o.printStatus=await transfer();save();return;}
  const job=Symbol('print');
  currentPrint.set(o,job);
@@ -413,7 +414,7 @@ async function groupHandle(m,s,body){
   else if(c.mode==='reprint'){if(order.stage!=='confirmed'){await say('Pedido no confirmado.');return true;}await control(s,j,`Reimprimir #${id}?\n1. Confirmar copia\n2. Cancelar`,{kind:'reprint',order:id});}
   else if(order.stage==='confirmed'&&(order.fulfillment||'preparing')===c.mode){await control(s,j,`Pedido #${id}: ${status(order)}\n1. Marcar ${c.mode==='preparing'?'despachado':'entregado'}\n2. Volver`,{kind:'fulfill',order:id,from:c.mode,actor:who});}else await say('El estado del pedido cambió.');return true;
  }
- if(c.kind==='reprint'){if(t==='1'&&printerMode()==='off'){await say('Activa impresión manual o automática primero');return true;}if(t==='1'&&o?.stage==='confirmed'){o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()));o.printStatus='sent';save();await say('Copia enviada.');delete controls()[quoted(m)];save();}catch(e){o.printStatus='uncertain';save();await say('Impresión no confirmada. Revisa antes de intentar otra copia.');}}else if(t==='2'){delete controls()[quoted(m)];save();await say('Cancelado.');}else await say('Elige 1 o 2.');return true;}
+ if(c.kind==='reprint'){if(t==='1'&&printerMode()==='off'){await say('Activa impresión manual o automática primero');return true;}if(t==='1'&&o?.stage==='confirmed'){if(DYNAMIC&&(o.test||o.printStatus==='sending'||Date.now()-(o.lastReprintAt||0)<5000)){await say('Impresión de prueba o reciente; revisa antes de repetir.');return true;}o.lastReprintAt=Date.now();o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()),{kind:'copy',id:String(o.id)});o.printStatus='sent';save();await say('Copia enviada.');delete controls()[quoted(m)];save();}catch(e){o.printStatus='uncertain';save();await say('Impresión no confirmada. Revisa antes de intentar otra copia.');}}else if(t==='2'){delete controls()[quoted(m)];save();await say('Cancelado.');}else await say('Elige 1 o 2.');return true;}
  if(c.kind==='fulfill'){if(t==='1'&&o?.stage==='confirmed'&&(o.fulfillment||'preparing')===c.from){smart.transition(o,{expected:c.from,value:c.from==='preparing'?'dispatched':'delivered',actor:who,test:!!o.test});await say(`#${o.id}: ${status(o)}`);}else if(t==='2')await panel(s,j,who);else await say('Opción inválida o estado cambiado.');return true;}
  return true;
 }
@@ -1032,7 +1033,7 @@ let o=draftStore.get(adminReference(a[1]));if(!o){await reply('Pedido no encontr
 if(cmd==='!posprecio'){let fee=money(a.slice(2).join(' '));if(o.stage!=='quote'||fee==null){await reply('Uso: !posprecio ID VALOR (pedido esperando cotización)');return true;}o.deliveryFee=fee;o.routeProvider=null;o.deliverySurcharge=0;o.deliveryPricingMode='manual';await payment(o);if(chat!==o.chat)await reply('Cotización enviada.');return true;}
 if(cmd==='!pospago'){if(o.stage==='verify_transfer'&&o.proof){await verifyNew(s,o);await reply('Pago verificado.');return true;}if(o.stage!=='confirmed'||o.payment!=='transfer'||!o.proof){await reply('No hay transferencia pendiente en ese pedido.');return true;}if(!o.verified){o.verified=true;save();await send(o.chat,`✅ Pago del pedido #${o.id} verificado.`);}await reply('Pago marcado como verificado.');return true;}
 if(cmd==='!poshumano'||cmd==='!posretomar'){if(o.test){await reply('No aplica a pedidos de prueba.');return true;}await changeHuman(s,o,cmd==='!poshumano','owner');await reply(cmd==='!poshumano'?'Atención humana activa para #'+o.id:'Atención automática reanudada para #'+o.id);return true;}
-if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresión manual o automática primero');return true;}if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()));o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
+if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresión manual o automática primero');return true;}if(o.stage!=='confirmed'){await reply('Pedido no confirmado.');return true;}if(DYNAMIC&&(o.test||o.printStatus==='sending'||Date.now()-(o.lastReprintAt||0)<5000)){await reply('Impresión de prueba o reciente; revisa antes de repetir.');return true;}o.lastReprintAt=Date.now();o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()),{kind:'copy',id:String(o.id)});o.printStatus='sent';save();await reply('Copia enviada.');}catch(e){o.printStatus='uncertain';save();await reply('Impresión no confirmada: '+e.message);}return true;}}
 const p=conversationalIntent(body)||phrase(body);
 const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
 const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
@@ -1270,7 +1271,7 @@ async function appAction(s,a,test,actor){
   if(!test&&(!Number.isSafeInteger(a.revision)||a.revision<0))fail('Actualiza la aplicación y vuelve a abrir el pedido');
   return smart.transition(o,{expected:a.expected,revision:a.revision,value:a.value,actor:'app:'+actor,test,cashConfirmed:a.cashConfirmed===true});
  }
- if(action==='reprint'){if(test)return 'Impresión simulada';if(printerMode()==='off')fail('Activa impresión manual o automática primero');if(o.stage!=='confirmed')fail('Solo pedidos confirmados');if(DYNAMIC&&(o.printStatus==='sending'||Date.now()-(o.lastReprintAt||0)<5000))fail('Ya hay una impresión reciente o pendiente. Revisa el papel.');o.lastReprintAt=Date.now();o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()));o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
+ if(action==='reprint'){if(test)return 'Impresión simulada';if(printerMode()==='off')fail('Activa impresión manual o automática primero');if(o.stage!=='confirmed')fail('Solo pedidos confirmados');if(DYNAMIC&&(o.printStatus==='sending'||Date.now()-(o.lastReprintAt||0)<5000))fail('Ya hay una impresión reciente o pendiente. Revisa el papel.');o.lastReprintAt=Date.now();o.printStatus='sending';save();try{await print(receipt(o,true,false,profile()),{kind:'copy',id:String(o.id)});o.printStatus='sent';save();return 'Copia enviada a impresora';}catch(e){o.printStatus='uncertain';save();fail('Impresión no confirmada; revisa antes de repetir');}}
  if(action==='quote'){online();if(o.stage!=='quote'||!Number.isSafeInteger(a.value)||a.value<0||a.value>99999999)fail('Cotización inválida');o.deliveryFee=a.value;o.routeProvider=null;o.deliverySurcharge=0;o.deliveryPricingMode='manual';await offer(s,o);return 'Cotización enviada';}
  if(action==='proof'){online();if(o.stage!=='verify_transfer'||!o.proof)fail('No hay comprobante pendiente');if(a.value==='approve'){await verifyNew(s,o);return 'Pago verificado';}if(a.value==='reject'){delete o.proof;o.stage='proof';save();return 'Nuevo comprobante solicitado'+await notify('No hemos podido verificar el pago. Envía nuevamente el comprobante.');}fail('Acción inválida');}
  if(action==='assign'){if(o.stage!=='confirmed'||o.delivery!=='delivery'||o.fulfillment==='delivered'||!courierList().includes(a.value))fail('Domicilio o domiciliario no disponible');o.courier=a.value;o.assignedAt=Date.now();o.assignedBy='owner';save();return 'Domiciliario asignado';}
@@ -1307,7 +1308,7 @@ return {
  }:undefined,
  testPrinter:DYNAMIC?async authorize=>{
   authorize();
-  await print(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS POS\nPRUEBA USB - SIN VENTA\n'+new Date().toISOString()+'\n\n'),Buffer.from([29,86,0])]));
+  await print(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS POS\nPRUEBA USB - SIN VENTA\n'+new Date().toISOString()+'\n\n'),Buffer.from([29,86,0])]),{kind:'test'});
   return 'Datos de prueba enviados por USB. Comprueba el papel.';
  }:undefined,
  printerMode,readProof,menuSettings:()=>({...whatsappMenu.view(),catalogText:menu()}), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
