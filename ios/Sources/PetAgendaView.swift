@@ -261,7 +261,14 @@ struct PetAgendaView: View {
                 Text(a.str("owner")+" · +"+a.str("phone")).font(.subheadline).foregroundStyle(TarsTheme.muted)
                 Text("Tamaño: "+a.str("size"));Text("Observaciones: "+a.str("observations"))
                 Text(a["price"] is NSNull ? "Precio pendiente":(a.flag("priceFinal") || a.str("status")=="completed" ? "Precio final: $":"Valor estimado: $")+String(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
-                if !a.rows("notifications").isEmpty{DisclosureGroup("Historial de avisos · "+String(a.rows("notifications").count)){ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}}.font(.caption)}
+                notificationHistory(a)
+                appointmentActions(a)
+            }.disabled(loading)
+    }
+    @ViewBuilder private func notificationHistory(_ a:JSON)->some View{
+        if !a.rows("notifications").isEmpty{DisclosureGroup("Historial de avisos · "+String(a.rows("notifications").count)){ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}}.font(.caption)}
+    }
+    @ViewBuilder private func appointmentActions(_ a:JSON)->some View{
                 HStack(spacing:8){if a.flag("hasPhoto"){actionButton("Ver foto","photo"){Task{await loadPhoto(a.str("id"))}}};if a.str("status")=="confirmed"{rebookButton(a)}}
                 if a.str("status")=="review"{actionButton("Valorar y cotizar","checkmark.circle",primary:true){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
                 if !a.obj("rebookProposal").isEmpty{let p=a.obj("rebookProposal");VStack(alignment:.leading,spacing:4){Label("Esperando respuesta del cliente",systemImage:"clock").foregroundStyle(.orange);Text(p.str("date")+" · "+p.str("hour"));Text(p.str("reason")).foregroundStyle(TarsTheme.muted)}.font(.caption).padding(10).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:10))}
@@ -275,7 +282,6 @@ struct PetAgendaView: View {
                     if state != "sending"{Button(copy ? "Imprimir copia":"Imprimir comprobante"){ask(["action":"print","id":a.str("id"),"confirmCopy":copy])}}
                 }
                 if ["review","quoted","confirmed"].contains(a.str("status")){actionButton("Cancelar cita","xmark.circle",danger:true){ask(["action":"cancel","id":a.str("id")])}}
-            }.disabled(loading)
     }
     private func ask(_ action:JSON){pendingAction=action;confirm=true}
     private func load()async{
