@@ -13,7 +13,7 @@ export SVDIR="$PREFIX/var/service"
 [[ ! -e "$root/pet-mode" ]]
 for t in node openssl flock sv sv-enable svlogd;do command -v "$t" >/dev/null || { echo "Falta $t en Termux. Completa la instalación original.";exit 1; };done
 node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("net").isIPv4(h)||v[3]===0||v[3]===255||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip"
-exec 8>"$HOME/.tars-remote.lock";flock -n 8
+exec 8>"$HOME/.tars-remote.lock";flock -n 8 || { echo 'Ya hay una configuración en curso; cierra el asistente anterior y vuelve a intentar.' >&2;exit 1; }
 [[ ! -L "$state" && ! -L "$certdir" ]] || exit 1
 mkdir -p -m 700 "$state" "$certdir" "$SVDIR"
 name=tars-private-tls
@@ -171,4 +171,4 @@ echo 'Clave individual del propietario (no compartir fuera del negocio):'
 cat "$keyfile";printf '\n'
 echo 'Sin VPN en la misma red Wi-Fi. No se ha creado ni modificado ningún túnel.'
 echo 'Reserva la IP del servidor en el router. Prueba en modo TEST desde otro dispositivo.'
-read -r -p 'Pulsa Enter para cerrar cuando hayas guardado los datos.' _ || true
+if [[ "${2:-}" != --remote ]];then read -r -p 'Pulsa Enter para cerrar cuando hayas guardado los datos.' _ || true;fi

@@ -14,7 +14,7 @@ struct InstallerSetup:View{
     var body:some View{
         Form{
             Section("Guía incluida · TARS POS 1.0.4"){
-                Text("Servidor compatible: 4c750ee. Los comandos se ejecutan en Termux del Android, no en iPhone. No necesitas regresar al chat.")
+                Text("Servidor compatible: 82b8815. Los comandos se ejecutan en Termux del Android, no en iPhone. No necesitas regresar al chat.")
                 if !copied.isEmpty{Text("Comando copiado: "+copied).font(.caption).foregroundStyle(.secondary)}
             }
             Section("1 · Preparar Android"){
@@ -26,15 +26,15 @@ struct InstallerSetup:View{
             }
             Section("3 · Instalación nueva"){
                 Text("Solo para un Android sin POS instalado. Descarga la versión fija del servidor compatible con esta app. Nombre y dirección del negocio; WhatsApp ahora: n; copiar clave: s. Si ya existe una instalación, el comando se detiene.").font(.subheadline)
-                Button("Copiar instalación nueva"){UIPasteboard.general.string="(set -e; if [ -e ~/.tars-pos-installer ] || [ -e ~/TARS-POS ]; then echo 'Ya existe una instalación o descarga. Usa Reanudar o soporte; no borres datos.'; exit 1; fi; pkg update -y; pkg install git -y; git clone --branch pos-design-mixed-v101 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-POS; git -C ~/TARS-POS checkout --detach 4c750eeb3b82632260e9138f4055b474f54ea28e; bash ~/TARS-POS/server/installer/install.sh all)";copied="Copiar instalación nueva"}
+                Button("Copiar instalación nueva"){UIPasteboard.general.string="(set -e; if [ -e ~/.tars-pos-installer ] || [ -e ~/TARS-POS ]; then echo 'Ya existe una instalación o descarga. Usa Reanudar o soporte; no borres datos.'; exit 1; fi; pkg update -y; pkg install git -y; git clone --branch pos-design-mixed-v101 --single-branch https://github.com/mateo34x/TarsPOS-Android.git ~/TARS-POS; git -C ~/TARS-POS checkout --detach 82b8815cf9f248d53c4215518063976742c1acb9; bash ~/TARS-POS/server/installer/install.sh all)";copied="Copiar instalación nueva"}
             }
             Section("Actualizar POS existente"){
                 Text("Actualiza con respaldo, sin borrar ventas, sesión ni claves.").font(.subheadline)
-                Button("Copiar actualización"){UIPasteboard.general.string="(set -e; test -d ~/.tars-pos-installer; pkg install git -y; d=$(mktemp -d ~/TARS-POS-Update.XXXXXX); git clone --branch pos-design-mixed-v101 --single-branch https://github.com/mateo34x/TarsPOS-Android.git \"$d\"; git -C \"$d\" checkout --detach 4c750eeb3b82632260e9138f4055b474f54ea28e; bash \"$d/server/installer/upgrade.sh\")";copied="Actualizar servidor"}
+                Button("Copiar actualización"){UIPasteboard.general.string="(set -e; test -d ~/.tars-pos-installer; pkg install git -y; d=$(mktemp -d ~/TARS-POS-Update.XXXXXX); git clone --branch pos-design-mixed-v101 --single-branch https://github.com/mateo34x/TarsPOS-Android.git \"$d\"; git -C \"$d\" checkout --detach 82b8815cf9f248d53c4215518063976742c1acb9; bash \"$d/server/installer/upgrade.sh\")";copied="Actualizar servidor"}
             }
             Section("Reanudar instalación interrumpida"){
                 Text("Solo para una instalación incompleta de esta misma versión y carpeta. No es un actualizador ni un restablecimiento. Si ya hay datos reales, realiza un respaldo antes y consulta soporte si falla.").font(.subheadline)
-                Button("Copiar reanudación"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"4c750eeb3b82632260e9138f4055b474f54ea28e\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/install.sh all)";copied="Copiar reanudación"}
+                Button("Copiar reanudación"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"82b8815cf9f248d53c4215518063976742c1acb9\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/install.sh all)";copied="Copiar reanudación"}
             }
             Section("4 · Conectar Android"){
                 Text("Abre TARS POS e introduce 127.0.0.1 y la clave individual que muestra Termux. No compartas esa clave fuera del negocio.").font(.subheadline)
@@ -44,14 +44,14 @@ struct InstallerSetup:View{
             }
             Section("6 · Wi-Fi local"){
                 Text("En el Android servidor, Configuración técnica > Habilitar acceso por Wi-Fi. Concede el permiso Termux. Si no funciona, usa este comando manual; conserva datos y claves. No necesita Cloudflare.").font(.subheadline)
-                Button("Copiar alternativa Wi-Fi"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"4c750eeb3b82632260e9138f4055b474f54ea28e\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/setup-remote.sh --local)";copied="Copiar alternativa Wi-Fi"}
+                Button("Copiar alternativa Wi-Fi"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"82b8815cf9f248d53c4215518063976742c1acb9\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/setup-remote.sh --local)";copied="Copiar alternativa Wi-Fi"}
             }
             Section("7 · Conectar otro dispositivo"){
                 Text("Misma Wi-Fi: URL https://IP-del-servidor:8766, huella SHA-256 y clave HTTPS. Reserva la IP en el router. Prueba con Cloudflare One apagado. En iPhone permite Red local.").font(.subheadline)
             }
             Section("8 · Acceso remoto opcional"){
                 Text("Solo con negocio vinculado y acceso privado preparado en Central con IP reservada y correo autorizado. El comando configura el conector. Prueba con Cloudflare One desde datos móviles; no publiques puertos del router.").font(.subheadline)
-                Button("Copiar configuración remota"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"4c750eeb3b82632260e9138f4055b474f54ea28e\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/setup-remote.sh --remote)";copied="Copiar configuración remota"}
+                Button("Copiar configuración remota"){UIPasteboard.general.string="([ -d ~/TARS-POS/.git ] && [ \"$(git -C ~/TARS-POS rev-parse HEAD)\" = \"82b8815cf9f248d53c4215518063976742c1acb9\" ] && [ -z \"$(git -C ~/TARS-POS status --porcelain --untracked-files=no)\" ] && bash ~/TARS-POS/server/installer/setup-remote.sh --remote)";copied="Copiar configuración remota"}
             }
             Section("9 · Diagnóstico"){
                 Text("Consulta los servicios sin mostrar las claves. Los servicios TLS o túnel pueden no existir si no habilitaste esas funciones. Comprueba modo Pruebas, WhatsApp, impresora y reinicio físico antes de operar.").font(.subheadline)
