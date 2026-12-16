@@ -159,6 +159,18 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    const svc=db.settings.services.find(s=>s.name===body.service);if(!svc)throw Error('Servicio no disponible');
    return {date:body.date,slots:available(body.date,svc.minutes,'',true),minutes:svc.minutes};
   }
+  if(body.action==='walkIn'){
+   const p=db.pets[body.petUid],o=p&&db.owners[p.ownerUid],svc=db.settings.services.find(s=>s.name===body.service);
+   if(!p||!o||!svc||!Number.isSafeInteger(body.price)||body.price<0||body.price>10000000||!/^[A-Za-z0-9-]{16,80}$/.test(body.requestId||''))throw Error('Revisa mascota, servicio, precio y operación');
+   const prior=Object.values(db.appointments).find(a=>a.manualRequest===body.requestId);
+   if(prior){if(prior.source!=='walkin'||prior.petUid!==p.uid||prior.service!==svc.name||prior.price!==body.price)throw Error('Operación ya utilizada');return {message:'Atención ya registrada',appointment:publicRow(prior)};}
+   const date=today(now()),start=Math.floor(now()/MIN)*MIN,end=start+Math.max(90,svc.minutes)*MIN;
+   if(!db.settings.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay())||start<instant(date,db.settings.open)||end>instant(date,db.settings.close))throw Error('Fuera del horario de atención');
+   if(Object.values(db.appointments).some(a=>a.source!=='counter'&&((active(a)||['completed','delivered'].includes(a.status))&&start<Math.max(a.end,a.groupEnd??0,a.start+90*MIN)&&end>a.start||a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.expiresAt>now()&&start<a.rebookProposal.start+Math.max(90,a.minutes)*MIN&&end>a.rebookProposal.start)))throw Error('No hay capacidad inmediata; agenda otro horario');
+   const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase();
+   const a={id,manualRequest:body.requestId,source:'walkin',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',service:svc.name,minutes:svc.minutes,date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'in_service',observations:clean(body.observations,500),created:now(),updated:now()};
+   write(()=>{db.appointments[id]=a;});return {message:'Atención inmediata iniciada',appointment:publicRow(a)};
+  }
   if(body.action==='manualAppointment'){
    const p=db.pets[body.petUid],o=p&&db.owners[p.ownerUid],svc=db.settings.services.find(s=>s.name===body.service);
    if(!p||!o||!svc||!Number.isSafeInteger(body.price)||body.price<0||body.price>10000000||! /^[A-Za-z0-9-]{16,80}$/.test(body.requestId||''))throw Error('Revisa mascota, servicio, precio y operación');
