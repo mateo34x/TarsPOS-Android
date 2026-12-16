@@ -47,6 +47,7 @@ final class PetAgendaPage extends InstallerPage {
             link.setOnClickListener(v->{if(name.equals("Inbox")){PetInboxPage page=new PetInboxPage(activity);page.show();page.load();}else{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();}});
         }
         body.addView(management);
+        for(String action:new String[]{"Nueva cita","Atención inmediata"})add(body,PetUI.action(activity,action,"calendar",true,()->{PetManagementPage p=new PetManagementPage(activity,false,null,action);p.show();p.load();}),4,0);
         add(body,PetUI.action(activity,"Información del bot","more",false,()->{PetBotInfoPage p=new PetBotInfoPage(activity);p.show();p.load();}),4,0);
         LinearLayout calendar=activity.vertical();calendar.setPadding(d(10),d(8),d(10),d(10));calendar.setBackground(outline(CARD,EDGE,18));
         add(body,calendar,12,12);
