@@ -1371,3 +1371,21 @@ test('POS lab · invalid compound correction preserves valid fields across resta
  assert.equal(after.reviewReady,false);assert.equal(lab.f.prints(),0);
  assert.equal(Object.keys(lab.f.read().orders).length,0);
 });
+
+test('Printer audit: USB failure and duplicate confirmation do not retry automatically after restart',async t=>{
+ const f=fixture(t);let attempts=0;
+ const printer=async()=>{attempts++;throw Error('USB disconnected');};
+ let pos=f.make({print:printer,backgroundPrinting:false});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'recoger');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo');
+ await f.customerMessage(pos,customer,'sí','printer-confirm');
+ const [order]=Object.values(f.read().orders);
+ assert.equal(attempts,1);assert.equal(order.printStatus,'uncertain');
+ assert.deepEqual(order.printHistory.map(h=>h.state),['sending','uncertain']);
+ pos=f.make({print:printer,backgroundPrinting:false});
+ await f.customerMessage(pos,customer,'sí','printer-confirm');
+ await pos.tick(f.socket,()=>f.socket);
+ assert.equal(attempts,1);assert.equal(Object.keys(f.read().orders).length,1);
+ assert.equal(f.get(order.id).printStatus,'uncertain');
+});
