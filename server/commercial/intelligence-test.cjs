@@ -235,3 +235,18 @@ test('Commercial speech: explicit withdrawals and hypothetical actions never aut
  for(const verb of ['cancelar','anular','cambiar','reagendar'])for(const prefix of ['¿Puedo','¿Podría','¿Cómo'])assert.equal(commercialSpeech(prefix+' '+verb+' mi solicitud?'),'inquiry');
  for(const phrase of ['Quiero cancelar mi cita','Necesito cambiar mi pedido','Cancela mi cita'])assert.equal(commercialSpeech(phrase),'statement');
 });
+
+test('Persisted context projection preserves state without leaking customer data',()=>{
+ const {agentProjection}=require('./intelligence');
+ const flags=['hasPendingCorrection','hasPendingConfirmation','hasRecipient','hasDelivery','hasOwner','hasPetProfile','hasObservations','hasPendingPayment'];
+ for(const kind of ['pet','pos'])for(const count of [20,30,50]){
+  for(let turn=0;turn<count;turn++){
+   const context=Object.fromEntries(flags.map((key,i)=>[key,(turn+i)%3===0]));
+   const raw='Nombre: ClientePrivado\nTeléfono: 3001234567\nDirección: CallePrivada';
+   const projected=agentProjection(kind,raw,{stage:'intake',context:{...context,owner:'ClientePrivado',phone:'3001234567',history:['CallePrivada']}});
+   const parsed=JSON.parse(projected);
+   assert.deepEqual(parsed.contexto,context);
+   assert.doesNotMatch(projected,/ClientePrivado|3001234567|CallePrivada|history/);
+  }
+ }
+});

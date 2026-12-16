@@ -84,7 +84,7 @@ function agentProjection(kind,raw,{stage='idle',media='text',context={}}={}){
  const words=privateForm?[]:(source.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z]+/g)||[]).filter(w=>VOCAB.has(w)||EXTRA_WORDS.has(w)).slice(0,75);
  const facts={};
  if(['owner','phone','pet','breed','species','sex','size','service'].includes(context.expectedField))facts.expectedField=context.expectedField;
- for(const k of ['isCorrection','hasStructuredData','isNewPet','newPetSelected','draft','knownCustomer','knownPet','previousService','previousOrder','activeAppointment','activeOrder','hasSchedule','hasCount','hasData','isConfirmation','isCancellation','isRestart','isResume','isRepeat','hasService','hasForm','hasNumber','hasDate','hasHour','hasSelection','hasPhoto','hasEvidence','hasItems','hasPayment'])if(typeof context[k]==='boolean')facts[k]=context[k];
+ for(const k of ['isCorrection','hasStructuredData','isNewPet','newPetSelected','draft','knownCustomer','knownPet','previousService','previousOrder','activeAppointment','activeOrder','hasSchedule','hasCount','hasData','isConfirmation','isCancellation','isRestart','isResume','isRepeat','hasService','hasForm','hasNumber','hasDate','hasHour','hasSelection','hasPhoto','hasEvidence','hasItems','hasPayment','hasPendingCorrection','hasPendingConfirmation','hasRecipient','hasDelivery','hasOwner','hasPetProfile','hasObservations','hasPendingPayment'])if(typeof context[k]==='boolean')facts[k]=context[k];
  // Stage and booleans describe available tools, not identifiable customer data.
  return JSON.stringify({negocio:kind,etapa:safeStage,tipo:safeMedia,palabras:words.join(' '),contexto:facts});
 }
