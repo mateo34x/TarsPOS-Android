@@ -390,17 +390,19 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const resume=/^(?:quiero |quisiera |deseo )?(?:continuar|seguir|retomar|sigamos|continuemos)(?: (?:con |la |mi |esta |el |esa |solicitud|cita|reserva|proceso|por favor)){0,8}$/.test(n);
   const cancelCue=/\b(?:cancelar|cancela|anular|anula|salir|cerrar|abandonar|no quiero continuar)\b/.test(n)&&!/\bno (?:quiero |deseo )?(?:cancelar|anular)\b/.test(n);
   const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
+  const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
   const service=manage.serviceIndex(text,db.settings.services);
-  const context={expectedField:stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!!d?.petUid||pets.length===1,previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
+  const context={isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
   note('ai');
   // Explicit new-pet correction must precede generic conversation and restart.
-  const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
+
   if(newPetCue&&d&&['returnService','returnPet','petChoice','service','intake','pet','breed','size','photo'].includes(stage)&&!(d.members||[]).length){
    const fresh=structuredClone(d);
-   for(const k of ['petUid','pet','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','pendingPlan','agentAwait'])delete fresh[k];
+   if(!fresh.newPetSelected||fresh.petUid)for(const k of ['petUid','pet','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','pendingPlan','agentAwait'])delete fresh[k];
+   fresh.newPetSelected=true;
    fresh.count=fresh.count||1;fresh.members=[];fresh.stage='intake';
    const breed=text.match(/\b(?:de raza|raza)\s+([\p{L}][\p{L} -]{1,50})(?=[.!?,;]|$)/iu);
    if(breed)fresh.breed=clean(breed[1].trim(),100);
@@ -691,15 +693,15 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const owner=Object.values(db.owners).find(x=>x.jid===jid),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&!d.members.some(x=>x.petUid===p.uid)):[];
     const n=d.members.length+1;
     if(owner){d.owner=owner.name;d.phone=owner.phone;}
-    if(pets.length===1&&d.count===1){const pet=pets[0];d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');return 'Hola '+owner.name+' 🐾. ¿Qué servicio deseas para '+pet.name+'?\n'+services()+'\nSi deseas registrar otra mascota, escribe NUEVA MASCOTA.';}
-    if(pets.length){d.petChoices=pets.map(p=>p.uid);next('returnPet');return 'Mascota '+n+' de '+d.count+': selecciona una mascota registrada:\n'+pets.map((p,i)=>(i+1)+'. '+p.name+' · '+p.breed).join('\n')+'\n0. Registrar otra mascota';}
+    if(!d.newPetSelected&&pets.length===1&&d.count===1){const pet=pets[0];d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');return 'Hola '+owner.name+' 🐾. ¿Qué servicio deseas para '+pet.name+'?\n'+services()+'\nSi deseas registrar otra mascota, escribe NUEVA MASCOTA.';}
+    if(!d.newPetSelected&&pets.length){d.petChoices=pets.map(p=>p.uid);next('returnPet');return 'Mascota '+n+' de '+d.count+': selecciona una mascota registrada:\n'+pets.map((p,i)=>(i+1)+'. '+p.name+' · '+p.breed).join('\n')+'\n0. Registrar otra mascota';}
     if(agentExecution){d.agentAwait=nextIntake(d);next('intake');return 'Mascota '+n+' de '+d.count+'\n'+intakeQuestion(d.agentAwait);}
     next('intake');return 'Mascota '+n+' de '+d.count+'\n'+(d.owner&&d.phone?intakeForm().replace('Nombre del cliente:\nTeléfono:\n',''):intakeForm());
    }
    function finishMember(){
     d.members??=[];d.members.push({owner:d.owner,phone:d.phone,pet:d.pet,petUid:d.petUid,breed:d.breed,size:d.size,species:d.species,service:d.service,photo:d.photo,observations:d.observations});
     if(d.members.length<(d.count||1)){
-     for(const k of ['pet','petUid','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices'])delete d[k];
+     for(const k of ['pet','petUid','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','newPetSelected'])delete d[k];
      return startMember();
     }
     if(d.plan){
