@@ -66,10 +66,11 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
   return {image:bytes.toString('base64')};
  }
  case 'management':{
-  const q=norm(body.query);
-  const owners=Object.values(db.owners).map(({jid,...o})=>({...o,pets:Object.values(db.pets).filter(p=>p.ownerUid===o.uid)})).filter(o=>!q||norm([o.name,o.phone,...o.pets.map(p=>p.name+' '+(p.breed||''))].join(' ')).includes(q));
+  const q=norm(body.query),limit=Number.isInteger(body.limit)?Math.max(1,Math.min(100,body.limit)):100;
+  const owners=Object.values(db.owners).map(({jid,...o})=>({...o,pets:Object.values(db.pets).filter(p=>p.ownerUid===o.uid)})).filter(o=>!q||norm([o.name,o.phone,...o.pets.map(p=>p.name+' '+(p.breed||''))].join(' ')).includes(q)).sort((a,b)=>(b.created??0)-(a.created??0)||a.uid.localeCompare(b.uid));
+  const offset=Math.min(Math.max(0,Number.isInteger(body.offset)?body.offset:0),Math.max(0,Math.floor((owners.length-1)/limit)*limit));
   const due=Object.values(db.appointments).filter(a=>a.status==='completed'&&money(a.price)&&!cash.sales[a.id]).sort((a,b)=>b.start-a.start);
-  return {owners:owners.slice(0,100),ownerCount:owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,paidDue:Object.values(db.appointments).filter(a=>a.status==='completed'&&cash.sales[a.id]).slice(0,100).map(publicRow),daily:daily(),current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services,capabilities:{paymentProof:true,rescheduleProposal:true,deliveryPhoto:true},products:Object.values(db.products).sort((a,b)=>a.name.localeCompare(b.name,'es'))};
+  return {owners:owners.slice(offset,offset+limit),ownerCount:owners.length,offset,limit,hasMore:offset+limit<owners.length,due:due.slice(0,100).map(publicRow),dueCount:due.length,paidDue:Object.values(db.appointments).filter(a=>a.status==='completed'&&cash.sales[a.id]).slice(0,100).map(publicRow),daily:daily(),current:summary(cash.shifts[cash.current]),shifts:Object.values(cash.shifts).sort((a,b)=>b.opened-a.opened).slice(0,10).map(summary),services:db.settings.services,capabilities:{paymentProof:true,rescheduleProposal:true,deliveryPhoto:true},products:Object.values(db.products).sort((a,b)=>a.name.localeCompare(b.name,'es'))};
  }
  case 'saveOwner':{
   const name=clean(body.name,100),p=phone(body.phone);if(name.length<2||!p)throw Error('Nombre y teléfono válidos requeridos');
