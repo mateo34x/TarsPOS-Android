@@ -64,7 +64,15 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
       if (mode !== 'real' && mode !== 'test') return send(400,{error:'Modo obligatorio'});
       const test = mode === 'test';
       const route = url.pathname;
-      if(route==='/api/intelligence-status'&&req.method==='GET')return send(200,require('./intelligence').createIntelligence().status());
+      if(route==='/api/intelligence-status'){
+        const ai=require('./intelligence').createIntelligence();
+        if(req.method==='GET')return send(200,ai.status());
+        if(req.method!=='POST')return send(405,{error:'Método inválido'});
+        if(test)return send(400,{error:'Cambia la IA desde modo real'});
+        const data=await readBody(req,1024);if(!admin(req))return send(401,{error:'Acceso revocado'});
+        if(typeof data.enabled!=='boolean')return send(400,{error:'Estado inválido'});
+        return send(200,ai.setEnabled(data.enabled));
+      }
       if(route==='/api/pet-agenda'){
         if(!pet)return send(404,{error:'Servidor TARS Pet no disponible'});
         const selected=test?pet.test:pet.real;
