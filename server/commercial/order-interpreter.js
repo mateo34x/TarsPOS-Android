@@ -246,4 +246,40 @@ function cancelsEdit(text) {
   return /^(?:nada|ninguno|ninguna|no quiero cambiar nada|dejalo asi|mejor no|ya no quiero modificar|cancelar cambio|continuar con mi pedido|esta bien como esta)(?: (?:por favor|gracias))?$/.test(intentPhrase(text));
 }
 
-module.exports={mixedHint,cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
+// Safe fallback: only known catalog aliases, explicit bounded quantities and
+// a narrow ordering vocabulary leave the device. Unknown words (including
+// names, addresses, phone numbers, negations and alternate choices) fail closed.
+function orderProjection(input,catalog){
+ const v=intentPhrase(input);
+ if(typeof input!=='string'||input.length>240||/[\n\r@?¿:;\/]/.test(input)||/\b(?:no|sin|quitar|cambiar|cambia|reemplazar|cancelar|o|mitad|precio|cuesta|vale|transferencia|efectivo|pago|direccion|telefono)\b/.test(v))return null;
+ const aliases=new Map(),ambiguous=new Set();
+ for(const [i,p] of catalog.entries()){
+  if(p.active===false||i>999)continue;
+  for(const val of [p.word,p.name].filter(Boolean)){
+   const name=normalize(val).trim();
+   if(!/^[a-z]+(?: [a-z]+)*$/.test(name))continue;
+   for(const alias of [name,name.endsWith('l')?name+'es':name+'s']){
+    if(aliases.has(alias)&&aliases.get(alias)!==i)ambiguous.add(alias);else aliases.set(alias,i);
+   }
+  }
+ }
+ if(!aliases.size)return null;
+ const generic=new Set('hola buenas me antoja antojan provoca provocan gustaria quisiera quiero deseo necesito que preparen prepare prepararme hagan haga hacer den dar regalen regale regalas regalame regalenme dame deme denme pedir comprar ordenar llevar favor por gracias y con junto acompanado acompanada acompanados acompanadas de el la los las arroz arroces paisa chino unidad unidades porcion porciones para'.split(' '));
+ const names=[...aliases.keys()].sort((a,b)=>b.length-a.length);
+ const tokens=v.replace(/[.,!¡]/g,' ').trim().split(/\s+/),out=[],pairs=[];let q=null;
+ for(let k=0;k<tokens.length;){
+  const t=tokens[k];let match=null;
+  for(const name of names){const parts=name.split(' ');if(parts.every((w,j)=>tokens[k+j]===w)){match={name,len:parts.length};break;}}
+  if(match){
+   if(ambiguous.has(match.name)||q===null||pairs.some(p=>p.i===aliases.get(match.name)))return null;
+   const i=aliases.get(match.name);pairs.push({i,q});out.push('producto '+i);q=null;k+=match.len;continue;
+  }
+  const n=quantities.get(t)??(/^\d{1,2}$/.test(t)?Number(t):null);
+  if(n!==null){if(q!==null||n<1||n>30)return null;q=n;out.push('cantidad '+n);k++;continue;}
+  if(!generic.has(t))return null;
+  out.push(t);k++;
+ }
+ if(q!==null||!pairs.length||pairs.length>6)return null;
+ return {text:out.join(' '),pairs};
+}
+module.exports={orderProjection,mixedHint,cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
