@@ -105,13 +105,22 @@ function modelAnswer(content){
 function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false}={}){
  let attempted=false,result=null,decision='local',finished=false;
  return {
-  async ask(raw){
+  async ask(raw,{control=false}={}){
    if(attempted)return result;
    attempted=true;
    if(test||media!=='text'||!ai.enabled?.()||typeof ai.planTurn!=='function')return null;
-   const projected=JSON.parse(projectTurn(kind,raw,stage,media));
+   // A non-data conversational interruption may be classified even during a
+   // private form step. Only a small vocabulary of control words leaves the device.
+   let input=raw,context=stage;
+   if(control){
+    if(typeof raw!=='string'||/[\r\n@]|\d{5,}|:/.test(raw))return null;
+    const controlWords=new Set(('hola buenas buenos dias tardes noches gracias quiero quisiera necesito puedo podria puedes favor cancelar cancela cancelacion anular reserva cita citas solicitud agendar reagendar reprogramar comenzar empezar reiniciar nuevamente nuevo nueva cero volver salir parar continuar cambiar modificar corregir ayuda encargado asesor humano hablar persona consultar saber cuando donde como cual cuanto precio cuesta valor demora tiempo servicio servicios bano corte mascota perro perrito peludo dejar llevar recoger productos menu pedido pedidos arroz domicilio transferencia efectivo pagar pago estado listo entregado no si otra otro de la el los las un una mi me tu por para y o que es esta tengo tienen hay disponible disponibilidad horarios hoy manana').split(' '));
+    input=(raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z]+/g)||[]).filter(w=>controlWords.has(w)).slice(0,45).join(' ');
+    context='active';
+   }
+   const projected=JSON.parse(projectTurn(kind,input,context,media));
    if(projected.palabras==='datos no compartidos')return null;
-   try{result=await ai.planTurn(kind,raw,{scope,stage,media,test});}catch{result=null;}
+   try{result=await ai.planTurn(kind,input,{scope,stage:context,media,test});}catch{result=null;}
    decision=result&&TURN_INTENTS[kind]?.includes(result.intent)&&result.intent!=='UNKNOWN'&&OPENINGS.includes(result.opening)?'ai':'clarify';
    if(decision!=='ai')result=null;
    return result;
