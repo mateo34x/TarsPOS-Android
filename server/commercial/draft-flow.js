@@ -1,7 +1,7 @@
 'use strict';
 
 const {analyzeOrder, intentPhrase, deliveryType, cashAmount, cancelsEdit}=require('./order-interpreter');
-const {prepareText}=require('./intelligence');
+const {prepareReply}=require('./intelligence');
 
 const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
 const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'};
@@ -38,7 +38,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    save();
  }
  async function reply(socket,draft,text){
-   const prepared=prepareText(socket,draft.chat,text);
+   const prepared=await prepareReply(socket,draft.chat,text);
    await prepared.socket.sendMessage(draft.chat,{text:prepared.text});
    inboxLog(draft,'out',prepared.text);
    save();
