@@ -32,15 +32,19 @@ function extractIntake(raw,services,today){
   if(fieldName.test(v)&&!/^(?:otro|otra|un nuevo|una nueva|quiero|necesito|un perro|una perra)\b/.test(norm(v)))set(k,v);
  };
  for(const [k,re] of Object.entries(clearPatterns))if(re.test(n))result.clear.push(k);
- const replace=source.match(/\bno es para (.+?)[,\s]+(?:sino(?: que)? )?es para (.+?)(?=[,;\n.!]|$)/iu);
- if(replace){
-  result.replacement=true;
-  named('pet',replace[2]);
- }
- const corrected=source.replace(/\bno es para .+?(?=[,\s]+(?:sino(?: que)? )?es para )/iu,'').replace(/,?\s+no (?!es para\b)[^,;\n]*/giu,'');
- for(const part of clauses(corrected)){
+ const parts=clauses(source.replace(/\s+sino(?: que)?\s+/giu,', '));
+ const affirmative=parts.filter(part=>!/^no\b/i.test(part));
+ const rejectedPets=parts.some(part=>/^no es para\b/i.test(part));
+ const singularCorrection=parts.some(part=>/^no (?:son|eran)\b/i.test(part))&&affirmative.some(part=>/^(?:es|sera) un[oa]$/i.test(part));
+ if(singularCorrection)result.count=1;
+ const corrected=affirmative.join(', ');
+ for(const part of affirmative){
   const partNorm=norm(part),tokens=words(part);
-  if(replace&&/^es para /i.test(part))continue;
+  const selected=part.match(/^(?:mejor |cambia(?:lo)? )?(?:es )?para ([\p{L}][\p{L} .’'-]{1,79})$/iu);
+  if(selected&&!/\b(?:manana|hoy|pasado|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(norm(selected[1]))){
+   named('pet',selected[1]);result.replacement=rejectedPets||!!patch.pet;continue;
+  }
+  if(singularCorrection&&/^(?:es|sera) un[oa]$/i.test(part))continue;
   const owner=part.match(/^(?:mi nombre es|me llamo|nombre del cliente\s*:)\s*(.+)$/iu);
   if(owner){named('owner',owner[1]);continue;}
   const contact=part.match(/^(?:(?:mi |el )?(?:tel[eé]fono|celular|n[uú]mero de contacto)(?:\s*:|(?: correcto)? es))\s*(.+)$/iu);
@@ -53,7 +57,7 @@ function extractIntake(raw,services,today){
   if(Object.hasOwn(sizes,partNorm))set('size',sizes[partNorm]);
   const body=part.match(/^(?:es(?: (?:un|una|de raza))?|de raza|raza\s*:)\s+(.+)$/iu);
   if(body){
-   const descriptors=body[1].split(/\s+/);
+   const descriptors=body[1].split(/\s+(?:y|o)\s+/i).flatMap(segment=>segment.split(/\s+/));
    for(const value of descriptors){
     const w=norm(value);
     if(Object.hasOwn(sexes,w))set('sex',sexes[w]);
@@ -72,13 +76,15 @@ function extractIntake(raw,services,today){
  const date=dateAnswer(corrected,today),hour=hourAnswer(corrected);
  const plan=parseBooking(corrected,today,true);
  if(plan?.unsupported)result.invalidCount=true;
- if(plan?.count&&(!result.replacement)&&(!/\b(?:es un|es una)\b/.test(n)||/\b(?:mi|son|para)\b/.test(n)))result.count=plan.count;
+ if(!result.count&&plan?.count&&(!result.replacement)&&(!/\b(?:es un|es una)\b/.test(n)||/\b(?:mi|son|para)\b/.test(n)))result.count=plan.count;
  if(plan?.separate){result.separate=true;result.requests=plan.requests;}
  else{
   if(date)result.schedule.date=date;
   if(hour)result.schedule.hour=hour;
   else{const options=hourChoices(corrected);if(options.length)result.ambiguousHour=options;}
  }
+ const labels={pet:'mascota',owner:'cliente',breed:'raza',sex:'sexo',size:'tamaño',species:'especie',service:'servicio',phone:'teléfono',observations:'observaciones'};
+ if(conflicts.size){result.invalid=[...conflicts].map(k=>labels[k]||k);for(const key of Object.keys(patch))delete patch[key];result.schedule={};}
  result.correction=result.replacement||result.clear.length>0||/\b(?:mejor|correct[oa]|corrige|cambia|equivoque|solo quiero|no es|es para otr[oa]|registrar otra mascota)\b/.test(n)||/[,;]\s*no\b/i.test(source);
  return result;
 }

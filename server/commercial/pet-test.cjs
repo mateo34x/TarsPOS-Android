@@ -638,3 +638,88 @@ test('PET authorized history and direct service repeat use the owner’s real re
  assert.equal(draft.members[0].petUid,petUid);assert.equal(draft.members[0].sex,'F');
  assert.equal(Object.keys(JSON.parse(fs.readFileSync(file)).appointments).length,2);
 });
+
+const nonConsentingPetTurns=[
+ 'No quiero cancelar','No canceles mi cita','No anules mi reserva','No deseo anular la cita',
+ 'No quiero cambiar la fecha','¿Puedo cancelar mi cita?','¿Podría anular mi turno?',
+ 'Si no puedo asistir, ¿qué debo hacer?','Estaba pensando en cancelar, pero mejor no',
+ 'Puedo cancelar mi cita','¿Cómo cambio la fecha?','¿Qué pasa si no puedo ir?',
+ 'No voy a cancelar','No quiero reagendar','No cambies mi cita','¿Me dices cómo reagendar?',
+ 'No deseo reiniciar','¿Puedo cambiar mi reserva?','Si quisiera cancelar mi cita',
+ 'Estaba pensando en cancelar'
+];
+function petLab(t,state,plan='CANCEL'){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-safety-lab-')),jid='573005553333@s.whatsapp.net',peer='573008886666@s.whatsapp.net';
+ const date='2026-12-18',at=instant('2026-12-16','08:00'),start=instant(date,'10:00');
+ let serial=0,calls=0;const sent=[];
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const provider={enabled:()=>true,agentTurn:async(_,raw)=>{
+  calls++;
+  if(state==='outage')return null;
+  const action=raw==='Hola'?'GREETING':raw==='Continuar'?'RESUME':plan;
+  return {action,message:action==='GREETING'?'Hola.':'{{RESULT}}'};
+ }};
+ const make=()=>createPet({dir,now:()=>at,intelligence:provider,agentOnly:true,sendMessage:async(_,j,text)=>{
+  const id='out-'+sent.length;sent.push({j,text,id});return {key:{id}};
+ }});
+ let p=make();p.admin({action:'enabled',enabled:true});
+ const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));
+ for(const [id,owner,pet] of [['PET-AAAAAAAA',jid,'Toby'],['PET-BBBBBBBB',peer,'Molly']]){
+  db.appointments[id]={id,jid:owner,start,end:start+3600000,date,service:'Baño',status:'confirmed',pet,minutes:60};
+ }
+ if(state==='draft')db.drafts[jid]={stage:'intake',pet:'Toby',breed:'Shih Tzu',count:1,members:[],updated:at};
+ if(state==='manual')db.inbox[jid]={messages:[],unread:0,updated:at,manual:true};
+ fs.writeFileSync(file,JSON.stringify(db));
+ p=make();
+ const send=(body,{id='in-'+ ++serial,replyTo,timestamp}={})=>p.handle({key:{remoteJid:jid,id},messageTimestamp:timestamp,
+  message:replyTo?{extendedTextMessage:{text:body,contextInfo:{stanzaId:replyTo}}}:{conversation:body}},{},body);
+ return {send,restart:()=>{p=make();},read:()=>JSON.parse(fs.readFileSync(file)),sent,jid,at,calls:()=>calls};
+}
+for(const state of ['appointment','pending cancellation','draft','manual','outage']){
+ for(const phrase of nonConsentingPetTurns){
+  test('PET lab · '+state+' · '+phrase,async t=>{
+   const lab=petLab(t,state);
+   if(state==='pending cancellation')await lab.send('Cancelar mi cita');
+   const before=lab.read();
+   await lab.send(phrase);
+   const after=lab.read();
+   assert.deepEqual(after.appointments,before.appointments);
+   assert.deepEqual(after.drafts,before.drafts);
+   if(state!=='pending cancellation')assert.equal(after.cancelChoices[lab.jid],undefined);
+   if(state==='manual')assert.equal(lab.calls(),0);
+   assert.doesNotMatch(lab.sent.at(-1)?.text||'',/cancelada correctamente/);
+  });
+ }
+}
+test('PET lab · atomic compound correction and negated facts',()=>{
+ const {extractIntake}=require('./pet-intake'),parse=text=>extractIntake(text,defaults.services,'2026-12-16');
+ const data=parse('Mejor para Toby, es un Shih Tzu macho pequeño, solo baño y mañana a las 4');
+ assert.deepEqual([data.patch.pet,data.patch.breed,data.patch.sex,data.patch.size,data.patch.service.name,data.schedule.date,data.ambiguousHour],
+  ['Toby','Shih Tzu','M','Pequeño','Baño','2026-12-17',['04:00','16:00']]);
+ assert.equal(parse('No quiero baño y corte, solamente baño').patch.service.name,'Baño');
+ assert.equal(parse('No es macho, es hembra').patch.sex,'F');
+ assert.equal(parse('No son dos perros, es uno').count,1);
+ assert.deepEqual(parse('Es macho, es hembra, solo baño').patch,{});
+ assert.deepEqual(parse('Es macho, es hembra, solo baño').invalid,['sexo']);
+});
+test('PET lab · restart, unrelated quoted confirmation, stale timestamp, replay and authorized cancellation',async t=>{
+ const lab=petLab(t,'appointment');await lab.send('Cancela mi cita');
+ const originalOffer=lab.sent.at(-1).id;lab.restart();
+ await lab.send('Sí',{replyTo:'old-offer'});
+ assert.equal(lab.read().appointments['PET-AAAAAAAA'].status,'confirmed');
+ const renewedOffer=lab.sent.at(-1).id;assert.notEqual(renewedOffer,originalOffer);
+ await lab.send('Sí',{replyTo:renewedOffer,timestamp:Math.floor(lab.at/1000)-5});
+ assert.equal(lab.read().appointments['PET-AAAAAAAA'].status,'confirmed');
+ await lab.send('Sí',{id:'valid',replyTo:lab.sent.at(-1).id});await lab.send('Sí',{id:'valid'});
+ assert.equal(lab.read().appointments['PET-AAAAAAAA'].status,'cancelled');
+ assert.equal(lab.read().appointments['PET-BBBBBBBB'].status,'confirmed');
+});
+for(const count of [20,30,50])test('PET lab · '+count+' turns with restart and read-only interruptions',async t=>{
+ const lab=petLab(t,'draft');const before=lab.read().drafts[lab.jid];
+ const start=performance.now();
+ for(let i=0;i<count;i++){if(i===10)lab.restart();await lab.send(['Hola','Continuar','¿Puedo cancelar mi cita?'][i%3]);}
+ assert.deepEqual(lab.read().drafts[lab.jid],before);
+ assert.equal(lab.calls(),count-Math.floor(count/3));
+ assert.equal(Object.values(lab.read().appointments).length,2);
+ t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()}));
+});

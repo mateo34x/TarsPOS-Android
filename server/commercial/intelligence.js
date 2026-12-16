@@ -73,6 +73,7 @@ const PET_MASTER_PROMPT="PET: Eres Tars, asistente virtual oficial de la peluque
 const CHAT_ACTIONS=new Set(['CHAT','GREETING','THANKS','CLARIFY']);
 const EXTRA_WORDS=new Set(('otro otra nuevo nueva cambiar cambio corregir correccion equivocado equivocada diferente registrar shitzu shih tzu siempre ultimo ultima anterior habitual mismo misma repetir repite repetirlo nuevamente normal igual acostumbrado acostumbramos hicimos hizo tuvo tuvimos servicio anterior continuar sigamos seguir retomemos retomar solicitud esa ese curso confirmar confirmo acepto aceptar cancelar cancela anula cerrar salir desde cero comenzar reiniciar reservar reserva agenda agendar disponibilidad libre libres cupo cupos disponible disponibles cocker schnauzer poodle caniche labrador golden bulldog beagle yorkshire pincher chihuahua mestizo mestiza shih tzu pastor husky pug border collie pomerania un una uno dos tres cuatro cinco seis siete ocho nueve diez manana tarde noche am pm hoy mascota perrito perrita perro perra gatito gatita gato gata cuanto cuesta precio precios quiero para con sin por favor pregunta ayuda entiendo entendido no entiendo que significa listo vale ok').split(' '));
 const RESULT_MARKER='{{RESULT}}';
+const transactionalActions=new Set(['BOOK','ORDER','DATA','CANCEL','REBOOK','RESTART','ACCEPT_QUOTE']);
 function agentProjection(kind,raw,{stage='idle',media='text',context={}}={}){
  const safeStage=STAGES.has(stage)?stage:'active';
  const safeMedia=['text','image','document','location','audio','other'].includes(media)?media:'other';
@@ -86,6 +87,24 @@ function agentProjection(kind,raw,{stage='idle',media='text',context={}}={}){
  for(const k of ['isCorrection','hasStructuredData','isNewPet','newPetSelected','draft','knownCustomer','knownPet','previousService','previousOrder','activeAppointment','activeOrder','hasSchedule','hasCount','hasData','isConfirmation','isCancellation','isRestart','isResume','isRepeat','hasService','hasForm','hasNumber','hasDate','hasHour','hasSelection','hasPhoto','hasEvidence','hasItems','hasPayment'])if(typeof context[k]==='boolean')facts[k]=context[k];
  // Stage and booleans describe available tools, not identifiable customer data.
  return JSON.stringify({negocio:kind,etapa:safeStage,tipo:safeMedia,palabras:words.join(' '),contexto:facts});
+}
+// Evidence of consent is determined locally from the incoming message.
+function commercialSpeech(raw){
+ const text=String(raw??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+ const cancel=/\b(?:cancel\w*|anul\w*)\b/.test(text);
+ const change=/\b(?:cambi\w*|reagend\w*|reprogram\w*|reinici\w*)\b/.test(text);
+ if(cancel&&(/\bno\s+(?:(?:quiero|deseo|voy a)\s+)?(?:cancel\w*|anul\w*)\b/.test(text)||/\b(?:pero|aunque)\s+(?:mejor\s+)?no\b/.test(text)))return 'withdrawal';
+ if(change&&/^\s*no\s+(?:(?:quiero|deseo|voy a)\s+)?(?:cambi\w*|reagend\w*|reprogram\w*|reinici\w*)\b/.test(text))return 'withdrawal';
+ if((cancel||change||/\b(?:no\s+puedo|no\s+podre)\s+(?:ir|asistir)\b/.test(text))&&
+   (/[¿?]/.test(text)||/^(?:si\s+(?:no\s+)?(?:puedo|podria|quisiera|quiero)|puedo|podria|como|que pasa|estaba pensando)\b/.test(text)))return 'inquiry';
+ return 'statement';
+}
+function currentConfirmation(message,offeredAt,offerId){
+ const timestamp=Number(message?.messageTimestamp);
+ if(Number.isFinite(timestamp)&&timestamp>0&&offeredAt&&timestamp<Math.floor(offeredAt/1000))return false;
+ const content=message?.message?.ephemeralMessage?.message||message?.message;
+ const quote=content?.extendedTextMessage?.contextInfo?.stanzaId;
+ return !quote||typeof offerId==='string'&&quote===offerId;
 }
 function validAgentPlan(kind,v){
  if(!v||typeof v!=='object'||Object.keys(v).length!==2||!AGENT_ACTIONS[kind]?.includes(v.action)||typeof v.message!=='string')return false;
@@ -127,7 +146,7 @@ function prepareText(socket,jid,text){
  if(!ctx||!ctx.recipients.has(jid)||typeof text!=='string')return {socket,text};
  // One conversational opening per customer turn; every financial and scheduling
  // statement, link, ID, question and instruction from the local engine stays intact.
- if(ctx.agent){const first=!ctx.used;ctx.used=true;return {socket:ctx.socket,text:first?ctx.agent.message.replace(RESULT_MARKER,()=>text):text};}
+ if(ctx.agent){const first=!ctx.used;ctx.used=true;return {socket:ctx.socket,text:first&&!transactionalActions.has(ctx.agent.action)?ctx.agent.message.replace(RESULT_MARKER,()=>text):text};}
  const opening=ctx.used?'':ctx.plan.opening;ctx.used=true;
  return {socket:ctx.socket,text:opening?opening+'\n\n'+text:text};
 }
@@ -225,15 +244,17 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   const dir=path.join(root,'routing',new Date(now()).toISOString().slice(0,10));fs.mkdirSync(dir,{recursive:true,mode:0o700});
   const v=routing(kind);v[decision]++;delete v.total;record(path.join(dir,kind+'.json'),v);
  }
+ const latencyLimits=[100,250,500,1000,2000,4000,8000,16000,32000,60000];
  const diagnosticEvents=['provider_http','provider_timeout','provider_error','invalid_plan','tool_rejected','tool_error','context_missing','manual','disabled','limited','unanswered','turn'];
  function diagnosticFile(kind){return path.join(root,'diagnostics',new Date(now()).toISOString().slice(0,10),kind+'.json');}
  function diagnostics(kind){
-  const out={counts:{},timed:0,totalMs:0,maxMs:0};
+  const out={counts:{},timed:0,totalMs:0,maxMs:0,latencyBuckets:latencyLimits.map(()=>0)};
   for(const k of kind?[kind]:['pet','pos']){
    if(!['pet','pos'].includes(k))continue;
    try{
     const data=JSON.parse(fs.readFileSync(diagnosticFile(k),'utf8'));
     for(const event of diagnosticEvents)if(bounded(data.counts?.[event])!==null)out.counts[event]=(out.counts[event]||0)+data.counts[event];
+    for(const [i] of latencyLimits.entries())if(bounded(data.latencyBuckets?.[i])!==null)out.latencyBuckets[i]+=data.latencyBuckets[i];
     out.timed+=data.timed||0;out.totalMs+=data.totalMs||0;out.maxMs=Math.max(out.maxMs,data.maxMs||0);
    }catch{}
   }
@@ -245,7 +266,11 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    const file=diagnosticFile(kind),data=diagnostics(kind);
    fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
    data.counts[event]=(data.counts[event]||0)+1;
-   if(bounded(elapsed)!==null){data.timed++;data.totalMs+=elapsed;data.maxMs=Math.max(data.maxMs,elapsed);}
+   if(bounded(elapsed)!==null){
+    data.timed++;data.totalMs+=elapsed;data.maxMs=Math.max(data.maxMs,elapsed);
+    const index=latencyLimits.findIndex(limit=>elapsed<=limit);
+    if(index>=0)data.latencyBuckets[index]++;
+   }
    record(file,data);
   }catch{}
  }
@@ -353,4 +378,4 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  return {classify,extractOrder,planTurn,agentTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent};
 }
-module.exports={createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,UNAVAILABLE};
+module.exports={createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};

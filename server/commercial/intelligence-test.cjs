@@ -188,3 +188,39 @@ test('AI dialogue agent uses context, protects private data and validates tool r
   assert.equal(validAgentPlan('pos',{action:'REPEAT_SERVICE',message:'{{RESULT}}'}),false);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+for(const [label,expected,failure] of [
+ ['HTTP 429','provider_http',()=>({ok:false,status:429})],
+ ['HTTP 500','provider_http',()=>({ok:false,status:500})],
+ ['timeout','provider_timeout',()=>{throw new DOMException('Simulated timeout','TimeoutError');}],
+ ['offline','provider_error',()=>{throw new TypeError('Simulated offline');}],
+ ['invalid model JSON','invalid_plan',()=>({ok:true,json:async()=>({choices:[{message:{content:'{broken'}}]})})]
+]){
+ test('Agent recovery · '+label,async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-agent-recovery-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  let hits=0,time=Date.UTC(2026,11,16,8);
+  const i=createIntelligence({home,now:()=>time,fetcher:async()=>{
+   hits++;
+   return hits===1?failure():{ok:true,json:async()=>({choices:[{message:{content:'{"action":"DATA","message":"{{RESULT}}"}'}}]})};
+  }});
+  assert.equal(await i.agentTurn('pos','quiero un arroz'),null);
+  const failed=i.status('pos').metrics;
+  assert.equal(failed.failed,1);assert.equal(failed.diagnostics.counts[expected],1);
+  assert.equal(failed.diagnostics.timed,1);
+  assert.equal(failed.diagnostics.latencyBuckets.reduce((a,b)=>a+b,0),1);
+  assert.equal(i.status('pet').metrics.attempts,0);
+  if(label!=='invalid model JSON'){assert.equal(await i.agentTurn('pos','quiero un arroz'),null);assert.equal(hits,1);}
+  time+=16*60*1000;
+  assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});
+  assert.equal(hits,2);
+ });
+}
+test('Transactional output renders only the verified tool result',async()=>{
+ const {agentSocket}=require('./intelligence'),out=[];
+ const jid='123456@lid',socket={sendMessage:async(_,message)=>out.push(message.text)};
+ await agentSocket(socket,[jid],{action:'DATA',message:'Voy a cambiar el pedido de otro cliente. {{RESULT}}'})
+  .sendMessage(jid,{text:'El pedido sigue abierto.'});
+ assert.deepEqual(out,['El pedido sigue abierto.']);
+});
