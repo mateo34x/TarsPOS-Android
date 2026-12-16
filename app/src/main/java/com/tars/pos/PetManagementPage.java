@@ -105,8 +105,11 @@ final class PetManagementPage extends InstallerPage {
         LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,activity.dp(44));action.topMargin=activity.dp(12);c.addView(PetUI.action(activity,"Agendar cita","calendar",true,()->manualAppointment(p)),action);
         if(p.optLong("lastVisit")>0 && System.currentTimeMillis()-p.optLong("lastVisit")>=p.optInt("intervalDays",30)*86400000L)button(c,"Recordar por WhatsApp",()->activity.confirm("Enviar recordatorio","Recomendar una nueva cita para "+p.optString("name"),()->mutate(activity.obj("action","returnReminder","petUid",p.optString("uid"),"requestId",UUID.randomUUID().toString()))));
     }
-    private void dailyCard(){
-        JSONObject day=snapshot.optJSONObject("daily");if(day==null)return;LinearLayout c=card(results);long total=day.optLong("total");PetUI.fold(activity,c,"Ingresos del día","",incomeExpanded,()->{incomeExpanded=!incomeExpanded;render();});c.addView(activity.text(cop(total),35,activity.INK,true));
+    private void showIncome(){
+        incomeExpanded=true;ScrollView scroll=new ScrollView(activity);LinearLayout panel=activity.vertical();scroll.addView(panel);dailyCard(panel);new MaterialAlertDialogBuilder(activity).setTitle("Ingresos y estadísticas").setView(scroll).setPositiveButton("Cerrar",null).show();
+    }
+    private void dailyCard(LinearLayout parent){
+        JSONObject day=snapshot.optJSONObject("daily");if(day==null)return;LinearLayout c=card(parent);long total=day.optLong("total");label(c,"Ingresos del día");c.addView(activity.text(cop(total),35,activity.INK,true));
         incomeBar(c,"Método de pago",total,new String[]{"Efectivo","Transferencia"},new long[]{day.optLong("cash"),day.optLong("transfer")},new int[]{0xffc9baf5,0xffa8ddc0});
         incomeBar(c,"Origen del ingreso",total,new String[]{"Servicios","Productos"},new long[]{day.optLong("services"),day.optLong("products")},new int[]{0xfffbed98,0xff94bfff});
     }
@@ -119,11 +122,7 @@ final class PetManagementPage extends InstallerPage {
     private LinearLayout card(LinearLayout parent){return PetUI.card(activity,parent);}
     private long total(){long n=selectedService==null?0:selectedService.optLong("price");JSONArray products=rows(snapshot,"products");for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p!=null)n+=p.optLong("price")*quantity(p.optString("id"));}return n;}
     private void renderCash(){
-        saleHero();dailyCard();JSONObject sh=snapshot.optJSONObject("current");LinearLayout shiftCard=card(results);
-        PetUI.fold(activity,shiftCard,sh==null?"Caja cerrada":"Caja abierta",sh!=null&&!shiftExpanded?"Ventas del turno · "+cop(sh.optLong("total")):"",shiftExpanded,()->{shiftExpanded=!shiftExpanded;render();});
-        if(sh==null)button(shiftCard,"Abrir caja",()->cashDialog(null));
-        else if(shiftExpanded){label(shiftCard,"Base "+cop(sh.optLong("opening"))+" · Efectivo "+cop(sh.optLong("cash"))+"\nTransferencias "+cop(sh.optLong("transfer"))+" · Esperado "+cop(sh.optLong("expectedCash")));if(pendingSale==null)button(shiftCard,"Cerrar caja",()->cashDialog(sh));}
-        if(pendingSale!=null){LinearLayout recovery=card(results);label(recovery,"Venta pendiente de confirmar. Reintenta la solicitud original para evitar duplicados.");button(recovery,"Reintentar venta original",this::submitPending);return;}
+        saleHero();button(results,"Ingresos y estadísticas",this::showIncome);JSONObject sh=snapshot.optJSONObject("current");        if(pendingSale!=null){LinearLayout recovery=card(results);label(recovery,"Venta pendiente de confirmar. Reintenta la solicitud original para evitar duplicados.");button(recovery,"Reintentar venta original",this::submitPending);renderShift(sh);return;}
         label(results,"Servicios pendientes de cobro ("+snapshot.optInt("dueCount")+")");
         if(selectedService!=null)button(results,"Quitar "+selectedService.optString("pet")+" del carrito",()->{selectedService=null;deliveryPhoto="";render();});
         JSONArray due=rows(snapshot,"due");for(int i=0;i<due.length();i++){JSONObject a=due.optJSONObject(i);if(a==null)continue;LinearLayout c=card(results);label(c,a.optString("pet")+" · "+a.optString("service")+" · "+cop(a.optLong("price")));button(c,selectedService!=null&&selectedService.optString("id").equals(a.optString("id"))?"Servicio seleccionado":"Agregar servicio",()->{selectedService=a;deliveryPhoto="";render();});}
@@ -139,12 +138,23 @@ final class PetManagementPage extends InstallerPage {
         }
         if(products.length()==0)label(results,"Añade tu primer producto al catálogo.");
         button(results,"Vaciar selección",()->{cart.clear();selectedService=null;render();});
+        paymentMethods();
         if(sh!=null&&(total()>0||selectedService!=null))button(results,"Registrar venta · "+cop(total()),()->pay(sh));
+        renderShift(sh);
+    }
+    private void renderShift(JSONObject sh){
+        LinearLayout shiftCard=card(results);
+        PetUI.fold(activity,shiftCard,sh==null?"Caja cerrada":"Caja abierta",sh!=null&&!shiftExpanded?"Ventas del turno · "+cop(sh.optLong("total")):"",shiftExpanded,()->{shiftExpanded=!shiftExpanded;render();});
+        if(sh==null)button(shiftCard,"Abrir caja",()->cashDialog(null));
+        else if(shiftExpanded){label(shiftCard,"Base "+cop(sh.optLong("opening"))+" · Efectivo "+cop(sh.optLong("cash"))+"\nTransferencias "+cop(sh.optLong("transfer"))+" · Esperado "+cop(sh.optLong("expectedCash")));if(pendingSale==null)button(shiftCard,"Cerrar caja",()->cashDialog(sh));}
         if(sh!=null){LinearLayout fold=card(results);PetUI.fold(activity,fold,"Movimientos del turno",sh.optInt("count")+" ventas",movementsExpanded,()->{movementsExpanded=!movementsExpanded;render();});JSONArray sales=movementsExpanded?rows(sh,"sales"):new JSONArray();for(int i=0;i<sales.length();i++){JSONObject x=sales.optJSONObject(i);if(x==null)continue;LinearLayout c=card(results);label(c,x.optString("service")+" · "+x.optString("pet")+" · "+cop(x.optLong("total"))+"\n"+x.optString("method")+" · Efectivo "+cop(x.optLong("cash"))+" · Transferencia "+cop(x.optLong("transfer")));if(!x.optString("proofDigest","").isEmpty()&&!x.isNull("proofDigest"))button(c,"Ver comprobante",()->showProof(x.optString("id")));JSONArray items=rows(x,"items");for(int k=0;k<items.length();k++){JSONObject item=items.optJSONObject(k);if(item!=null)label(c,item.optInt("quantity")+" × "+item.optString("name"));}}}
         label(results,"Últimos cierres");JSONArray shifts=rows(snapshot,"shifts");for(int i=0;i<shifts.length();i++){JSONObject x=shifts.optJSONObject(i);if(x!=null&&x.has("closed"))label(card(results),date(x.optLong("closed"))+" · Ventas "+cop(x.optLong("total"))+" · Diferencia "+cop(x.optLong("difference")));}
     }
     private void saleHero(){
         LinearLayout hero=card(results);hero.addView(activity.text("Total de la venta",15,activity.MUTED,true));hero.addView(activity.text(cop(total()),38,activity.INK,true));hero.addView(activity.text(unitCount()+" productos"+(selectedService==null?"":" · 1 servicio"),13,activity.MUTED,false));
+    }
+    private void paymentMethods(){
+        LinearLayout hero=card(results);label(hero,"Método de pago");
         LinearLayout methods=new LinearLayout(activity);LinearLayout.LayoutParams methodsLp=new LinearLayout.LayoutParams(-1,-2);methodsLp.topMargin=activity.dp(12);hero.addView(methods,methodsLp);
         String[] ids={"cash","transfer","mixed"},names={"Efectivo","Transferencia","Mixto"};
         for(int i=0;i<3;i++){String value=ids[i];boolean selected=method.equals(value);LinearLayout tile=activity.vertical();tile.setGravity(android.view.Gravity.CENTER);tile.setBackground(activity.bg(selected?PetUI.ACCENT:PetUI.BG,14));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,activity.dp(76),1);if(i>0)lp.leftMargin=activity.dp(6);methods.addView(tile,lp);tile.addView(PetUI.image(activity,value,selected?activity.DARK:PetUI.MUTED),new LinearLayout.LayoutParams(activity.dp(26),activity.dp(26)));TextView t=activity.text(names[i],11,selected?activity.DARK:PetUI.MUTED,true);t.setSingleLine();t.setGravity(android.view.Gravity.CENTER);tile.addView(t);tile.setContentDescription(names[i]+(selected?", seleccionado":""));tile.setEnabled(pendingSale==null);tile.setOnClickListener(v->{if(pendingSale==null){method=value;render();}});}
