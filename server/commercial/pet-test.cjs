@@ -693,6 +693,8 @@ for(const state of ['appointment','pending cancellation','draft','manual','outag
 }
 test('PET lab · atomic compound correction and negated facts',()=>{
  const {extractIntake}=require('./pet-intake'),parse=text=>extractIntake(text,defaults.services,'2026-12-16');
+ assert.equal(parse('No es para Molly es para Toby').patch.pet,'Toby');
+ assert.equal(parse('No es para Molly es para Toby').replacement,true);
  const data=parse('Mejor para Toby, es un Shih Tzu macho pequeño, solo baño y mañana a las 4');
  assert.deepEqual([data.patch.pet,data.patch.breed,data.patch.sex,data.patch.size,data.patch.service.name,data.schedule.date,data.ambiguousHour],
   ['Toby','Shih Tzu','M','Pequeño','Baño','2026-12-17',['04:00','16:00']]);
