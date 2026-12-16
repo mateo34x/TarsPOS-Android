@@ -10,6 +10,7 @@ import java.util.*;
 
 final class PetManagementPage extends InstallerPage {
     private final boolean cashier;
+    private final String intakeMode;
     private final LinearLayout results;
     private final EditText query;
     private JSONObject snapshot,selectedService,pendingSale;
@@ -56,9 +57,10 @@ final class PetManagementPage extends InstallerPage {
     private boolean persistPending(){return !recoveryKey.isEmpty()&&activity.getSharedPreferences("pet_cash_recovery",0).edit().putString(recoveryKey,pendingSale.toString()).commit();}
     private void clearPending(){if(!recoveryKey.isEmpty())activity.getSharedPreferences("pet_cash_recovery",0).edit().remove(recoveryKey).commit();}
     PetManagementPage(MainActivity a,boolean cashier){this(a,cashier,null);}
-    PetManagementPage(MainActivity a,boolean cashier,JSONObject initialService){
-        super(a,cashier?"TARS Pet · Caja":"TARS Pet · Clientes",a::closeInstallerPage);
-        this.cashier=cashier;this.selectedService=initialService;if(cashier)restorePending();
+    PetManagementPage(MainActivity a,boolean cashier,JSONObject initialService){this(a,cashier,initialService,"");}
+    PetManagementPage(MainActivity a,boolean cashier,JSONObject initialService,String intakeMode){
+        super(a,cashier?"TARS Pet · Caja":intakeMode.isEmpty()?"TARS Pet · Clientes":intakeMode,a::closeInstallerPage);
+        this.cashier=cashier;this.intakeMode=intakeMode;this.selectedService=initialService;if(cashier)restorePending();
         query=field("Buscar cliente, teléfono o mascota","",false);
         if(!cashier){LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"person","Nuevo cliente",()->owner(null)),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));body.addView(PetUI.search(a,query));query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,300);}public void afterTextChanged(android.text.Editable e){}});}else{LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"more","Ingresos y estadísticas",this::showIncome),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));header.addView(PetUI.iconButton(a,"down","Actualizar caja",this::load),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));}
         body.addView(status);results=a.vertical();body.addView(results);
@@ -83,6 +85,7 @@ final class PetManagementPage extends InstallerPage {
         if(cashier){
             renderCash();
         }else{
+            if(!intakeMode.isEmpty())label(results,"Selecciona una mascota o agrega un cliente con el botón superior.");
             label(results,"Clientes encontrados: "+snapshot.optInt("ownerCount"));
             JSONArray owners=rows(snapshot,"owners");for(int i=0;i<owners.length();i++){JSONObject o=owners.optJSONObject(i);if(o==null)continue;
                 JSONArray pets=rows(o,"pets");if(pets.length()==0){LinearLayout c=card(results);label(c,o.optString("name"));button(c,"Agregar mascota",()->pet(o,null));button(c,"Editar cliente",()->owner(o));}for(int j=0;j<pets.length();j++){JSONObject p=pets.optJSONObject(j);if(p==null)continue;
@@ -102,7 +105,7 @@ final class PetManagementPage extends InstallerPage {
         String digest=p.optString("finalPhotoDigest");if(!digest.isEmpty()&&!p.isNull("finalPhotoDigest")){
             android.graphics.Bitmap cached=clientPhotos.get(digest);if(cached!=null)image.setImageBitmap(cached);else new Thread(()->{try{JSONObject v=activity.request("pet-agenda",activity.obj("action","petFinalPhoto","petUid",p.optString("uid")),session);byte[] b=android.util.Base64.decode(v.optString("image"),0);android.graphics.Bitmap bm=android.graphics.BitmapFactory.decodeByteArray(b,0,b.length);activity.runOnUiThread(()->{if(active()&&bm!=null){if(clientPhotos.size()>32)clientPhotos.clear();clientPhotos.put(digest,bm);image.setImageBitmap(bm);}});}catch(Exception ignored){}},"pet-client-photo").start();
         }
-        LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,activity.dp(44));action.topMargin=activity.dp(12);c.addView(PetUI.action(activity,"Agendar cita","calendar",true,()->manualAppointment(p)),action);
+        LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,activity.dp(44));action.topMargin=activity.dp(12);c.addView(PetUI.action(activity,intakeMode.equals("Atención inmediata")?"Iniciar atención":"Agendar cita","calendar",true,()->{if(intakeMode.equals("Atención inmediata"))walkIn(p);else manualAppointment(p);}),action);
         button(c,"Atención inmediata",()->walkIn(p));
         if(p.optLong("lastVisit")>0 && System.currentTimeMillis()-p.optLong("lastVisit")>=p.optInt("intervalDays",30)*86400000L)button(c,"Recordar por WhatsApp",()->activity.confirm("Enviar recordatorio","Recomendar una nueva cita para "+p.optString("name"),()->mutate(activity.obj("action","returnReminder","petUid",p.optString("uid"),"requestId",UUID.randomUUID().toString()))));
     }
