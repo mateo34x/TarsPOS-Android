@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 ip="$1"
-pin="eb6205d313525cd9f99f6db8020d881de19dfdd7"
+pin="d115b5ac61c2751396f1a748b3f63e66e2f32f44"
 branch="pet-management-v008"
 folder="TARS-Pet"
 repo=""
