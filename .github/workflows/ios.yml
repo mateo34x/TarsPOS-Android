@@ -1,11 +1,13 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102, pos-intelligence-v108]
+    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102, pos-intelligence-v108, pos-intelligence-v109]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
       - 'server/**'
+      - 'app/src/main/assets/remote-wifi-setup.sh'
+      - 'app/src/main/java/com/tars/pos/InstallGuidePage.java'
   workflow_dispatch:
 permissions:
   contents: read
