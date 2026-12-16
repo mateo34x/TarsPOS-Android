@@ -8,7 +8,7 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection}=require('./order-interpreter');
-const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,mediaKind,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
@@ -941,7 +941,7 @@ async function escalateHuman(s,chat,h,getSocket){
  if(!customer||own.includes(customer)||own.includes(h.chatAlias))return;
  // If a human reply was attempted but its outcome is uncertain, keep the thread for review.
  const uncertain=Object.values(h.outbox||{}).some(v=>v?.state==='pending'||v?.state==='uncertain');
- if(age>=HUMAN_MS&&!uncertain){
+ if(age>=HUMAN_MS&&!uncertain&&process.env.TARS_INBOX_AUTO_RESUME==='1'){
    await humanEscalationNotice(s,h,'fallbackNotice',customer,
     'Lamentamos no haber podido atenderte personalmente. Soy TARS, tu asistente virtual. Puedo seguir ayudándote con tu pedido.',true);
    await finishHuman(s,chat,'sin respuesta humana');return;
@@ -965,7 +965,7 @@ async function expireHuman(s,getSocket){
    try{await escalateHuman(s,chat,h,getSocket);}catch(e){console.error('[POS humano] Escalado no confirmado');}
    continue;
   }
-  if(String(h.by).startsWith('app:'))continue;
+  if(String(h.by).startsWith('app:')||process.env.TARS_INBOX_AUTO_RESUME!=='1')continue;
   const pendingAlert=enabled&&h.by==='customer'&&h.customerRequested===true&&draftStore.get(h.order)?.test===false
    &&Number.isInteger(wait)&&wait>=60&&wait<=3600;
   const idle=pendingAlert?Math.max(HUMAN_MS,wait*1000+25000):HUMAN_MS;
@@ -999,7 +999,15 @@ let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return 
 const router=createTurnRouter(intelligence,'pos',{scope:active?.chat||chat,stage:active?.stage||'idle',media:mediaKind(msgContent(m)||{}),test:own||admin||!!active?.test});
 async function askAI(control=false){if(agentPlan)return null;turnPlan=await router.ask(body,{control});if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
 try{
-const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
+const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);
+const speech=commercialSpeech(body);
+const explicitChangeRequest=/^puedo pedir (?:cambiar|modificar|corregir)\b/.test(phrase(body));
+const abandonEdit=active?.stage==='editing_details'&&cancelsEdit(body);
+if(!own&&speech!=='statement'&&!explicitChangeRequest&&!abandonEdit){
+ if(speech==='withdrawal'&&active?.cancelRequested){delete active.cancelRequested;save();}
+ await reply(speech==='withdrawal'?'De acuerdo, mantenemos los datos actuales.':'Puedes solicitar el cambio de forma explícita. Tu pedido se mantiene.');
+ return true;
+}const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){if(!test){const draft=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));save();return draft;}let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia\n3. Mixto';
 async function payment(o){await offer(s,o);}
@@ -1065,7 +1073,7 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  if(agentPlan.action==='MENU'||agentPlan.action==='PRICE'){await draftFlow.sendMenu(s,chat,active);return true;}
  if(agentPlan.action==='STATUS'){const target=open[0]||active||past[0];await reply(target?(draftStore.isDraft(target)?'Tu solicitud sigue abierta. '+stagePrompt(target):'Tu pedido #'+target.id+': '+status(target)+'.'+queueText(target)):'Todavía no tienes un pedido registrado.');return true;}
  if(agentPlan.action==='HUMAN'){const target=active||open[0]||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
- if(agentPlan.action==='CANCEL'){
+ if(agentPlan.action==='CANCEL'&&!evidence.itemMode){
   if(!cancelCue){await reply('¿Deseas cancelar el pedido completo? No he modificado nada.');return true;}
   if(!active&&!open.length){await reply('No tienes un pedido activo ni una solicitud pendiente.');return true;}
   body='cancelar mi pedido';t=norm(body);
@@ -1075,6 +1083,7 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
   if(active&&!closeDraft(active,'customer-restart')){await reply('No pude cerrar esta solicitud. Un encargado puede revisarla.');return true;}
   active=begin(false);trackDraft(active);save();await draftFlow.greet(s,active,{returning:!!open.length});return true;
  }else if(agentPlan.action==='REPEAT_ORDER'){
+  if(!repeat){await reply('¿Deseas recuperar un pedido anterior?');return true;}
   if(!prior||!prior.items?.length||prior.items.some(x=>!PRODUCTS[x.i]||PRODUCTS[x.i].active===false||!Number.isSafeInteger(x.q)||x.q<1||x.q>30)){intelligence.noteEvent?.('pos','context_missing');await reply('No encuentro un pedido anterior completado con productos que sigan disponibles. '+menu());return true;}
   if(active?.items?.length||active&&!cancellableDraft(active)||open.length){await reply('Ya tienes una solicitud o pedido activo. ¿Quieres continuar con ese pedido o iniciar otro por separado?');return true;}
   active=active||begin(false);active.items=prior.items.map(x=>({i:x.i,q:x.q}));trackDraft(active);save();
@@ -1140,14 +1149,15 @@ if(!own&&draftStore.isDraft(active)){
  const editing=active.stage==='editing_details'||!!active.editReturn;
  const explicit=cancelIntent(p)&&(!editing||/\b(?:pedido|solicitud)\b/.test(p));
  if(active.cancelRequested&&cancellableDraft(active)){
-  if(yes(p)&&!/[?¿]/.test(body)){closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;}
+  if(yes(p)&&!/[?¿]/.test(body)&&active.cancelRequested?.at&&currentConfirmation(m,active.cancelRequested.at,active.cancelRequested.id)&&active.cancelRequested.revision===active.stateRevision){closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;}
   if(no(p)||cancelsEdit(body)){delete active.cancelRequested;save();if(!(editing&&cancelsEdit(body))){await reply('Continuamos con tu pedido. '+stagePrompt(active));return true;}}
-  else{await reply('¿Seguro que deseas cancelar el pedido completo? Responde sí o no.');return true;}
+  else if(yes(p)||/[?¿]/.test(body)){await reply('Responde a la solicitud de cancelación vigente o escribe «cancelar mi pedido» para revisarla.');return true;}
+  else{delete active.cancelRequested;save();}
  }
  if(editing&&cancelsEdit(body))return draftFlow.handle(s,active,body,msgContent(m),m.key.id,m);
  if(cancellableDraft(active)&&(explicit||(active.stage==='accept_total'&&p==='3'))){
-  active.cancelRequested=true;save();
-  await reply('¿Seguro que deseas cancelar el pedido completo? Responde sí o no.');return true;
+  const sent=await reply('¿Seguro que deseas cancelar el pedido completo? Responde sí o no.');
+  active.cancelRequested={at:Date.now(),id:sent?.key?.id||null,revision:active.stateRevision};save();return true;
  }
  if(cancellableDraft(active)&&(declining||leaving||simpleDecline(p))){
   trackDraft(active);save();

@@ -50,6 +50,7 @@ function telephone(text) {
 }
 
 function paymentMethod(text) {
+  if(/^no\b/.test(normalize(text).trim()))return null;
   const methods=[...normalize(text).matchAll(paymentRE)].map(([value])=>/^(?:efe|cash|contra)/.test(value)?'cash':'transfer');
   return /\bmixto\b/.test(normalize(text))||new Set(methods).size===2?'mixed':new Set(methods).size===1?methods[0]:null;
 }
@@ -142,7 +143,14 @@ function cashSplitHint(raw){
 }
 function analyzeOrder(input,catalog,{pending=[]}={}) {
   // NFC preserves accented customer data while normalized match indices stay aligned.
-  const source=String(input??'').normalize('NFC').slice(0,4000);
+  const original=String(input??'').normalize('NFC').slice(0,4000);
+  const noPayment=/^\s*no (?:quiero|voy a|deseo) pagar\b/i.test(original);
+  const replacement=original.match(/^\s*no (?:quites|quitar|retires|elimines) [^,;\n]+[,;\n]\s*((?:quita|retira|elimina)\s+.+)$/iu);
+  const pickupByRelative=/\b(?:recoge|recogera|va a recoger) (?:mi|un|una) (?:herman[oa]|pareja|hij[oa]|amig[oa]|papa|mama|padre|madre)\b/.test(normalize(original));
+  const source=replacement?.[1]??original;
+  if(noPayment||/[¿?]/.test(original)&&/\b(?:pago|pagar|cancelar|quita|cambia)\b/.test(normalize(original))){
+    return {values:{},invalid:[],clear:[],itemMode:null,addItems:false,needsPayment:noPayment};
+  }
   const folded=normalize(source);
   const hint=mixedHint(source),cashHint=cashSplitHint(source),clear=correctionFields(source);
   const products=productParser(catalog);
@@ -156,8 +164,9 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     for(const [key,re] of natural)for(const m of folded.matchAll(re))segments.push({key,index:m.index,end:m.index+m[0].length});
   }
   segments.sort((a,b)=>a.index-b.index);
-  const values={},invalid=new Set();
-  const editItems=!/[¿?]/.test(source)&&intentPhrase(source).match(/^(?:por favor )?(quita|quitar|elimina|eliminar|retira|retirar|mejor(?: deja)?)\s+(?:el |la |los |las )?(.+)$/);
+  const values={},invalid=new Set(),conflicts=new Set();
+  const itemClause=source.split(/[,;]\s+|\s+y\s+(?=pago|pagare|voy a pagar)/i)[0];
+  const editItems=!/[¿?]/.test(source)&&intentPhrase(itemClause).match(/^(?:por favor )?(quita|quitar|elimina|eliminar|retira|retirar|mejor(?: deja)?)\s+(?:el |la |los |las )?(.+)$/);
   const itemEdit=editItems&&products(editItems[2]);
   const itemMode=itemEdit?(editItems[1].startsWith('mejor')?'set':'remove'):null;
   const note=source.match(/^(?:observaciones|notas)(?: del pedido)?\s*:\s*([^\r\n]{1,500})$/i);
@@ -165,7 +174,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
   if(!note&&pending.length===1&&pending[0]==='observations'&&source.trim()&&!/[¿?]/.test(source)&&!clear.length)values.observations=source.trim().slice(0,500);
   function add(key,value){
     if(!value){invalid.add(key);return;}
-    if(key in values&&JSON.stringify(values[key])!==JSON.stringify(value))invalid.add(key);
+    if(key in values&&JSON.stringify(values[key])!==JSON.stringify(value)){invalid.add(key);conflicts.add(key);}
     else values[key]=value;
   }
   // WhatsApp customers often reply to a list of requested fields one per line,
@@ -205,7 +214,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
       }
       for(const key of invalid)delete values[key];
       if(values.address&&!values.delivery&&!invalid.has('delivery'))values.delivery='delivery';
-      return {values,invalid:[...invalid],addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
+      return {values,invalid:[...invalid],conflicts:[...conflicts],addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
     }
     // No reliable order context; use the existing conservative single-message parser.
     for(const key of Object.keys(values))delete values[key];
@@ -247,9 +256,13 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     if(delivery&&(!segments.some(x=>x.key==='delivery')))add('delivery',delivery);
   }
   if(itemEdit){values.items=itemEdit;invalid.delete('items');}
+  if(pickupByRelative){
+    add('delivery','pickup');
+    if(!values.name&&!conflicts.has('name')){clear.push('name');invalid.delete('name');}
+  }
   for(const key of invalid)delete values[key];
   if(values.address&&!values.delivery&&!invalid.has('delivery'))values.delivery='delivery';
-  return {values, invalid:[...invalid], clear, itemMode, ...(cashHint!==null&&values.payment==='mixed'?{mixedCashHint:cashHint}:{}), ...(hint!==null&&values.payment==='mixed'?{mixedHint:hint}:{}), addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
+  return {values, invalid:[...invalid], conflicts:[...conflicts], clear, itemMode, ...(cashHint!==null&&values.payment==='mixed'?{mixedCashHint:cashHint}:{}), ...(hint!==null&&values.payment==='mixed'?{mixedHint:hint}:{}), addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
 }
 
 function cashAmount(text,total) {

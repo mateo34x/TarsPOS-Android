@@ -1267,3 +1267,84 @@ test('POS correction updates only the named product or field and flags an addres
  assert.deepEqual(analyzeOrder('Me equivoqué de dirección',catalog).clear,['address']);
  assert.equal(analyzeOrder('¿Quita la gaseosa?',catalog).itemMode,null);
 });
+
+const nonConsentingPosTurns=[
+ 'No quiero cancelar','No canceles mi pedido','No anules mi pedido','No deseo anular el pedido',
+ 'No quiero cambiar mi pedido','¿Puedo cancelar mi pedido?','¿Podría anular el pedido?',
+ 'Si no puedo cancelar, ¿qué hago?','Estaba pensando en cancelar, pero mejor no',
+ 'Puedo cancelar mi pedido','¿Cómo cambio la dirección?','¿Qué pasa si quiero cancelar?',
+ 'No voy a cancelar','No deseo reiniciar','No cambies mi pedido','¿Me dices cómo cambiar mi pedido?',
+ '¿Puedo cambiar el pedido?','Si quisiera cancelar mi pedido','Estaba pensando en cancelar',
+ 'No quiero pagar en efectivo'
+];
+async function posLab(t,state){
+ const f=fixture(t);let serial=0,calls=0,down=false;
+ const intelligence={enabled:()=>true,agentTurn:async(_,raw)=>{
+  calls++;
+  if(down)return null;
+  if(raw==='Hola')return {action:'GREETING',message:'Hola.'};
+  const action=raw==='Continuar'?'RESUME':/\b(?:cancel|anul)/i.test(raw)?'CANCEL':'DATA';
+  return {action,message:'{{RESULT}}'};
+ }};
+ const make=()=>f.make({intelligence,agentOnly:true});let pos=make();
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ const send=(body,{id='lab-'+ ++serial,replyTo,timestamp=Math.floor(Date.now()/1000),jid=customer}={})=>
+  pos.handle({key:{remoteJid:jid,fromMe:false,id},messageTimestamp:timestamp,message:replyTo?
+   {extendedTextMessage:{text:body,contextInfo:{stanzaId:replyTo}}}:{conversation:body}},f.socket,body);
+ await send('Pedido: una personal y un grande\nEntrega: recoger\nNombre: Cliente QA\nTeléfono: 3001234567\nPago: '+(state==='proof'?'transferencia':'efectivo'));
+ const id=f.read().active[customer];
+ if(state==='pending cancellation')await send('Cancela mi pedido');
+ else if(state==='proof')await send('Sí');
+ else if(state==='editing')await send('2');
+ else if(state==='outage')down=true;
+ return {f,send,read:()=>f.get(id),id,calls:()=>calls,restart:()=>{pos=make();}};
+}
+for(const state of ['review','pending cancellation','proof','editing','outage']){
+ for(const phrase of nonConsentingPosTurns){
+  test('POS lab · '+state+' · '+phrase,async t=>{
+   const lab=await posLab(t,state),before=lab.read();
+   await lab.send(phrase);const after=lab.read();
+   for(const key of ['stage','items','delivery','address','payment','recipientName','recipientPhone','verified'])
+    assert.deepEqual(after[key],before[key],key);
+   assert.equal(lab.f.prints(),0);
+   assert.equal(Object.keys(lab.f.read().orders).length,0);
+   if(state!=='pending cancellation')assert.equal(after.cancelRequested,undefined);
+  });
+ }
+}
+test('POS lab · compound correction, negative item scope and recipient clarification',async t=>{
+ const lab=await posLab(t,'review');
+ await lab.send('No quites el arroz grande, quita el personal');
+ assert.deepEqual(lab.read().items,[{i:2,q:1}]);
+ await lab.send('Mejor dos arroces personales, recoge mi hermano y pago 20 mil en efectivo y el resto por transferencia');
+ assert.deepEqual(lab.read().items,[{i:0,q:2},{i:2,q:1}]);
+ assert.equal(lab.read().mixedCashHint,20000);assert.equal(lab.read().delivery,'pickup');assert.equal(lab.read().editField,'name');
+ await lab.send('Hermano QA');assert.equal(lab.read().recipientName,'Hermano QA');
+ assert.equal(lab.read().stage,'accept_total');assert.equal(lab.f.prints(),0);
+});
+test('POS lab · contradictory correction keeps the last coherent order',async t=>{
+ const lab=await posLab(t,'review'),before=lab.read();
+ await lab.send('Pedido: dos personales\nPago: efectivo\nPago: transferencia');
+ const after=lab.read();assert.deepEqual(after.items,before.items);assert.equal(after.payment,before.payment);
+ assert.equal(after.reviewReady,false);assert.equal(lab.f.prints(),0);
+});
+test('POS lab · historical quote, stale timestamp, repeat delivery and restart',async t=>{
+ const lab=await posLab(t,'review'),old=lab.read().offerMessageId;
+ await lab.send('Mejor dos arroces personales');
+ lab.restart();await lab.send('Sí',{replyTo:old});
+ assert.equal(lab.read().stage,'accept_total');assert.equal(lab.f.prints(),0);
+ await lab.send('Sí',{replyTo:lab.read().offerMessageId,timestamp:Math.floor(lab.read().offerAt/1000)-5});
+ assert.equal(lab.read().stage,'accept_total');assert.equal(lab.f.prints(),0);
+ await lab.send('Sí',{id:'current-confirmation',replyTo:lab.read().offerMessageId});
+ lab.restart();await lab.send('Sí',{id:'current-confirmation'});
+ assert.equal(Object.keys(lab.f.read().orders).length,1);assert.equal(lab.f.prints(),1);
+});
+for(const count of [20,30,50])test('POS lab · '+count+' turns with restart, questions and a pending draft',async t=>{
+ const lab=await posLab(t,'review'),before=lab.read(),calls=lab.calls();
+ const start=performance.now();
+ for(let i=0;i<count;i++){if(i===10)lab.restart();await lab.send(['Hola','Continuar','¿Puedo cancelar mi pedido?'][i%3]);}
+ const after=lab.read();
+ for(const key of ['stage','items','payment','offerMessageId','reviewSummary'])assert.deepEqual(after[key],before[key]);
+ assert.equal(lab.f.prints(),0);assert.equal(Object.keys(lab.f.read().orders).length,0);
+ t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()-calls}));
+});

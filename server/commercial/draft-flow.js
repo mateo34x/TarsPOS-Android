@@ -1,7 +1,7 @@
 'use strict';
 
 const {analyzeOrder, intentPhrase, deliveryType, cashAmount, cancelsEdit}=require('./order-interpreter');
-const {prepareReply}=require('./intelligence');
+const {prepareReply,currentConfirmation}=require('./intelligence');
 
 const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor compártenos la ubicación del lugar de entrega desde WhatsApp.\n\nUtiliza la opción Adjuntar → Ubicación.\nSi no puedes compartirla, escribe «sin ubicación».';
 const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe',observations:'Observaciones del pedido'};
@@ -39,9 +39,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
  }
  async function reply(socket,draft,text){
    const prepared=await prepareReply(socket,draft.chat,text);
-   await prepared.socket.sendMessage(draft.chat,{text:prepared.text});
+   const sent=await prepared.socket.sendMessage(draft.chat,{text:prepared.text});
    inboxLog(draft,'out',prepared.text);
-   save();
+   save();return sent;
  }
  function proposedTransfer(draft){
    if(Number.isSafeInteger(draft.mixedCashHint))return total(draft)-draft.mixedCashHint;
@@ -66,7 +66,8 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    draft.offerAt=Date.now();
    change(draft,'accept_total');
    const review=summary(draft);
-   await reply(socket,draft,review);
+   const offerMessage=await reply(socket,draft,review);
+   draft.offerMessageId=offerMessage?.key?.id||null;
    draft.reviewSummary=review;draft.reviewReady=true;
    save();
  }
@@ -240,7 +241,17 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
    }
    if(!intakeStates.has(draft.stage))return false;
-   if(correction.clear?.length){
+   if(correction.conflicts?.length||correction.itemMode&&correction.invalid.length){
+     draft.reviewReady=false;save();
+     await reply(socket,draft,'Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
+     return true;
+   }
+   if(correction.needsPayment){
+     draft.reviewReady=false;draft.unresolved=[...new Set([...(draft.unresolved||[]),'payment'])];save();
+     await reply(socket,draft,'¿Qué forma de pago prefieres para el pedido?');
+     return true;
+   }
+   if(correction.clear?.length&&!Object.keys(correction.values).length){
      const [field]=correction.clear;
      if(field==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'El pedido es para recoger. Si prefieres domicilio, indica el cambio de entrega.');return true;}
      beginEdit(draft);
@@ -277,8 +288,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      }
      return true;
    }
+   if(draft.unresolved?.includes('payment')&&!correction.values.payment&&confirm.test(p)){await reply(socket,draft,'Indica una forma de pago para revisar el pedido actualizado.');return true;}
    if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text)){
-     if(!draft.reviewReady||draft.reviewSummary!==summary(draft)){await offer(socket,draft);return true;}
+     if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){await offer(socket,draft);return true;}
      if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
        draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
        await advance(socket,draft,{invalid:['items']});return true;
@@ -353,6 +365,10 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    }
    const priorStage=draft.stage;
    if(!apply(draft,details)){await reply(socket,draft,'Para más de 30 unidades del mismo producto, pide atención humana.');return true;}
+   if(details.clear?.includes('name')&&!details.values.name){
+     draft.unresolved=[...new Set([...(draft.unresolved||[]),'name'])];
+     draft.editField='name';
+   }
    if(Object.keys(details.values).length)delete draft.editReturn;
    if(priorStage==='cash'&&draft.payment==='cash'&&draft.delivery==='delivery'&&draft.cash==null&&draft.deliveryPricingMode&&!missing(draft).length){
      change(draft,'cash');
