@@ -12,6 +12,9 @@ final class PetInboxPage extends InstallerPage {
     private String filter="all",thread="";
     private final LinearLayout tabs;
     private final Runnable searchTask=()->load();
+    private final Runnable poll=()->pollInbox();
+    private boolean polling=false;
+    private void pollInbox(){if(!active()){polling=false;return;}if(thread.isEmpty())load();activity.timer.postDelayed(poll,5000);}
     PetInboxPage(MainActivity a){
         super(a,"TARS PET · Inbox",a::closeInstallerPage);
         search=new EditText(a);search.setSingleLine(true);search.setHint("Dueño, mascota, teléfono o ID");body.addView(PetUI.search(a,search));
@@ -25,7 +28,7 @@ final class PetInboxPage extends InstallerPage {
     private LinearLayout card(){return PetUI.card(activity,rows);}
     private JSONArray array(JSONObject v,String name){JSONArray a=v.optJSONArray(name);return a==null?new JSONArray():a;}
     void load(){
-        if(!active())return;if(requestInFlight()){activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,200);return;}if(!thread.isEmpty()){open(thread);return;}
+        if(!active())return;if(!polling){polling=true;activity.timer.postDelayed(poll,5000);}if(requestInFlight()){activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,200);return;}if(!thread.isEmpty()){open(thread);return;}
         String q=search.getText().toString();call("pet-agenda",activity.obj("action","inbox","query",q),v->{if(v==null||!q.equals(search.getText().toString())||!thread.isEmpty())return;rows.removeAllViews();JSONArray list=array(v,"conversations");int count=0;
             for(int i=0;i<list.length();i++){JSONObject c=list.optJSONObject(i);if(c==null)continue;if("attention".equals(filter)&&!c.optBoolean("needsAttention")||"unread".equals(filter)&&c.optInt("unread")==0||"manual".equals(filter)&&!c.optBoolean("manual")||"booked".equals(filter)&&array(c,"appointments").length()==0)continue;
                 count++;LinearLayout card=card();text(card,c.optString("name")+(c.optInt("unread")>0?" · "+c.optInt("unread")+" nuevos":""),18,activity.INK,true);JSONObject last=c.optJSONObject("last");if(last!=null)text(card,last.optString("text"),13,activity.MUTED,false);text(card,c.optBoolean("needsAttention")?"Necesita atención personalizada":c.optBoolean("manual")?"Atención manual":c.optString("stage").isEmpty()?"Bot activo":"Flujo de cita en curso",12,c.optBoolean("needsAttention")?0xffffcf88:activity.PALE,true);card.setOnClickListener(w->open(c.optString("id")));card.setContentDescription(c.optString("name")+", abrir conversación");
