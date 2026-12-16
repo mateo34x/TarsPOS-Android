@@ -1,6 +1,6 @@
 'use strict';
 // Only scheduling metadata; never infer a reservation or a price.
-const {norm,hourInput,dateInput}=require('./pet-management');
+const {hourInput,dateInput}=require('./pet-management');
 const months='enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(' ');
 const numbers={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12};
 const number=x=>numbers[x]??Number(x);
@@ -29,7 +29,7 @@ function times(raw){
  const re=/\b(?:a las?|alas)\s+(\d{1,2}|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)(?::(\d{2}))?(?:\s*(?:y\s+(media|cuarto)))?\s*(?:(de la manana|de la tarde|de la noche|am|pm|a m|p m))?\b/g;
  for(const m of v.matchAll(re)){
   const h=number(m[1]),min=m[2]??(m[3]==='media'?'30':m[3]==='cuarto'?'15':undefined),p=m[4]||'';
-  const value=hourInput(String(h)+(min!==undefined?':'+min:'')+(p?' '+p:''));
+  const value=(!p&&!m[2]&&h<=12)?'':hourInput(String(h)+(min!==undefined?':'+min:'')+(p?' '+p:''));
   out.push({hour:/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)?value:'',raw:m[0]});
  }
  if(!out.length&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v))out.push({hour:v,raw:v});
@@ -47,7 +47,7 @@ function parseBooking(raw,today,assisted=false){
  if(!count&&!date&&!hs.length)return null;
  // A single shared date may be used for all hours. Multiple dates are
  // intentionally clarified rather than silently associating them incorrectly.
- const dateMentions=[...v.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)|pasado manana|hoy)\b/g)];
+ const dateMentions=[...v.replace(/\b(?:de la|por la|en la) manana\b/g,'').matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)|pasado manana|manana|hoy)\b/g)];
  const multiDate=dateMentions.length>1;
  const separate=hs.length>1||(count>1&&/\b(?:uno|una|el otro|la otra) a las?\b/.test(v))||/\b(?:horarios? distintos?|horarios? diferentes?|por separado|cada uno a)\b/.test(v);
  const requests=separate&&count?Array.from({length:count},(_,i)=>({date:multiDate?'':date,hour:hs.length<=count?hs[i]?.hour||'':''})):null;
