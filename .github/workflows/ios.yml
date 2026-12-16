@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016, pet-bot-v017]
+    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016, pet-bot-v017, pet-intelligence-v018]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
@@ -19,7 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify Termux service layout
         run: |
-          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
+          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          bash -n server/installer/intelligence-setup.sh
           node --test server/qa/installer-resume-test.cjs
           bash -n pet/install.sh
           bash -n pet/prepare-printer.sh
