@@ -26,3 +26,20 @@ test('provider failure opens cooldown without retry',async()=>{
  assert.equal(await i.classify('pet','quisiera arreglar al peludo'),null);assert.equal(await i.classify('pet','quisiera otro tipo de servicio'),null);assert.equal(hits,1);assert.equal(i.status().cooldown,true);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('app setup verifies before changing credentials; measured and unmeasured calls remain separate by product',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-setup-'));let count=0,fail=false;
+ const credentials={account:'a'.repeat(32),token:'b'.repeat(40),freePlanConfirmed:true,privacyAccepted:true};
+ try{
+  const i=createIntelligence({home,fetcher:async()=>{count++;return fail?{ok:false,status:401}:{ok:true,json:async()=>({choices:[{message:{content:count===1?'OK':'MENU'}}],usage:{prompt_tokens:20,completion_tokens:4,total_tokens:24}})};}});
+  await assert.rejects(i.configure('pet',{...credentials,privacyAccepted:false}));assert.equal(count,0);
+  const ready=await i.configure('pet',credentials);assert.equal(ready.verified,true);assert.equal(ready.metrics.total,24);assert.equal(ready.metrics.attempts,1);
+  assert.ok(!JSON.stringify(ready).includes(credentials.token));
+  const j=createIntelligence({home,fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:'MENU'}}]})})});
+  assert.equal(await j.classify('pos','muestreme lo que tienen'),'MENU');
+  assert.equal(j.status('pos').metrics.unmeasured,1);assert.equal(j.status('pos').metrics.total,0);assert.equal(j.status('pet').metrics.total,24);assert.equal(j.status().used,2);
+  fail=true;await assert.rejects(i.configure('pet',{...credentials,token:'c'.repeat(40)}),/401/);
+  assert.equal(i.status('pet').metrics.failed,1);assert.equal(i.status('pet').metrics.total,24);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home,'.tars-intelligence','config.json'))).token,credentials.token);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
