@@ -7,11 +7,12 @@ const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 const intelligence=x=>{
  if(!x||typeof x!=='object'||!x.metrics||!/^\d{4}-\d{2}-\d{2}$/.test(x.metrics.date||''))return undefined;
  const m=x.metrics,integer=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max?n:0;
- const attempts=integer(m.attempts,80),measured=integer(m.measured,attempts);
+ const limit=Number.isSafeInteger(x.limit)&&x.limit>=1&&x.limit<=10000?x.limit:80;
+ const attempts=integer(m.attempts,10000),measured=integer(m.measured,attempts);
  return {configured:x.configured===true,enabled:x.enabled===true,verified:x.verified===true,
   model:x.model==='@cf/google/gemma-4-26b-a4b-it'?x.model:'unknown',
-  used:integer(x.used,80),limit:80,
-  metrics:{date:m.date,attempts,measured,input:integer(m.input,800000000),output:integer(m.output,800000000),total:integer(m.total,800000000),unmeasured:attempts-measured,failed:integer(m.failed,attempts),unassigned:integer(m.unassigned,80)}};
+  used:integer(x.used,10000),limit,
+  metrics:{date:m.date,attempts,measured,input:integer(m.input,800000000),output:integer(m.output,800000000),total:integer(m.total,800000000),unmeasured:attempts-measured,failed:integer(m.failed,attempts),unassigned:integer(m.unassigned,10000)}};
 };
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,...(intelligence(x.intelligence)?{intelligence:intelligence(x.intelligence)}:{}),version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
