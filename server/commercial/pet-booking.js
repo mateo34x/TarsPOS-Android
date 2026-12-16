@@ -35,10 +35,10 @@ function times(raw){
  if(!out.length&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v))out.push({hour:v,raw:v});
  return out;
 }
-function parseBooking(raw,today){
+function parseBooking(raw,today,assisted=false){
  const v=scheduleText(raw);
- if(!/\b(?:agendar|agenda|reservar|reserva|solicitar|sacar|programar|cita|turno|cupos?|peluquear|motilar|banar)\b/.test(v)||/\b(?:cancelar|reagendar|reprogramar|cambiar|anular|mis citas|mi cita|no quiero|no necesito|no puedo)\b/.test(v))return null;
- const c=v.match(/\b(\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\s+(?:perrit[oa]s?|perr[oa]s?|mascotas?|gatit[oa]s?|gat[oa]s?|animales?)\b/);
+ if((!assisted&&!/\b(?:agendar|agenda|reservar|reserva|solicitar|sacar|programar|cita|turno|cupos?|peluquear|motilar|banar)\b/.test(v))||/\b(?:cancelar|reagendar|reprogramar|cambiar|anular|mis citas|mi cita|no quiero|no necesito|no puedo)\b/.test(v))return null;
+ const c=v.match(/\b(\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\s+(?:perrit[oa]s?|perr[oa]s?|peludit[oa]s?|mascotas?|gatit[oa]s?|gat[oa]s?|animales?)\b/);
  const explicit=c?number(c[1]):null;
  const hs=times(v);
  const date=datePhrase(v,today);
@@ -49,10 +49,20 @@ function parseBooking(raw,today){
  // intentionally clarified rather than silently associating them incorrectly.
  const dateMentions=[...v.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)|pasado manana|hoy)\b/g)];
  const multiDate=dateMentions.length>1;
- const separate=hs.length>1||/\b(?:horarios? distintos?|horarios? diferentes?|por separado|cada uno a)\b/.test(v);
- const requests=separate&&count?Array.from({length:count},(_,i)=>({date:multiDate?'':date,hour:hs.length===count?hs[i].hour:''})):null;
+ const separate=hs.length>1||(count>1&&/\b(?:uno|una|el otro|la otra) a las?\b/.test(v))||/\b(?:horarios? distintos?|horarios? diferentes?|por separado|cada uno a)\b/.test(v);
+ const requests=separate&&count?Array.from({length:count},(_,i)=>({date:multiDate?'':date,hour:hs.length<=count?hs[i]?.hour||'':''})):null;
  return {count,date:multiDate?'':date,hour:!separate&&hs.length===1?hs[0].hour:'',separate,requests,needsClarification:multiDate||hs.some(x=>!x.hour)||(separate&&hs.length!==count)};
 }
 function dateAnswer(raw,today){const direct=dateInput(raw,today,shift);return dateOK(direct)?direct:datePhrase(raw,today);}
 function hourAnswer(raw){const direct=hourInput(raw);if(/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(direct))return direct;const hs=times(raw);return hs.length===1?hs[0].hour:'';}
-module.exports={parseBooking,dateAnswer,hourAnswer};
+// AI sees only a narrow scheduling vocabulary, never the original dates,
+// hours, contact details, pet names or arbitrary digits. Local hints are retained.
+function intentProjection(raw,today){
+ const p=parseBooking(raw,today,true);if(!p||p.unsupported||typeof raw!=='string'||raw.length>320||/[\n@]|\b(?:https?|www|cedula|c[eé]dula|direccion|direcci[oó]n|calle|carrera|telefono|tel[eé]fono|celular|transferencia|comprobante|contrase[nñ]a|tarjeta|cuenta|me llamo|mi nombre)\b/i.test(raw))return '';
+ if(!p.date&&!p.hour&&!p.requests?.some(x=>x.date||x.hour))return '';
+ const words=new Set('quisiera quiero deseo necesito puedo podemos pueden podria podria llevar traer dejar sacar tener pedir hacer apartar agendar reservar programar turno cita servicio espacio cupo disponibilidad disponible perrito perritos perrita perritas perro perros perra perras mascota mascotas peludito peluditos peluda peludo gato gatos gatito gatitos bano banar corte peluqueria peluquear motilar para con y uno una otro otra ambos cada separado diferentes horario horarios en el la los las'.split(' '));
+ const kept=scheduleText(raw).match(/[a-z]+/g)?.filter(w=>words.has(w))||[];
+ if(kept.length<2)return '';
+ return kept.join(' ')+' fecha u horario indicado';
+}
+module.exports={parseBooking,dateAnswer,hourAnswer,intentProjection};
