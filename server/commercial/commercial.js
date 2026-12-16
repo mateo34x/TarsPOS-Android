@@ -7,8 +7,8 @@ const readModel=require('./read-model');
 const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
-const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit}=require('./order-interpreter');
-const intelligence=require('./intelligence').createIntelligence();
+const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection}=require('./order-interpreter');
+const defaultIntelligence=require('./intelligence').createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
 const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
@@ -202,7 +202,7 @@ const {preparePrinter,startUsbMonitor,printer}=require('./usb-printer');
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 if(DYNAMIC){if(!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');catalog.validate(db.catalog);PRODUCTS.splice(0,PRODUCTS.length,...db.catalog.slots);}
 const business=DYNAMIC?openBusiness(dir,()=>db.deliveryMode==='auto'?'auto':'manual'):null;
 const profile=()=>business?.profile()??{name:BUSINESS,address:ADDRESS,whatsapp:process.env.POS_PUBLIC_PHONE||'',pickup:true,delivery:true};
@@ -1141,12 +1141,18 @@ if(!active){
   if(menuIntent(p)){await draftFlow.sendMenu(s,chat);return true;}
   if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p)){await reply(menu());return true;}
   const details=analyzeOrder(body,PRODUCTS);
+  let attemptedAI=false;
+  if(!own&&!details.values.items&&orderProjection(body,PRODUCTS)&&!Object.keys(msgContent(m)||{}).some(k=>/^(audio|image|video|document|location|contact|sticker)/.test(k))){
+    attemptedAI=true;const items=await intelligence.extractOrder(body,PRODUCTS,{test:false,scope:chat});
+    if(items){details.values.items=items;details.invalid=details.invalid.filter(k=>k!=='items');}
+  }
   const supplied=Object.keys(details.values).some(k=>k==='items'||k==='delivery');
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
     if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     if(details.invalid.includes('items')){await reply(DYNAMIC?'Indica el nombre y la cantidad del producto.':'¿Qué tamaño de arroz deseas: personal, media o grande?');return true;}
-    if(!own){const intent=await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
-      if(intent==='MENU'||intent==='ORDER'){await draftFlow.sendMenu(s,chat);return true;}
+    if(!own&&!attemptedAI){const intent=await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
+      if(intent==='MENU'){await draftFlow.sendMenu(s,chat);return true;}
+      if(intent==='ORDER'){active=begin(false);trackDraft(active);save();await draftFlow.greet(s,active,{returning:!!ongoing.length});return true;}
       if(intent==='STATUS'){await reply(latest?'Tu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest):'Todavía no tienes un pedido registrado.');return true;}
       if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
     }
@@ -1157,8 +1163,8 @@ if(!active){
   if(ongoing.length&&additional)active.additionalTo=latest.id;
   trackDraft(active);save();
   await draftFlow.greet(s,active,{returning:!!ongoing.length});
+  if(supplied)return draftFlow.handle(s,active,body,msgContent(m),m.key.id,m,details);
   if(greeting(p))return true;
-  if(supplied)return draftFlow.handle(s,active,body,msgContent(m),m.key.id,m);
   return true;
 }
 if(draftStore.isDraft(active)){
@@ -1292,7 +1298,7 @@ function serial(operation) {
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText:menu,save,trackDraft,closeDraft,
  total,cop,quote:quoteDelivery,deliveryAvailable:type=>profile()[type]!==false,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,inboxLog,
- transferInfo,captureProof});
+ transferInfo,captureProof,assistOrder:(raw,scope)=>intelligence.extractOrder(raw,PRODUCTS,{scope})});
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}if(o.deliveryCapture?.quoteState==='calculating'){o.deliveryCapture.quoteState='unavailable';recoveredAlerts=true;}}
