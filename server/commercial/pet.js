@@ -954,6 +954,11 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      d.pendingCorrection=extracted;next('correctionPet');
      await send(sock,jid,'¿Qué '+count+' mascota(s) deseas conservar? '+d.members.map(x=>x.pet).join(' · '));return true;
     }
+    const needsPetSelection=Object.keys(patch).some(k=>!['owner','phone'].includes(k))||clear.includes('observations')||replacement;
+    if(needsPetSelection&&d.members.length>1&&d.members.length>=previousCount&&!Number.isInteger(d.editMemberIndex)){
+     d.pendingCorrection=extracted;next('correctionPet');
+     await send(sock,jid,'¿Para cuál mascota deseas corregir esos datos? '+d.members.map(x=>x.pet).join(' · '));return true;
+    }
     d.count=count||previousCount;
     d.plan={...(d.plan||{}),date:d.date||d.plan?.date,hour:d.hour||d.plan?.hour,...schedule};
     if(ambiguousHour&&!schedule.hour){
