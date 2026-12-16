@@ -214,8 +214,8 @@ test('AI dialogue agent uses context, protects private data and validates tool r
   const out=[],sock={sendMessage:async(jid,m)=>out.push(m.text)};
   await agentSocket(sock,['12345@lid'],plan).sendMessage('12345@lid',{text:'Baño y corte · precio pendiente de valoración.'});
   assert.equal(out[0],'Voy a revisar su servicio anterior.\nBaño y corte · precio pendiente de valoración.');
-  answer={action:'BOOK',message:'Cita confirmada. {{RESULT}}'};assert.equal(await ai.agentTurn('pet','agendar'),null);
-  answer={action:'BOOK',message:'{{RESULT}} {{RESULT}}'};assert.equal(await ai.agentTurn('pet','agendar'),null);
+  answer={action:'BOOK',message:'Cita confirmada. {{RESULT}}'};assert.deepEqual(await ai.agentTurn('pet','agendar'),{action:'BOOK',message:'{{RESULT}}'});
+  answer={action:'BOOK',message:'{{RESULT}} {{RESULT}}'};assert.deepEqual(await ai.agentTurn('pet','agendar'),{action:'BOOK',message:'{{RESULT}}'});
   assert.equal(validAgentPlan('pet',{action:'REPEAT_SERVICE',message:'{{RESULT}}'}),true);
   assert.equal(validAgentPlan('pos',{action:'REPEAT_SERVICE',message:'{{RESULT}}'}),false);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
