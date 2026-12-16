@@ -14,7 +14,7 @@ struct InstallerSetup:View{
     var body:some View{
         Form{
             Section("Guía incluida · TARS PET 0.0.20"){
-                Text("Servidor compatible: 07cc5e0. Los comandos se ejecutan en Termux del Android, no en iPhone. No necesitas regresar al chat.")
+                Text("Servidor compatible: 44e13d5. Los comandos se ejecutan en Termux del Android, no en iPhone. No necesitas regresar al chat.")
                 if !copied.isEmpty{Text("Comando copiado: "+copied).font(.caption).foregroundStyle(.secondary)}
             }
             Section("1 · Preparar Android"){
