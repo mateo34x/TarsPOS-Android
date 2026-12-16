@@ -8,7 +8,8 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection}=require('./order-interpreter');
-const defaultIntelligence=require('./intelligence').createIntelligence();
+const {createIntelligence,conversationSocket,mediaKind,UNAVAILABLE}=require('./intelligence');
+const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
 const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
@@ -993,7 +994,19 @@ if(!own&&drafts.length>1&&!drafts.every(o=>o.id===active?.id)){
 }
 const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sameCustomer(draftStore.get(humanChats()[k].order),chat,null):matches.some(o=>o.id===humanChats()[k].order));
 let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
-let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
+let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;let turnPlan=null;
+if(!admin&&!own&&intelligence.enabled?.()&&!humanIntent(phrase(body))){
+  const kind=mediaKind(msgContent(m)||{});
+  turnPlan=await intelligence.planTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind});
+  if(!turnPlan){
+    if(kind!=='text'&&active&&['proof','location'].includes(active.stage)){
+      // Record already-arriving evidence locally even when the provider is down.
+      turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; procesaremos este dato con el sistema de pedidos.'};
+    }else{await s.sendMessage(chat,{text:UNAVAILABLE+' Escribe «Hablar con alguien» si necesitas ayuda.'});return true;}
+  }
+  s=conversationSocket(s,[chat,active?.chat],turnPlan);
+}
+const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){if(!test){const draft=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));save();return draft;}let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia\n3. Mixto';
 async function payment(o){await offer(s,o);}
@@ -1150,12 +1163,14 @@ if(!active){
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
     if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     if(details.invalid.includes('items')){await reply(DYNAMIC?'Indica el nombre y la cantidad del producto.':'¿Qué tamaño de arroz deseas: personal, media o grande?');return true;}
-    if(!own&&!attemptedAI){const intent=await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
+    if(!own&&!attemptedAI){const intent=turnPlan?.intent??await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
       if(intent==='MENU'){await draftFlow.sendMenu(s,chat);return true;}
       if(intent==='ORDER'){active=begin(false);trackDraft(active);save();await draftFlow.greet(s,active,{returning:!!ongoing.length});return true;}
       if(intent==='STATUS'){await reply(latest?'Tu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest):'Todavía no tienes un pedido registrado.');return true;}
       if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
     }
+    if(turnPlan?.intent==='THANKS'){await reply('¡Con mucho gusto! 😊');return true;}
+    if(turnPlan?.intent==='GREETING'){await reply('¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
     await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
