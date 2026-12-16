@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101]
+    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
@@ -24,7 +24,8 @@ jobs:
           node --check server/termux/private-tls.cjs
           bash ios/qa/private-tls-test.sh
           bash -n server/installer/install.sh
-          node --test server/qa/installer-resume-test.cjs
+          node --test server/qa/installer-resume-test.cjs server/commercial/intelligence-test.cjs
+          bash -n server/installer/intelligence-setup.sh
           bash -n server/installer/setup-all.sh
           bash -n server/installer/central-enroll.sh
           bash -n server/installer/delivery-setup.sh
