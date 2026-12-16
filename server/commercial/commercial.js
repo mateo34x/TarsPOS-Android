@@ -203,7 +203,7 @@ const {preparePrinter,startUsbMonitor,printer}=require('./usb-printer');
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,agentOnly=false,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 if(DYNAMIC){if(!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');catalog.validate(db.catalog);PRODUCTS.splice(0,PRODUCTS.length,...db.catalog.slots);}
 const business=DYNAMIC?openBusiness(dir,()=>db.deliveryMode==='auto'?'auto':'manual'):null;
 const profile=()=>business?.profile()??{name:BUSINESS,address:ADDRESS,whatsapp:process.env.POS_PUBLIC_PHONE||'',pickup:true,delivery:true};
@@ -1043,6 +1043,7 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 // Intelligence is the sole dialogue entry point when enabled. The existing
 // order engine is a tool, and receives only the original data or a canonical
 // read-only operation chosen by the agent.
+if(!own&&!admin&&!active?.test&&agentOnly&&!intelligence.enabled?.()){await reply(UNAVAILABLE);return true;}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
  const evidence=analyzeOrder(body,PRODUCTS);
@@ -1050,7 +1051,7 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  const repeat=/\b(?:lo de siempre|como siempre|de siempre|mismo pedido|pedido habitual|ultimo pedido|pedido anterior|repetir|repite)\b/.test(n);
  const context={draft:!!active,knownCustomer:matches.length>0,activeOrder:open.length>0,previousOrder:!!prior,hasItems:!!evidence.values.items||!!active?.items?.length,hasPayment:!!evidence.values.payment||!!active?.payment,hasEvidence:['image','document'].includes(kind),hasNumber:/^\d+$/.test(n),hasSelection:/^[123]$/.test(n),hasData:!!active&&!!body,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),isConfirmation:yes(n)&&!/[?¿]/.test(body),isCancellation:cancelCue,isRestart:restartCue,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat};
  try{agentPlan=await intelligence.agentTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind,context});}catch{}
- if(!validAgentPlan('pos',agentPlan)){router.clarify();await reply(UNAVAILABLE);return true;}
+ if(!validAgentPlan('pos',agentPlan)){agentPlan=null;router.clarify();await reply(UNAVAILABLE);return true;}
  // The routing counter records AI ownership rather than each tool operation.
  try{intelligence.noteRoute?.('pos','ai');}catch{}
  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(agentPlan.action)){
