@@ -41,7 +41,7 @@ test('PET 0.0.20 setup guides: all commands pin one management runtime; shell sy
  const {execFileSync}=require('node:child_process');
  const names=['Copiar instalación nueva','Copiar actualización','Copiar preparación USB','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'];
  for(const f of ['app/src/main/java/com/tars/pos/InstallGuidePage.java','ios/Sources/InstallerSetup.swift']){
-  const src=read(f);assert.match(src,/0\.0\.19/);assert.ok(!src.includes('49b6b3f'));assert.ok(!src.includes('--branch pet-v001'));
+  const src=read(f);assert.match(src,/0\.0\.20/);assert.ok(!src.includes('49b6b3f'));assert.ok(!src.includes('--branch pet-v001'));
   for(const label of names){
    const line=src.split('\n').find(x=>x.includes('"'+label+'"'));assert.ok(line,label);
    const literals=(line.match(/"(?:\\.|[^"\\])*"/g)||[]).map(x=>JSON.parse(x));
