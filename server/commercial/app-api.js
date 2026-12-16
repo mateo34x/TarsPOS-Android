@@ -65,13 +65,17 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
       const test = mode === 'test';
       const route = url.pathname;
       if(route==='/api/intelligence-status'){
-        const ai=require('./intelligence').createIntelligence();
-        if(req.method==='GET')return send(200,ai.status());
+        const kind='pet',ai=require('./intelligence').createIntelligence();
+        if(req.method==='GET')return send(200,ai.status(kind));
         if(req.method!=='POST')return send(405,{error:'Método inválido'});
         if(test)return send(400,{error:'Cambia la IA desde modo real'});
-        const data=await readBody(req,1024);if(!admin(req))return send(401,{error:'Acceso revocado'});
+        const data=await readBody(req,2048);if(!admin(req))return send(401,{error:'Acceso revocado'});
+        if(data.action==='configure'){
+          if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(403,{error:'Configura Intelligence mediante HTTPS privado'});
+          try{return send(200,await ai.configure(kind,data));}catch(e){return send(400,{error:e.message});}
+        }
         if(typeof data.enabled!=='boolean')return send(400,{error:'Estado inválido'});
-        return send(200,ai.setEnabled(data.enabled));
+        try{ai.setEnabled(data.enabled);return send(200,ai.status(kind));}catch(e){return send(400,{error:e.message});}
       }
       if(route==='/api/pet-agenda'){
         if(!pet)return send(404,{error:'Servidor TARS Pet no disponible'});
