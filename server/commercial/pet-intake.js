@@ -32,7 +32,7 @@ function extractIntake(raw,services,today){
   if(fieldName.test(v)&&!/^(?:otro|otra|un nuevo|una nueva|quiero|necesito|un perro|una perra)\b/.test(norm(v)))set(k,v);
  };
  for(const [k,re] of Object.entries(clearPatterns))if(re.test(n))result.clear.push(k);
- const parts=clauses(source.replace(/\s+sino(?: que)?\s+/giu,', '));
+ const parts=clauses(source.replace(/\s+sino(?: que)?\s+/giu,', ').replace(/(\bno es para [^,;\n]+?)\s+(?=es para\b)/giu,'$1, '));
  const affirmative=parts.filter(part=>!/^no\b/i.test(part));
  const rejectedPets=parts.some(part=>/^no es para\b/i.test(part));
  const singularCorrection=parts.some(part=>/^no (?:son|eran)\b/i.test(part))&&affirmative.some(part=>/^(?:es|sera) un[oa]$/i.test(part));
