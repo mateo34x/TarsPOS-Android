@@ -10,7 +10,7 @@ final class IntelligenceSettingsPage extends InstallerPage{
   LinearLayout c=activity.vertical();c.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));c.setBackground(activity.bg(activity.PANEL,20));content.addView(c);
   c.addView(activity.text("TARS Intelligence",23,activity.INK,true));
   boolean configured=v.optBoolean("configured"),enabled=v.optBoolean("enabled");
-  c.addView(activity.text(enabled?"IA activa · reglas primero":configured?"IA desactivada":"Pendiente de configurar",15,activity.PALE,true));
+  c.addView(activity.text(enabled?"IA activa · atención exclusiva":configured?"Atención automática pausada":"Pendiente de configurar",15,activity.PALE,true));
   c.addView(activity.text("Motor local primero. La IA interpreta solo consultas ambiguas; no confirma pagos, ventas ni citas.",13,activity.MUTED,false));
   ServerEndpoint ep=ServerEndpoint.parse(session.host,session.pin);boolean secure=ep!=null&&ep.encrypted();
   if(!session.test&&secure)activity.button(c,configured?"Cambiar credenciales / verificar":"Configurar Cloudflare",this::configure);
@@ -22,7 +22,7 @@ final class IntelligenceSettingsPage extends InstallerPage{
   ProgressBar bar=new ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,v.optInt("limit")));bar.setProgress(v.optInt("used"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(activity.PALE));budget.addView(bar);
   budget.addView(activity.text("Compartido entre PET y POS en este Android. Reinicio 19:00 en Colombia. No representa el saldo oficial de Cloudflare.",13,activity.MUTED,false));
   JSONObject m=v.optJSONObject("metrics");if(m!=null){budget.addView(activity.text("Tokens del negocio · hoy UTC",17,activity.INK,true));budget.addView(activity.text(m.optLong("total")+" tokens medidos",26,activity.PALE,true));budget.addView(activity.text("Entrada: "+m.optLong("input")+" · Salida: "+m.optLong("output")+" · Sin medición: "+m.optInt("unmeasured"),13,activity.MUTED,false));if(m.optInt("unassigned")>0)budget.addView(activity.text("Hay consultas anteriores sin datos de tokens.",13,activity.MUTED,false));}
-  if(m!=null){JSONObject r=m.optJSONObject("routing");if(r!=null){budget.addView(activity.text("Ruta de atención · hoy UTC",17,activity.INK,true));budget.addView(activity.text("Motor local: "+r.optLong("local")+" · IA: "+r.optLong("ai")+" · Por aclarar: "+r.optLong("clarify"),16,activity.PALE,true));budget.addView(activity.text("Decisiones por mensaje; las consultas y tokens reales se muestran arriba. Los datos y confirmaciones siempre los valida TARS.",13,activity.MUTED,false));}}
+  if(m!=null){JSONObject r=m.optJSONObject("routing");if(r!=null){budget.addView(activity.text("Ruta de atención · hoy UTC",17,activity.INK,true));budget.addView(activity.text("Ruta local anterior: "+r.optLong("local")+" · IA: "+r.optLong("ai")+" · Por aclarar: "+r.optLong("clarify"),16,activity.PALE,true));budget.addView(activity.text("Intelligence dirige cada conversación. El motor comercial solo valida y ejecuta operaciones. Las consultas y tokens se muestran arriba.",13,activity.MUTED,false));}}
   if(session.test)budget.addView(activity.text("En pruebas la IA no realiza consultas.",13,activity.MUTED,false));
  }
  private void configure(){
