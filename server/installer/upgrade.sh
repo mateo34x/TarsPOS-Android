@@ -107,6 +107,17 @@ for _ in $(seq 1 25); do
  pos_code="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 'http://127.0.0.1:8768/api/dashboard?mode=test' || true)"
  if [[ "$control_code" == 401 && ( "$was" == 0 || "$pos_code" == 401 ) ]]; then
   completed=1
+  # Existing app-managed Central agent loads its new code after a safe restart.
+  agent_dir="$HOME/.tars-central-agent";agent_svc="$SVDIR/tars-central-agent"
+  if [[ -f "$agent_dir/config.json" && -L "$agent_svc" && "$(readlink "$agent_svc")" == "$agent_dir/service" && -f "$agent_svc/run" ]];then
+   expected_agent="$(printf '#!%s/bin/bash\numask 077\nexec flock -n -F %q node %q' "$PREFIX" "$agent_dir/agent.lock" "$root/pos-central-agent.mjs")"
+   if [[ "$(cat "$agent_svc/run")" == "$expected_agent" ]] && sv status tars-central-agent | grep -q '^run:' && node - "$agent_dir" <<'JS'
+const fs=require('fs'),f=process.argv[2]+'/last-job.json';try{if(fs.existsSync(f)&&['started','uncertain'].includes(JSON.parse(fs.readFileSync(f)).state))process.exit(1);}catch{process.exit(1);}
+JS
+   then
+    if ! sv -w 20 restart tars-central-agent;then echo 'Agente Central requiere revisión; POS actualizado.' >&2;fi
+   else echo 'Agente Central conservado; verifica su actualización sin cambiar credenciales.' >&2;fi
+  fi
   echo 'POS actualizado. Datos, credenciales y sesión conservados.'
   exit 0
  fi
