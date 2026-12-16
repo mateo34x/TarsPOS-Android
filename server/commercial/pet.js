@@ -396,6 +396,21 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
   note('ai');
+  // Explicit new-pet correction must precede generic conversation and restart.
+  const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
+  if(newPetCue&&d&&['returnService','returnPet','petChoice','service','intake','pet','breed','size','photo'].includes(stage)&&!(d.members||[]).length){
+   const fresh=structuredClone(d);
+   for(const k of ['petUid','pet','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','pendingPlan','agentAwait'])delete fresh[k];
+   fresh.count=fresh.count||1;fresh.members=[];fresh.stage='intake';
+   const breed=text.match(/\b(?:de raza|raza)\s+([\p{L}][\p{L} -]{1,50})(?=[.!?,;]|$)/iu);
+   if(breed)fresh.breed=clean(breed[1].trim(),100);
+   if(/\b(?:perrit[oa]|perr[oa])\b/.test(n))fresh.species='dog';
+   else if(/\b(?:gatit[oa]|gat[oa])\b/.test(n))fresh.species='cat';
+   fresh.agentAwait=nextIntake(fresh);fresh.updated=now();
+   write(()=>{db.drafts[jid]=fresh;});
+   await send(sock,jid,'Entendido, la solicitud será para otra mascota. '+(fresh.breed?'Anoté la raza '+fresh.breed+'. ':'')+intakeQuestion(fresh.agentAwait));
+   return true;
+  }
   if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){await send(sock,jid,plan.message+(d&&plan.action==='GREETING'?'\n'+resumeText(d):''));return true;}
   const out=agentSocket(sock,[jid],plan);
   const run=(value,action='DATA',intro='')=>handleInner(m,out,value,true,intro,action);
