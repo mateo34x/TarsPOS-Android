@@ -57,3 +57,29 @@ test('expanded daily capacity and rolling per-chat window',async()=>{
   time+=600001;assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),'MENU');assert.equal(hits,32);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('AI-first plan uses redacted context; only validated opening and intent are accepted',async()=>{
+ const {projectTurn,conversationSocket,prepareText}=require('./intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-turn-'));let payload,hits=0;
+ let answer={intent:'CONTINUE',opening:'Gracias por la información.'};
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async(url,opts)=>{hits++;payload=JSON.parse(opts.body);return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(answer)}}]})};}});
+  assert.equal(ai.enabled(),true);
+  const plan=await ai.planTurn('pet','Nombre: Ana Fernanda. Teléfono 3001234567',{scope:'573001234567@lid',stage:'intake'});
+  assert.deepEqual(plan,answer);assert.equal(hits,1);const sent=JSON.stringify(payload);for(const secret of ['Fernanda','3001234567','573001234567','Ana'])assert.ok(!sent.includes(secret));
+  assert.match(projectTurn('pos','quiero dos arroces grandes','idle','text'),/dos arroces grandes/);
+  assert.ok(!projectTurn('pos','Quiero pedir a nombre de Fernanda en calle 123','idle','text').includes('fernanda'));
+  const out=[],socket={async sendMessage(jid,body){out.push({jid,...body});return {key:{id:'sent'}}}};
+  const wrapped=conversationSocket(socket,['12345@lid'],plan);
+  await wrapped.sendMessage('99999@lid',{text:'Aviso administrador'});
+  const authoritative='Total: $58.000. Pago pendiente de verificación.';
+  await wrapped.sendMessage('12345@lid',{text:authoritative});
+  await wrapped.sendMessage('12345@lid',{text:'¿Confirmas? 1 o 2'});
+  assert.deepEqual(out.map(x=>x.text),['Aviso administrador',plan.opening+'\n\n'+authoritative,'¿Confirmas? 1 o 2']);
+  const prepared=prepareText(conversationSocket(socket,['12345@lid'],plan),'12345@lid',authoritative);assert.equal(prepared.socket,socket);assert.ok(prepared.text.endsWith(authoritative));
+  answer={intent:'CONFIRM_PAYMENT',opening:'Pago aprobado'};assert.equal(await ai.planTurn('pos','confirmar pedido',{stage:'confirm'}),null);
+  answer={intent:'STATUS',opening:'Transferencia verificada'};assert.equal(await ai.planTurn('pos','estado pedido',{stage:'idle'}),null);
+  ai.setEnabled(false);assert.equal(await ai.planTurn('pos','hola'),null);assert.equal(hits,3);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
