@@ -37,7 +37,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  let db;
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||!validSettings(db.settings)||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
- db.owners??={};db.pets??={};db.acceptChoices??={};db.rescheduleDrafts??={};db.priceCatalog??=[];db.inbox??={};db.staffOutbox??={};db.botInfo??={address:'',maps:'',bath:'',products:'',ranges:[]};db.cash??={shifts:{},sales:{},current:null};
+ db.owners??={};db.pets??={};db.acceptChoices??={};db.cancelChoices??={};db.rescheduleDrafts??={};db.priceCatalog??=[];db.inbox??={};db.staffOutbox??={};db.botInfo??={address:'',maps:'',bath:'',products:'',ranges:[]};db.cash??={shifts:{},sales:{},current:null};
  // A crash after sending to USB must never cause an automatic reprint.
  let interrupted=false;for(const a of Object.values(db.appointments))if(a.printStatus==='sending'){a.printStatus='uncertain';interrupted=true;}
  if(interrupted)atomic(file,JSON.stringify(db));
@@ -398,6 +398,28 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
   note('ai');
+  // A cancellation is a two-turn transaction bound to the owner and original slot.
+  const pending=db.cancelChoices[jid];
+  if(pending){
+   if(now()-pending.at>10*MIN){write(()=>{delete db.cancelChoices[jid];});}
+   else if(/^(?:si|si por favor|si confirmo|confirmo|confirmo la cancelacion|dale|de acuerdo)$/.test(n)){
+    const a=db.appointments[pending.id];
+    let reply='La cita cambió o ya no está disponible. Consulta tus citas nuevamente.';
+    if(a&&a.jid===jid&&a.start===pending.start&&a.status===pending.status){
+     try{write(()=>{cancel(a);delete db.cancelChoices[jid];});reply='Cita '+appointmentCode(a)+' de '+a.pet+' cancelada correctamente.';}catch(e){reply=e.message;}
+    }
+    write(()=>{delete db.cancelChoices[jid];});await send(sock,jid,reply);return true;
+   }else if(/^(?:no|no gracias|no cancelar|no quiero cancelar|conservar cita)$/.test(n)){
+    write(()=>{delete db.cancelChoices[jid];});await send(sock,jid,'De acuerdo, no he cancelado tu cita.');return true;
+   }else{write(()=>{delete db.cancelChoices[jid];});}
+  }
+  const cancelCode=text.trim().match(/^CANCELAR\s+(PET-(?:[A-F0-9]{8}|\d{8}-\d{4}-\d{4}-[A-F0-9]{8}))$/i);
+  if(cancelCode){
+   const a=rows.find(a=>a.id===cancelCode[1].toUpperCase()||appointmentCode(a)===cancelCode[1].toUpperCase());
+   if(!a||a.start<=now()||!['review','quoted','confirmed'].includes(a.status)){await send(sock,jid,'No encontré una cita cancelable con ese código en tu cuenta.');return true;}
+   write(()=>{db.cancelChoices[jid]={id:a.id,start:a.start,status:a.status,at:now()};});
+   await send(sock,jid,'¿Confirmas cancelar la cita de '+a.pet+' · '+a.service+' · '+a.date+' '+clock(a.start)+'–'+clock(a.end)+'? Responde sí o no.');return true;
+  }
   // Explicit new-pet correction must precede generic conversation and restart.
 
   if(newPetCue&&d&&['returnService','returnPet','petChoice','service','intake','pet','breed','size','photo'].includes(stage)&&!(d.members||[]).length){
