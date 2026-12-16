@@ -22,6 +22,9 @@ function datePhrase(raw,today){
  // Do not confuse "de la mañana" with tomorrow.
  if(/\bmanana\b/.test(v.replace(/\b(?:de la|por la|en la) manana\b/g,'')))return shift(today,1);
  if(/\bhoy\b/.test(v))return today;
+ const days=['domingo','lunes','martes','miercoles','jueves','viernes','sabado'];
+ const named=v.match(/(?:^|\b(?:el|del|este|proximo) )(?:(?:proximo|este) )?(domingo|lunes|martes|miercoles|jueves|viernes|sabado)\b/);
+ if(named){const weekday=new Date(today+'T00:00:00Z').getUTCDay();const delta=(days.indexOf(named[1])+7-weekday)%7;return shift(today,delta||7);}
  return '';
 }
 function times(raw){

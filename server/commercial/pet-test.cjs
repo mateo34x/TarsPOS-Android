@@ -19,7 +19,7 @@ test('Pet: intake, same-day/future slots, review, quote acceptance, cancel owner
  await msg(one,'ACEPTAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'confirmed');
  now=instant('2026-12-14','09:00');p=make();await p.tick({});assert.match(sent.at(-1).text,/Recordatorio/);let count=sent.length;p=make();await p.tick({});assert.equal(sent.length,count);
  await msg(two,'CANCELAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'confirmed');
- await msg(one,'CANCELAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'cancelled');assert.ok(p.available('2026-12-15',90).includes('10:00'));
+ await msg(one,'CANCELAR '+a.id);assert.equal(p.list('2026-12-15').appointments[0].status,'confirmed');await msg(one,'SI');assert.equal(p.list('2026-12-15').appointments[0].status,'cancelled');assert.ok(p.available('2026-12-15',90).includes('10:00'));
  await intake(two,'HOY','11:00');assert.equal(p.list('2026-12-14').appointments[0].status,'review');
  assert.equal(p.list('2026-12-14','confirmed').appointments.length,0);
  now=instant('2026-12-14','11:00');assert.equal(p.list('2026-12-14').appointments[0].status,'expired');
@@ -520,4 +520,98 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   enabled=false;await msg('Quiero agendar');assert.equal(draft(),undefined);assert.match(sent.at(-1),/no está disponible/);
   assert.equal(JSON.parse(fs.readFileSync(file)).appointments['PET-AAAAAAAA'].status,'delivered');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PET structured booking survives restart and corrections invalidate the reviewed slot',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-context-')),jid='573001234567@s.whatsapp.net',sent=[];
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:ai,
+  downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,j,text)=>sent.push(text)});
+ let p=make(),n=0;const file=path.join(dir,'agenda.json');
+ const draft=()=>JSON.parse(fs.readFileSync(file)).drafts[jid];
+ const msg=(body='',image=false,id=String(++n))=>p.handle({key:{remoteJid:jid,id},message:image?{imageMessage:{}}:{}},{},body);
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ await msg('Mi nombre es Mateo, mi perro se llama Toby, es un Shih Tzu macho pequeño y quiero baño y corte mañana a las 3 de la tarde');
+ assert.equal(draft().stage,'intake');assert.equal(draft().agentAwait,'phone');assert.equal(draft().plan.hour,'15:00');
+ assert.deepEqual([draft().owner,draft().pet,draft().species,draft().breed,draft().sex,draft().size,draft().service.name],
+  ['Mateo','Toby','dog','Shih Tzu','M','Pequeño','Baño y corte']);
+ p=make();
+ await msg('3001234567');assert.equal(draft().stage,'photo');
+ await msg('',true);await msg('Corte de tijera');assert.equal(draft().stage,'confirm');
+ await msg('Es hembra, no macho; solo quiero baño, sin corte; mejor el viernes a las 4 de la tarde');
+ assert.equal(draft().stage,'confirm');assert.equal(draft().date,'2026-12-18');
+ assert.equal(draft().hour,'16:00');assert.match(sent.at(-1),/Toby · Baño/);
+ assert.equal(p.list('2026-12-18').appointments.length,0);
+ await msg('Me equivoqué de teléfono');assert.equal(draft().agentAwait,'phone');
+ await msg('3012345678');assert.equal(draft().stage,'confirm');
+ await msg('Quiero cambiar las observaciones del corte');assert.equal(draft().stage,'observations');
+ await msg('Evitar orejas');assert.equal(draft().stage,'confirm');
+ await msg('Sí',false,'booking-confirm');await msg('Sí',false,'booking-confirm');
+ const [a]=p.list('2026-12-18').appointments;
+ assert.match(a.appointmentCode,/^PET-20261218-1600-1700-[A-F0-9]{8}$/);
+ assert.equal(a.phone,'573012345678');assert.equal(a.sex,'F');assert.equal(a.observations,'Evitar orejas');
+ assert.equal(p.list('2026-12-18').appointments.length,1);
+});
+
+test('PET switching named pets discards the previous profile and its photo',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-switch-')),jid='573001234567@s.whatsapp.net';let n=0;
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>true,
+  agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})},sendMessage:async()=>{}});
+ p.admin({action:'enabled',enabled:true});
+ const msg=body=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{}},{},body);
+ const state=()=>JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid];
+ await msg('Mi nombre es Mateo, mi perro se llama Molly, es un Cocker hembra mediana y quiero baño mañana a las 3 de la tarde');
+ await msg('No es para Molly, es para Toby');
+ const d=state();assert.equal(d.pet,'Toby');assert.equal(d.owner,'Mateo');assert.equal(d.service.name,'Baño');assert.equal(d.plan.hour,'15:00');
+ for(const field of ['petUid','breed','sex','size','photo'])assert.equal(d[field],undefined);
+ await msg('Es un Shih Tzu macho pequeño');assert.equal(state().breed,'Shih Tzu');assert.equal(state().sex,'M');
+});
+
+test('PET cancellation and natural rebooking bind to the current owner, slot and confirmation',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-confirmations-')),jid='573001234567@s.whatsapp.net',other='573001234568@s.whatsapp.net';
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const sent=[];let n=0;
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,
+  intelligence:{enabled:()=>true,agentTurn:async(_,raw)=>({action:/cambiar|reagendar/i.test(raw)?'REBOOK':/cancela/i.test(raw)?'CANCEL':'DATA',message:'{{RESULT}}'})},
+  sendMessage:async(_,j,text)=>sent.push(text)});
+ let p=make();p.admin({action:'enabled',enabled:true});
+ const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));
+ const inject=(id,pet,owner,date,hour)=>{const start=instant(date,hour);db.appointments[id]={id,jid:owner,pet,date,start,end:start+60*60000,minutes:60,status:'confirmed',service:'Baño'};};
+ inject('PET-AAAAAAAA','Molly',jid,'2026-12-17','15:00');
+ inject('PET-BBBBBBBB','Toby',jid,'2026-12-19','11:00');
+ inject('PET-CCCCCCCC','Nina',other,'2026-12-17','11:00');
+ fs.writeFileSync(file,JSON.stringify(db));p=make();
+ const msg=(body,chat=jid,id=String(++n))=>p.handle({key:{remoteJid:chat,id},message:{}},{},body);
+ const day=d=>p.list(d).appointments;
+ const original=day('2026-12-17').find(a=>a.id==='PET-AAAAAAAA');
+ await msg('CANCELAR '+original.appointmentCode,other);await msg('Sí',other);
+ assert.equal(day('2026-12-17').find(a=>a.id===original.id).status,'confirmed');
+ await msg('Cancela la cita de Molly');assert.match(sent.at(-1),/Confirmas cancelar.*Molly/);
+ await msg('No');assert.equal(day('2026-12-17').find(a=>a.id===original.id).status,'confirmed');
+ await msg('No puedo asistir mañana a las 3');assert.match(sent.at(-1),/Confirmas cancelar.*Molly/);
+ p=make();await msg('Sí',jid,'cancel-confirm');await msg('Sí',jid,'cancel-confirm');
+ assert.equal(day('2026-12-17').find(a=>a.id===original.id).status,'cancelled');
+ await msg('Necesito cambiar la cita de Toby para el lunes a las 4 de la tarde');
+ assert.match(sent.at(-1),/Confirmas el cambio.*2026-12-21/);assert.equal(day('2026-12-19').length,1);
+ await msg('Sí');const [moved]=day('2026-12-21');assert.equal(moved.id,'PET-BBBBBBBB');
+ assert.match(moved.appointmentCode,/^PET-20261221-1600-1700-BBBBBBBB$/);
+ assert.match(sent.at(-1),new RegExp(moved.appointmentCode));
+});
+
+test('PET manual sex integration and configured capacity also apply to legacy records',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-capacity-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00')});
+ p.admin({action:'settings',settings:{...defaults,minimumMinutes:60,capacity:2,blocks:[{date:'2026-12-17',start:'12:00',end:'13:00'}]}});
+ const {ownerUid}=p.admin({action:'saveOwner',name:'Mateo',phone:'3001234567'});
+ const a=p.admin({action:'savePet',ownerUid,name:'Molly',size:'Pequeño'}).petUid;
+ const b=p.admin({action:'savePet',ownerUid,name:'Toby',size:'Grande',sex:'M'}).petUid;
+ const base={action:'manualAppointment',service:'Baño',price:30000,date:'2026-12-17',hour:'10:00'};
+ assert.throws(()=>p.admin({...base,petUid:a,sex:'X',requestId:'test-appt-invalid-sex'}),/Sexo/);
+ assert.equal(p.admin({...base,petUid:a,sex:'F',requestId:'test-appt-manual-one'}).appointment.sex,'F');
+ assert.ok(p.available(base.date,60).includes('10:00'));
+ assert.equal(p.admin({...base,petUid:b,requestId:'test-appt-manual-two'}).appointment.sex,'M');
+ assert.ok(!p.available(base.date,60).includes('10:00'));
+ assert.ok(!p.available(base.date,60).includes('11:30'));
+ assert.equal(p.admin({action:'petHistory',petUid:a}).pet.sex,'F');
 });

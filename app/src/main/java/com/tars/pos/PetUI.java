@@ -12,6 +12,9 @@ import com.google.android.material.chip.Chip;
 
 /** Shared PET design primitives, native Material Views + lightweight vector paths. */
 final class PetUI {
+    static String sexLabel(String code) {
+        return "M".equals(code) ? "Macho" : "F".equals(code) ? "Hembra" : "Sin indicar";
+    }
     private PetUI(){}
     static final int MINT=0xffb0ddc8, ACCENT=0xffc9baf5, SURFACE=0xff201e29, BG=0xff15141a, EDGE=0xff36333f, MUTED=0xffb5b2c0;
     static String cop(long n){return "$ "+String.format(java.util.Locale.US,"%,d",n).replace(',','.');}

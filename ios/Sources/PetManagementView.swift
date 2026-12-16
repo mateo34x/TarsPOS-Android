@@ -1,4 +1,12 @@
 import SwiftUI
+
+func petSexLabel(_ code: String) -> String {
+    switch code {
+    case "M": return "Macho"
+    case "F": return "Hembra"
+    default: return "Sin indicar"
+    }
+}
 import PhotosUI
 import UIKit
 
@@ -49,6 +57,7 @@ struct PetManagementView: View {
     @State private var deliveryPhoto:Data?
     @State private var paidDelivery:JSON=[:]
     @State private var species="unknown"
+    @State private var sex="unknown"
     @State private var clientPhotos:[String:UIImage]=[:]
     @State private var reminderPet:JSON=[:]
     @State private var showReminder=false
@@ -318,7 +327,7 @@ struct PetManagementView: View {
         return Panel{VStack(alignment:.leading,spacing:12){
             HStack(alignment:.center,spacing:12){
                 ZStack{RoundedRectangle(cornerRadius:16).fill(TarsTheme.accent.opacity(0.13));if let photo=clientPhotos[digest]{Image(uiImage:photo).resizable().scaledToFill()}else{Image(systemName:"pawprint.fill").font(.largeTitle).foregroundStyle(TarsTheme.accent)}}.frame(width:98,height:112).clipShape(RoundedRectangle(cornerRadius:16))
-                VStack(alignment:.leading,spacing:6){Text(p.str("name")).font(.title2.bold());Text(p.str("breed")).font(.subheadline).foregroundStyle(TarsTheme.muted);Text(o.str("name")).font(.subheadline);Text(relativeVisit(p.num("lastVisit"))).font(.caption.weight(.semibold)).foregroundStyle(due ? .orange:TarsTheme.mint)}
+                VStack(alignment:.leading,spacing:6){Text(p.str("name")).font(.title2.bold());Text([p.str("breed"),petSexLabel(p.str("sex"))].filter{ !$0.isEmpty }.joined(separator:" · ")).font(.subheadline).foregroundStyle(TarsTheme.muted);Text(o.str("name")).font(.subheadline);Text(relativeVisit(p.num("lastVisit"))).font(.caption.weight(.semibold)).foregroundStyle(due ? .orange:TarsTheme.mint)}
                 Spacer(minLength:0)
                 Menu{Button("Ver historial"){Task{await getHistory(p)}};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Image(systemName:"ellipsis.circle").font(.system(size:26)).frame(width:44,height:44)}.accessibilityLabel("Acciones")
             }
@@ -337,6 +346,7 @@ struct PetManagementView: View {
     }
     private func begin(_ action:String,_ row:JSON=[:]){
         edit=action;target=row;name=row.str("name");phone=row.str("phone");breed=row.str("breed");size=row.str("size");notes=row.str("notes");allergies=row.str("allergies")
+        sex=["M","F"].contains(row.str("sex")) ? row.str("sex"):"unknown"
         days=row.num("intervalDays")>0 ? String(row.num("intervalDays")):"30";species=["cat","dog"].contains(row.str("species")) ? row.str("species"):"unknown";manualDate=Date();manualSlots=[];manualHour=""
         amount=action=="checkout" ? String(row.num("price")):action=="openCash" ? "0":""
         if action=="saveProduct"{amount=row.isEmpty ? "":String(row.num("price"));stock=row.isEmpty ? "0":String(row.num("stock"));productActive=row["active"] as? Bool ?? true}
@@ -349,6 +359,7 @@ struct PetManagementView: View {
                 if edit=="saveOwner"{TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);TextField("Notas",text:$notes)}
                 if edit=="savePet"{TextField("Nombre mascota",text:$name);Picker("Especie",selection:$species){Text("Perro").tag("dog");Text("Gato").tag("cat");Text("Sin indicar").tag("unknown")};TextField("Raza",text:$breed);TextField("Tamaño",text:$size);TextField("Notas",text:$notes);TextField("Alergias",text:$allergies);TextField("Frecuencia en días",text:$days).keyboardType(.numberPad)}
                 if edit=="recordService" || edit=="manualAppointment" || edit=="walkIn"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}}.onChange(of:service){_ in manualSlots=[];manualHour=""};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
+                if ["savePet","recordService","manualAppointment","walkIn"].contains(edit){Picker("Sexo de la mascota",selection:$sex){Text("Sin indicar").tag("unknown");Text("Macho").tag("M");Text("Hembra").tag("F")}}
                 if edit=="manualAppointment"{
                     DatePicker("Fecha",selection:$manualDate,in:Date()...,displayedComponents:.date).onChange(of:manualDate){_ in manualSlots=[];manualHour=""}
                     Button("Consultar cupos"){Task{await findManualSlots()}}
@@ -364,10 +375,10 @@ struct PetManagementView: View {
     private var historyView:some View {
         NavigationStack {List{
             let p=history.obj("pet")
-            Section(p.str("name")){Text("Última visita: "+date(p.num("lastVisit")));Text("Próxima sugerida: "+p.str("nextSuggested"))}
+            Section(p.str("name")){Text("Sexo: "+petSexLabel(p.str("sex")));Text("Última visita: "+date(p.num("lastVisit")));Text("Próxima sugerida: "+p.str("nextSuggested"))}
             Section("Servicios"){ForEach(Array(history.rows("history").enumerated()),id:\.offset){row in
                 let a=row.element
-                VStack(alignment:.leading){Text(a.str("date")+" · "+a.str("service"));Text(cop(a.num("price"))+(a.obj("payment").isEmpty ? " · Sin cobro":" · Pagado")).font(.caption)}
+                VStack(alignment:.leading){Text(a.str("date")+" · "+a.str("service"));Text(petSexLabel(a.str("sex"))).font(.caption);Text(cop(a.num("price"))+(a.obj("payment").isEmpty ? " · Sin cobro":" · Pagado")).font(.caption)}
             }}
         }.navigationTitle("Historial").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showHistory=false}}}}
     }
@@ -406,8 +417,8 @@ struct PetManagementView: View {
         switch edit {
         case "saveProduct":payload["name"]=name;payload["price"]=Int(amount) ?? -1;payload["stock"]=Int(stock) ?? -1;payload["active"]=productActive;if !target.isEmpty{payload["productId"]=target.str("id");payload["revision"]=target.num("revision")}
         case "saveOwner":payload["name"]=name;payload["phone"]=phone;payload["notes"]=notes;if !target.isEmpty{payload["ownerUid"]=target.str("uid")}
-        case "savePet":payload["ownerUid"]=ownerID;payload["name"]=name;payload["breed"]=breed;payload["size"]=size;payload["species"]=species;payload["notes"]=notes;payload["allergies"]=allergies;payload["intervalDays"]=Int(days) ?? -1;if !target.isEmpty{payload["petUid"]=target.str("uid")}
-        case "recordService","manualAppointment","walkIn":payload["petUid"]=target.str("uid");payload["requestId"]=requestID;payload["service"]=service;payload["price"]=Int(amount) ?? -1;payload["observations"]=notes;if edit=="manualAppointment"{payload["date"]=manualDateKey;payload["hour"]=manualHour}
+        case "savePet":payload["ownerUid"]=ownerID;payload["name"]=name;payload["breed"]=breed;payload["size"]=size;payload["species"]=species;payload["sex"]=sex;payload["notes"]=notes;payload["allergies"]=allergies;payload["intervalDays"]=Int(days) ?? -1;if !target.isEmpty{payload["petUid"]=target.str("uid")}
+        case "recordService","manualAppointment","walkIn":payload["sex"]=sex;payload["petUid"]=target.str("uid");payload["requestId"]=requestID;payload["service"]=service;payload["price"]=Int(amount) ?? -1;payload["observations"]=notes;if edit=="manualAppointment"{payload["date"]=manualDateKey;payload["hour"]=manualHour}
         case "openCash":payload["opening"]=Int(amount) ?? -1
         case "closeCash":payload["shiftId"]=target.str("id");payload["counted"]=Int(amount) ?? -1
         case "checkout":payload["id"]=target.str("id");payload["cash"]=Int(amount) ?? -1;payload["transfer"]=Int(transfer) ?? -1;payload["transferConfirmed"]=confirmed

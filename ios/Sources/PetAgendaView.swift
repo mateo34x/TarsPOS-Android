@@ -254,7 +254,8 @@ struct PetAgendaView: View {
         VStack(alignment:.leading,spacing:9){
                 HStack{Text(a.str("hour")+" – "+a.str("endHour")).font(.subheadline.bold());Spacer();stateChip(a)}
                 Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.muted)
-                Text("Tamaño: "+a.str("size"));Text("Observaciones: "+a.str("observations"))
+                Text(a.str("appointmentCode").isEmpty ? a.str("id") : a.str("appointmentCode")).font(.caption.monospaced()).textSelection(.enabled)
+                Text("Tamaño: "+a.str("size")+" · Sexo: "+petSexLabel(a.str("sex")));Text("Observaciones: "+a.str("observations"))
                 Text(a["price"] is NSNull || a["price"]==nil ? "Precio pendiente":(a.flag("priceFinal") || ["completed","delivered"].contains(a.str("status")) ? "Precio final: ":"Valor estimado: ")+cop(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
                 notificationHistory(a)
                 appointmentActions(a)
