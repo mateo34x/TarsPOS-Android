@@ -36,14 +36,14 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for file in pet.js pet-management.js app-api.js usb-printer.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
+for file in pet.js pet-management.js app-api.js usb-printer.js intelligence.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
 cp "$repo/server/installer/"{runtime.cjs,control.cjs} "$stage/new/"
 for f in "$stage/new/"*;do
  node --check "$f"
  name="${f##*/}"
  [[ ! -L "$root/$name" ]] || exit 1
  if [[ -f "$root/$name" ]];then cp -p "$root/$name" "$stage/old/"
- elif [[ "$name" == pet-management.js && ! -e "$root/$name" ]];then touch "$stage/management-added"
+ elif [[ ( "$name" == pet-management.js || "$name" == intelligence.js ) && ! -e "$root/$name" ]];then touch "$stage/added-$name"
  else exit 1;fi
 done
 was_runtime=0;was_control=0;changed=0;maintenance=0;done_ok=0
@@ -57,7 +57,7 @@ finish(){
   if [[ "$changed" == 1 ]];then
    sv -w 30 stop "$control";sv -w 30 stop "$runtime"
    for f in "$stage/old/"*;do install -m 600 "$f" "$root/${f##*/}.restore" && mv -T "$root/${f##*/}.restore" "$root/${f##*/}";done
-   if [[ -f "$stage/management-added" ]];then rm -f "$root/pet-management.js";fi
+   for added in "$stage"/added-*;do [[ ! -f "$added" ]] || rm -f "$root/${added##*/added-}";done
   fi
   [[ "$was_runtime" == 1 ]] && sv -w 20 start "$runtime"
   [[ "$was_control" == 1 ]] && sv -w 20 start "$control"
