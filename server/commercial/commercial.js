@@ -1153,7 +1153,7 @@ if(!own&&ongoing.length&&(!active||emptyDraft)){
  }
  if(!additional){
    // A registered order does not make every new message a status query.
-   if(!greeting(p)&&!menuIntent(p)&&!statusIntent(p)){
+   if(intelligence.enabled?.()&&!greeting(p)&&!menuIntent(p)&&!statusIntent(p)){
     const plan=await askAI(true);
     if(plan?.intent==='MENU'){await draftFlow.sendMenu(s,chat);return true;}
     if(plan?.intent==='HUMAN'){await changeHuman(s,latest,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
