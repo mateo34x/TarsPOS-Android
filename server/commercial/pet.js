@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
-const {createIntelligence,conversationSocket,prepareText,mediaKind,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,conversationSocket,prepareReply,mediaKind,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const booking=require('./pet-booking');
 const DAY=86400000,MIN=60000,ZONE='America/Bogota';
@@ -306,7 +306,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const ids=Object.keys(db.inbox);if(ids.length>500){ids.sort((a,b)=>db.inbox[b].updated-db.inbox[a].updated);for(const k of ids.slice(500))delete db.inbox[k];}
  }
  async function handoff(sock,jid,reason){write(()=>{const c=db.inbox[jid];c.needsAttention=true;c.attentionReason=reason;c.manual=true;});await send(sock,jid,'Un encargado te brindará atención personalizada. Por favor espera un momento 🐾.');}
- async function send(sock,jid,text){const prepared=prepareText(sock,jid,text);const result=await (sendMessage?sendMessage(prepared.socket,jid,prepared.text):prepared.socket.sendMessage(jid,{text:prepared.text}));write(()=>logMessage(jid,'out',prepared.text));return result;}
+ async function send(sock,jid,text){const prepared=await prepareReply(sock,jid,text);const result=await (sendMessage?sendMessage(prepared.socket,jid,prepared.text):prepared.socket.sendMessage(jid,{text:prepared.text}));write(()=>logMessage(jid,'out',prepared.text));return result;}
  function draft(jid){return db.drafts[jid];}
  const prompt={
   owner:'¿Cuál es tu nombre completo?',
@@ -356,7 +356,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(kind==='image'&&draft(jid)?.stage==='photo')turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; guardaremos la foto con el sistema de citas.'};
     else{await send(sock,jid,UNAVAILABLE+' Escribe «ENCARGADO» si necesitas ayuda.');return true;}
    }
-   sock=conversationSocket(sock,[jid],turnPlan);
+   const compose=intelligence.composeReply&&!turnPlan.opening.startsWith('El asistente inteligente no está disponible')?(type,choices)=>intelligence.composeReply('pet',turnPlan,draft(jid)?.stage||'idle',type,choices,{scope:jid}):null;
+   sock=conversationSocket(sock,[jid],turnPlan,compose);
   }
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
