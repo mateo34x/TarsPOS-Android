@@ -30,8 +30,8 @@ final class PetAgendaPage extends InstallerPage {
     private final LruCache<String,Bitmap> thumbnails=new LruCache<>(32);
     private final Map<String,Long> failedPhotos=new HashMap<>();
     private final Map<String,ImageView> photoViews=new LinkedHashMap<>();
-    private final String[] states={"confirmed","upcoming","requests","in_service","completed","cancelled","expired","all"};
-    private final String[] labels={"Confirmadas del día","Todas confirmadas","Solicitudes","En proceso","Listos","Canceladas","Vencidas","Historial del día"};
+    private final String[] states={"confirmed","upcoming","requests","in_service","completed","delivered","cancelled","expired","all"};
+    private final String[] labels={"Confirmadas del día","Todas confirmadas","Solicitudes","En proceso","Listos","Entregadas","Canceladas","Vencidas","Historial del día"};
     private final Runnable poll=this::tick;
     PetAgendaPage(MainActivity activity){
         super(activity,"TARS Pet · Agenda",activity::closeInstallerPage);
@@ -39,10 +39,10 @@ final class PetAgendaPage extends InstallerPage {
         TextView intro=label("Agenda",30,INK,true);intro.setPadding(0,d(4),0,d(3));body.addView(intro);
         body.addView(label(session.test?"Modo de pruebas":"Modo real",12,MUTED,false));
         LinearLayout management=new LinearLayout(activity);
-        for(String name:new String[]{"Caja","Clientes"}){
+        for(String name:new String[]{"Caja","Clientes","Inbox"}){
             TextView link=label(name,16,LAVENDER,true);link.setGravity(Gravity.CENTER);link.setPadding(0,d(14),0,d(14));link.setBackground(outline(CARD,EDGE,15));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(d(3),d(8),d(3),d(4));management.addView(link,lp);
-            link.setOnClickListener(v->{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();});
+            link.setOnClickListener(v->{if(name.equals("Inbox")){PetInboxPage page=new PetInboxPage(activity);page.show();page.load();}else{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();}});
         }
         body.addView(management);
         LinearLayout calendar=activity.vertical();calendar.setPadding(d(10),d(8),d(10),d(10));calendar.setBackground(outline(CARD,EDGE,18));
@@ -138,10 +138,10 @@ final class PetAgendaPage extends InstallerPage {
         }))pending=false;
     }
     private String statusText(JSONObject a){String state=a.optString("status");return "in_service".equals(state)?"En servicio":"completed".equals(state)?"Lista para recoger":a.optString("label");}
-    private int statusColor(JSONObject a){switch(a.optString("status")){case "confirmed":case "completed":return MINT;case "in_service":return 0xff9dc9ff;case "cancelled":return 0xfff1a5b3;case "review":return 0xffffcf88;case "quoted":return LAVENDER;default:return MUTED;}}
+    private int statusColor(JSONObject a){switch(a.optString("status")){case "confirmed":case "completed":case "delivered":return MINT;case "in_service":return 0xff9dc9ff;case "cancelled":return 0xfff1a5b3;case "review":return 0xffffcf88;case "quoted":return LAVENDER;default:return MUTED;}}
     private TextView stateChip(JSONObject a){
-        String state=a.optString("status"),glyph="confirmed".equals(state)||"completed".equals(state)?"✓":"in_service".equals(state)?"◷":"cancelled".equals(state)?"×":"quoted".equals(state)?"↗":"◷";
-        int ink=statusColor(a),fill="confirmed".equals(state)||"completed".equals(state)?0xff19332d:"in_service".equals(state)?0xff1b3046:"cancelled".equals(state)?0xff39232f:"review".equals(state)?0xff392e21:"quoted".equals(state)?0xff2d2745:0xff2d2c34;
+        String state=a.optString("status"),glyph="confirmed".equals(state)||"completed".equals(state)||"delivered".equals(state)?"✓":"in_service".equals(state)?"◷":"cancelled".equals(state)?"×":"quoted".equals(state)?"↗":"◷";
+        int ink=statusColor(a),fill="confirmed".equals(state)||"completed".equals(state)||"delivered".equals(state)?0xff19332d:"in_service".equals(state)?0xff1b3046:"cancelled".equals(state)?0xff39232f:"review".equals(state)?0xff392e21:"quoted".equals(state)?0xff2d2745:0xff2d2c34;
         TextView v=label(glyph+"  "+statusText(a),12,ink,true);v.setGravity(Gravity.CENTER);v.setPadding(d(9),d(4),d(9),d(4));v.setBackground(outline(fill,(ink&0x00ffffff)|0x66000000,20));v.setMaxLines(2);return v;
     }
     private void display(JSONObject value){
@@ -150,20 +150,22 @@ final class PetAgendaPage extends InstallerPage {
             JSONObject a=list.optJSONObject(i);if(a==null||(!"all".equals(filter)&&!"requests".equals(filter)&&!"upcoming".equals(filter)&&!filter.equals(a.optString("status"))))continue;shown++;
             final String id=a.optString("id");
             LinearLayout card=activity.vertical();card.setPadding(d(13),d(13),d(13),d(13));card.setBackground(activity.bg(CARD,17));add(rows,card,0,11);
-            LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);card.addView(row);
-            LinearLayout time=activity.vertical();time.setGravity(Gravity.START);String hour=a.optString("hour");String period="";
-            try{String[] parts=hour.split(":");int h=Integer.parseInt(parts[0]);period=h>=12?"PM":"AM";hour=String.format(Locale.US,"%02d:%s",h%12==0?12:h%12,parts[1]);}catch(Exception ignored){}
-            TextView clock=label(hour,19,LAVENDER,true);clock.setSingleLine(true);androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(clock,12,19,1,android.util.TypedValue.COMPLEX_UNIT_SP);clock.setEllipsize(TextUtils.TruncateAt.END);time.addView(clock,new LinearLayout.LayoutParams(-1,d(27)));TextView am=label(period,12,MUTED,true);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.topMargin=d(5);time.addView(am,ap);row.addView(time,new LinearLayout.LayoutParams(d(61),-2));
-            ImageView avatar=new ImageView(activity);avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);avatar.setBackground(activity.bg(0xff302a43,14));avatar.setClipToOutline(true);avatar.setImageResource(R.drawable.ic_pet_avatar);avatar.setContentDescription("Foto de "+a.optString("pet"));Bitmap cached=thumbnails.get(id);if(cached!=null)avatar.setImageBitmap(cached);
-            LinearLayout.LayoutParams av=new LinearLayout.LayoutParams(d(54),d(54));av.rightMargin=d(10);row.addView(avatar,av);if(a.optBoolean("hasPhoto")&&!id.isEmpty())photoViews.put(id,avatar);
-            LinearLayout copy=activity.vertical();TextView name=label(a.optString("pet"),19,INK,true);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);copy.addView(name);
-            String breed=a.optString("breed");String owner=a.optString("owner");TextView info=label((breed.isEmpty()?a.optString("size"):breed)+(owner.isEmpty()?"":" · "+owner),13,MUTED,false);info.setMaxLines(2);info.setEllipsize(TextUtils.TruncateAt.END);add(copy,info,4,0);if("upcoming".equals(filter)||"requests".equals(filter)||"in_service".equals(filter))add(copy,label(a.optString("date"),12,LAVENDER,false),4,0);TextView state=stateChip(a);LinearLayout.LayoutParams statePosition=new LinearLayout.LayoutParams(-2,-2);statePosition.topMargin=d(5);copy.addView(state,statePosition);
-            row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));TextView chevron=label(openId.equals(id)?"⌄":"›",24,MUTED,false);chevron.setGravity(Gravity.CENTER);row.addView(chevron,new LinearLayout.LayoutParams(d(20),d(44)));
+            LinearLayout row=activity.vertical();card.addView(row);
+            LinearLayout top=new LinearLayout(activity);top.setGravity(Gravity.CENTER_VERTICAL);row.addView(top);
+            String species=a.optString("species"),glyph="cat".equals(species)?"🐱":"dog".equals(species)?"🐶":"🐾";
+            TextView avatar=label(glyph,32,LAVENDER,false);avatar.setGravity(Gravity.CENTER);avatar.setBackground(activity.bg("cat".equals(species)?0xff392e21:0xff302a43,15));
+            LinearLayout.LayoutParams av=new LinearLayout.LayoutParams(d(66),d(68));av.rightMargin=d(12);top.addView(avatar,av);
+            LinearLayout copy=activity.vertical();top.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+            copy.addView(label(a.optString("pet"),20,INK,true));add(copy,label(a.optString("service"),14,LAVENDER,true),4,0);
+            add(copy,label(a.optString("owner"),13,MUTED,false),4,0);add(copy,label("+"+a.optString("phone"),12,MUTED,false),3,0);
+            TextView chevron=label(openId.equals(id)?"⌄":"›",24,MUTED,false);chevron.setGravity(Gravity.CENTER);top.addView(chevron,new LinearLayout.LayoutParams(d(20),d(44)));
+            LinearLayout strip=activity.vertical();strip.setPadding(d(10),d(8),d(10),d(8));strip.setBackground(activity.bg(BG,12));add(row,strip,10,0);
+            TextView timing=label("▦  "+a.optString("date")+"     ◷  "+a.optString("hour")+" – "+a.optString("endHour"),12,MUTED,true);timing.setGravity(Gravity.CENTER);strip.addView(timing);
+            TextView state=stateChip(a);LinearLayout.LayoutParams statePosition=new LinearLayout.LayoutParams(-2,-2);statePosition.topMargin=d(7);strip.addView(state,statePosition);
             row.setOnClickListener(v->{openId=openId.equals(id)?"":id;display(value);});row.setContentDescription(a.optString("pet")+", "+a.optString("hour")+", "+statusText(a)+", ver detalle");
             if(openId.equals(id))details(card,a);
         }
         if(shown==0){TextView empty=label("requests".equals(filter)?"No hay solicitudes pendientes.":"in_service".equals(filter)?"No hay mascotas en proceso.":"upcoming".equals(filter)?"No hay citas confirmadas.":"No hay citas para esta fecha y filtro. Toca Confirmadas para ver todas.",15,MUTED,false);empty.setGravity(Gravity.CENTER);empty.setPadding(d(12),d(26),d(12),d(26));empty.setBackground(activity.bg(CARD,17));add(rows,empty,0,10);}
-        queueThumbnails();
     }
     private void details(LinearLayout card,JSONObject a){
         View divider=new View(activity);divider.setBackgroundColor(EDGE);LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,d(1));line.topMargin=d(12);line.bottomMargin=d(12);card.addView(divider,line);
@@ -180,7 +182,8 @@ final class PetAgendaPage extends InstallerPage {
         if("confirmed".equals(state)||"in_service".equals(state))actionButton(card,"Ajustar precio final",false,false,()->finalPrice(a));
         if("confirmed".equals(state))actionButton(card,"Iniciar servicio",true,false,()->confirmState(a,"in_service"));
         if("in_service".equals(state))actionButton(card,"Marcar lista para recoger",true,false,()->confirmState(a,"completed"));
-        if("completed".equals(state)){
+        if("completed".equals(state))actionButton(card,"Entregar y cobrar",true,false,()->{PetManagementPage page=new PetManagementPage(activity,true,a.optJSONObject("payment")==null?a:null);page.show();page.load();});
+        if("completed".equals(state)||"delivered".equals(state)){
             String print=a.optString("printStatus");boolean copy="sent".equals(print)||"uncertain".equals(print);
             add(card,label("sending".equals(print)?"Impresión en curso":"uncertain".equals(print)?"Impresión no confirmada · revisa el papel":"sent".equals(print)?"Comprobante enviado a USB":"Comprobante de servicio · pago no registrado",12,MUTED,false),5,5);
             if(!"sending".equals(print))activity.button(card,copy?"Imprimir copia":"Imprimir comprobante",()->activity.confirm(copy?"Confirmar copia":"Imprimir comprobante",copy?"Comprueba el papel antes de imprimir una copia.":"Se enviará un comprobante por el precio acordado. No registra un pago.",()->mutate(activity.obj("action","print","id",a.optString("id"),"confirmCopy",copy))));
