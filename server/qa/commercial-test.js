@@ -1200,3 +1200,20 @@ test('AI extraction enters normal draft, exactly one call and no sale without co
  await f.customerMessage(pos,customer,'Me antoja que me preparen dos personales acompañados de uno grande');
  const d=f.get(f.read().active[customer]);assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(calls,1);assert.equal(f.prints(),0);
 });
+
+test('POS AI-first covers known inputs, deduplication, outage and preserves local checkout',async t=>{
+ const f=fixture(t);let calls=0,down=false;
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'CONTINUE',opening:'Con gusto.'}},extractOrder:async()=>null,classify:async()=>{throw Error('duplicate classifier')}};
+ const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai});
+ assert.equal((await req('action',{action:'enabled',value:true})).status,200);
+ await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
+ assert.equal(calls,1);assert.match(f.messages.find(x=>x.jid===customer).text,/^Con gusto\./);
+ const id=f.read().active[customer];assert.equal(f.get(id).mixedHint,30000);
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,2);
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,2);
+ down=true;const stage=f.get(id).stage;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
+ assert.equal(f.get(id).stage,stage);assert.match(f.messages.at(-1).text,/asistente inteligente no está disponible/);assert.equal(f.prints(),0);
+ down=false;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
+ assert.equal(f.get(id).stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);
+ await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);assert.equal(f.prints(),0);
+});
