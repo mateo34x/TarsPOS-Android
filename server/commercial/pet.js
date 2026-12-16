@@ -100,9 +100,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(!pet){const matches=Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&manage.norm(p.name)===manage.norm(x.pet)&&manage.norm(p.breed)===manage.norm(x.breed));if(matches.length===1)pet=matches[0];}
     if(!pet)pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:x.pet,size:x.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
     if(used.has(pet.uid))throw Error('Mascota repetida');used.add(pet.uid);
-    pet.size=x.size;pet.breed=x.breed||pet.breed||'';pet.species=x.species||pet.species||'unknown';db.pets[pet.uid]=pet;
+    pet.size=x.size;pet.breed=x.breed||pet.breed||'';pet.species=x.species||pet.species||'unknown';pet.sex=petSex(x.sex)||petSex(pet.sex)||'unknown';db.pets[pet.uid]=pet;
     const referencePrice=db.priceCatalog.find(z=>manage.norm(z.breed)===manage.norm(x.breed)&&z.service===svc.name)?.price??null;
-    const row={id,jid,referencePrice,owner:owner.name,phone:owner.phone,pet:pet.name,breed:pet.breed,size:pet.size,species:pet.species,ownerUid:owner.uid,petUid:pet.uid,service:svc.name,observations:x.observations||'Cliente recurrente: confirmar condiciones actuales antes de valorar.',photo:x.photo||null,date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
+    const row={id,jid,referencePrice,owner:owner.name,phone:owner.phone,pet:pet.name,breed:pet.breed,size:pet.size,species:pet.species,sex:pet.sex,ownerUid:owner.uid,petUid:pet.uid,service:svc.name,observations:x.observations||'Cliente recurrente: confirmar condiciones actuales antes de valorar.',photo:x.photo||null,date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
     if(groupId){row.groupId=groupId;row.groupCount=group.length;row.groupEnd=start+duration*MIN;}
     db.appointments[id]=row;created.push(row);
    }
@@ -170,7 +170,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(!db.settings.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay())||start<instant(date,db.settings.open)||end>instant(date,db.settings.close))throw Error('Fuera del horario de atención');
    if(Object.values(db.appointments).some(a=>a.source!=='counter'&&((active(a)||['completed','delivered'].includes(a.status))&&start<Math.max(a.end,a.groupEnd??0,a.start+90*MIN)&&end>a.start||a.status==='confirmed'&&a.rebookProposal&&a.rebookProposal.expiresAt>now()&&start<a.rebookProposal.start+Math.max(90,a.minutes)*MIN&&end>a.rebookProposal.start)))throw Error('No hay capacidad inmediata; agenda otro horario');
    const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase();
-   const a={id,manualRequest:body.requestId,source:'walkin',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',service:svc.name,minutes:svc.minutes,date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'in_service',observations:clean(body.observations,500),created:now(),updated:now()};
+   const a={id,manualRequest:body.requestId,source:'walkin',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',sex:p.sex||'unknown',service:svc.name,minutes:svc.minutes,date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'in_service',observations:clean(body.observations,500),created:now(),updated:now()};
    write(()=>{db.appointments[id]=a;});return {message:'Atención inmediata iniciada',appointment:publicRow(a)};
   }
   if(body.action==='manualAppointment'){
@@ -180,7 +180,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(prior){if(prior.petUid!==p.uid||prior.service!==svc.name||prior.date!==body.date||clock(prior.start)!==body.hour||prior.price!==body.price)throw Error('Operación ya utilizada');return {message:'Cita ya guardada',appointment:publicRow(prior)};}
    if(!available(body.date,svc.minutes,'',true).includes(body.hour))throw Error('El cupo ya no está disponible');
    const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase(),start=instant(body.date,body.hour);
-   const a={id,manualRequest:body.requestId,source:'manual',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',service:svc.name,minutes:svc.minutes,date:body.date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'confirmed',observations:clean(body.observations,500),created:now(),updated:now()};
+   const a={id,manualRequest:body.requestId,source:'manual',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',sex:p.sex||'unknown',service:svc.name,minutes:svc.minutes,date:body.date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'confirmed',observations:clean(body.observations,500),created:now(),updated:now()};
    write(()=>{db.appointments[id]=a;});return {message:'Cita de mostrador confirmada',appointment:publicRow(a)};
   }
   if(body.action==='intelligenceStatus')return intelligence.status();
@@ -354,14 +354,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(d.stage==='count')return '¿Para cuántas mascotas deseas una cita?';
   if(['returnPet','petChoice'].includes(d.stage))return '¿Cuál de tus mascotas deseas atender?\n'+(d.petChoices||[]).map((id,i)=>(i+1)+'. '+(db.pets[id]?.name||'Mascota')).join('\n')+'\nTambién puedes registrar otra.';
   if(['returnService','service'].includes(d.stage))return '¿Qué servicio deseas'+(d.pet?' para '+d.pet:'')+'?\n'+db.settings.services.map(x=>x.name).join(' · ');
+  if(d.stage==='returnSex')return intakeQuestion('sex');
   if(d.stage==='intake')return intakeQuestion(d.agentAwait||nextIntake(d))||prompt.photo;
   if(d.stage==='confirm')return bookingSummary(d);
   if(d.stage==='splitDate')return prompt.date;
   if(d.stage==='splitHour')return prompt.hour;
   return prompt[d.stage]||'Cuéntame qué dato deseas actualizar o consultar.';
  }
- const intakeFields=['owner','phone','pet','breed','species','size','service'];
- function intakeQuestion(k){return ({owner:'¿Cuál es tu nombre completo?',phone:'¿Cuál es tu número de contacto?',pet:'¿Cómo se llama tu mascota?',breed:'¿De qué raza es?',species:'¿Es perro o gato?',size:'¿Qué tamaño tiene: pequeño, mediano o grande?',service:'¿Qué servicio deseas? '+db.settings.services.map(s=>s.name).join(' · ')})[k];}
+ const intakeFields=['owner','phone','pet','breed','species','sex','size','service'];
+ function petSex(raw){const n=manage.norm(String(raw||'')).trim();return /^(?:m|macho|masculino)$/.test(n)?'M':/^(?:f|hembra|femenino)$/.test(n)?'F':'';}
+ function intakeQuestion(k){return ({owner:'¿Cuál es tu nombre completo?',phone:'¿Cuál es tu número de contacto?',pet:'¿Cómo se llama tu mascota?',breed:'¿De qué raza es?',species:'¿Es perro o gato?',sex:'¿Tu mascota es macho o hembra?',size:'¿Qué tamaño tiene: pequeño, mediano o grande?',service:'¿Qué servicio deseas? '+db.settings.services.map(s=>s.name).join(' · ')})[k];}
  function nextIntake(d){return intakeFields.find(k=>!d[k]);}
  function collectIntake(d,raw){
   const parsed=parseIntake(raw),v=parsed.data,n=manage.norm(raw),t=String(raw||'').trim();
@@ -369,6 +371,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    const missing=new Set(parsed.missing);
    for(const [k,label] of [['owner','Nombre del cliente'],['phone','Teléfono'],['pet','Nombre de la mascota'],['breed','Raza'],['size','Tamaño (pequeño, mediano o grande)']])if(!missing.has(label)&&v[k])d[k]=v[k];
    if(v.species)d.species=v.species;
+   const sex=t.match(/(?:^|\n)\s*sexo(?: de la mascota)?\s*:\s*([^\n]+)/i);if(sex&&petSex(sex[1]))d.sex=petSex(sex[1]);
    if(!missing.has('Servicio')&&serviceAt(v.serviceIndex))d.service={...serviceAt(v.serviceIndex)};
   }else{
    const k=d.agentAwait||nextIntake(d);
@@ -377,6 +380,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(value.length>=2&&value.length<=100&&/^[\p{L}][\p{L} .’'-]*$/u.test(value)&&!/^(?:quiero|necesito|puedo|hola|gracias|continuar|cancelar|salir|no se)\b/.test(manage.norm(value)))d[k]=value;
    }else if(k==='phone'){const phone=manage.phone(t);if(phoneRE.test(phone))d.phone=phone;}
    else if(k==='species'){if(/\b(?:perro|perra|canino|canina)\b/.test(n))d.species='dog';else if(/\b(?:gato|gata|felino|felina)\b/.test(n))d.species='cat';}
+   else if(k==='sex'){const sex=petSex(t);if(sex)d.sex=sex;}
    else if(k==='size'){if(/^(?:es |de tamano )?(?:pequen[oa]|median[oa]|grande|mini|gigante)(?:\b|$)/.test(n))d.size=clean(t,200);}
    else if(k==='service'){const i=manage.serviceIndex(t,db.settings.services);if(serviceAt(i)&&(/^\d+$/.test(t)||db.settings.services.some(x=>manage.norm(x.name)===n)||/^(?:quiero |deseo |necesito )?(?:un |una )?(?:bano(?: y corte)?|corte de unas|banito|banar)(?: por favor)?$/.test(n)))d.service={...serviceAt(i)};}
   }
@@ -393,7 +397,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
   const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
   const service=manage.serviceIndex(text,db.settings.services);
-  const context={isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
+  const context={isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='returnSex'?'sex':stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
@@ -424,7 +428,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
 
   if(newPetCue&&d&&['returnService','returnPet','petChoice','service','intake','pet','breed','size','photo'].includes(stage)&&!(d.members||[]).length){
    const fresh=structuredClone(d);
-   if(!fresh.newPetSelected||fresh.petUid)for(const k of ['petUid','pet','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','pendingPlan','agentAwait'])delete fresh[k];
+   if(!fresh.newPetSelected||fresh.petUid)for(const k of ['petUid','pet','breed','size','species','sex','service','serviceIndex','photo','photoDigest','observations','petChoices','pendingPlan','agentAwait'])delete fresh[k];
    fresh.newPetSelected=true;
    fresh.count=fresh.count||1;fresh.members=[];fresh.stage='intake';
    const breed=text.match(/\b(?:de raza|raza)\s+([\p{L}][\p{L} -]{1,50})(?=[.!?,;]|$)/iu);
@@ -722,15 +726,15 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const owner=Object.values(db.owners).find(x=>x.jid===jid),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&!d.members.some(x=>x.petUid===p.uid)):[];
     const n=d.members.length+1;
     if(owner){d.owner=owner.name;d.phone=owner.phone;}
-    if(!d.newPetSelected&&pets.length===1&&d.count===1){const pet=pets[0];d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');return 'Hola '+owner.name+' 🐾. ¿Qué servicio deseas para '+pet.name+'?\n'+services()+'\nSi deseas registrar otra mascota, escribe NUEVA MASCOTA.';}
+    if(!d.newPetSelected&&pets.length===1&&d.count===1){const pet=pets[0];d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;d.sex=pet.sex;next('returnService');return 'Hola '+owner.name+' 🐾. ¿Qué servicio deseas para '+pet.name+'?\n'+services()+'\nSi deseas registrar otra mascota, escribe NUEVA MASCOTA.';}
     if(!d.newPetSelected&&pets.length){d.petChoices=pets.map(p=>p.uid);next('returnPet');return 'Mascota '+n+' de '+d.count+': selecciona una mascota registrada:\n'+pets.map((p,i)=>(i+1)+'. '+p.name+' · '+p.breed).join('\n')+'\n0. Registrar otra mascota';}
     if(agentExecution){d.agentAwait=nextIntake(d);next('intake');return 'Mascota '+n+' de '+d.count+'\n'+intakeQuestion(d.agentAwait);}
     next('intake');return 'Mascota '+n+' de '+d.count+'\n'+(d.owner&&d.phone?intakeForm().replace('Nombre del cliente:\nTeléfono:\n',''):intakeForm());
    }
    function finishMember(){
-    d.members??=[];d.members.push({owner:d.owner,phone:d.phone,pet:d.pet,petUid:d.petUid,breed:d.breed,size:d.size,species:d.species,service:d.service,photo:d.photo,observations:d.observations});
+    d.members??=[];d.members.push({owner:d.owner,phone:d.phone,pet:d.pet,petUid:d.petUid,breed:d.breed,size:d.size,species:d.species,sex:d.sex,service:d.service,photo:d.photo,observations:d.observations});
     if(d.members.length<(d.count||1)){
-     for(const k of ['pet','petUid','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices','newPetSelected'])delete d[k];
+     for(const k of ['pet','petUid','breed','size','species','sex','service','serviceIndex','photo','photoDigest','observations','petChoices','newPetSelected'])delete d[k];
      return startMember();
     }
     if(d.plan){
@@ -765,13 +769,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      if(text==='0'){next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
      const pet=db.pets[d.petChoices?.[Number(text)-1]];
      if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para otra mascota.';break;}
-     d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');reply=services();break;
+     d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;d.sex=pet.sex;next('returnService');reply=services();break;
     }
     case 'returnService':{
-     if(/^(nueva mascota|otra mascota|registrar otra mascota)$/.test(natural)){for(const k of ['petUid','pet','breed','size','species','service','photo'])delete d[k];next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
+     if(/^(nueva mascota|otra mascota|registrar otra mascota)$/.test(natural)){for(const k of ['petUid','pet','breed','size','species','sex','service','photo'])delete d[k];next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
      const i=manage.serviceIndex(text,db.settings.services);if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}
-     d.service={...serviceAt(i)};d.observations='Cliente recurrente: confirmar condiciones actuales antes de valorar.';reply=finishMember();break;
+     d.service={...serviceAt(i)};d.observations='Cliente recurrente: confirmar condiciones actuales antes de valorar.';if(agentExecution&&!petSex(d.sex)){next('returnSex');reply=intakeQuestion('sex');break;}reply=finishMember();break;
     }
+    case 'returnSex':{const sex=petSex(text);if(!sex){reply=intakeQuestion('sex');break;}d.sex=sex;reply=finishMember();break;}
     case 'intake':{if(agentExecution==='DATA'){
      const missing=collectIntake(d,body);if(missing){d.agentAwait=missing;next('intake');reply=intakeQuestion(missing);break;}
      delete d.agentAwait;next('photo');reply=prompt.photo;break;
