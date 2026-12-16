@@ -360,6 +360,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    sock=conversationSocket(sock,[jid],turnPlan,compose);
   }
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
+  // Read-only questions must not overwrite an active appointment draft.
+  const questionLike=typeof body==='string'&&!/[\d\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(natural));
+  if(turnPlan&&draft(jid)&&questionLike&&mediaKind(media)==='text'){
+   const queries={LOCATION:'¿Dónde están ubicados?',BATH:'¿Qué incluye el baño?',DURATION:'¿Cuánto demora el servicio?',PRODUCTS:'¿Qué productos utilizan?',CATALOG:'¿Ustedes venden productos?',STATUS:'¿Cómo está mi mascota?'};
+   if(queries[turnPlan.intent])return handleInner(m,sock,queries[turnPlan.intent],true);
+  }
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
   const priceService=db.settings.services.filter(x=>natural.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
   if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&(!draft(jid)||!['intake','observations'].includes(draft(jid).stage))){
@@ -370,7 +376,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(/\b(asesor|encargad[oa]|persona real|atencion personalizada|hablar con alguien)\b/.test(natural)){await handoff(sock,jid,'Cliente solicita atención humana');return true;}
   let answer=null;
-  if(/\b(donde estan|donde quedan|donde quedan ubicados|donde se ubican|ubicacion|direccion|ubicados|ubicadas|donde queda)\b/.test(natural)&&!['intake','observations'].includes(draft(jid)?.stage)){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
+  if(/\b(donde estan|donde quedan|donde quedan ubicados|donde se ubican|ubicacion|direccion|ubicados|ubicadas|donde queda)\b/.test(natural)&&(!['intake','observations'].includes(draft(jid)?.stage)||(classified&&questionLike))){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
   else if(/\b(incluye|incluido|incluyen)\b/.test(natural)&&/\b(bano|banito)\b/.test(natural)){if(info.bath)answer=info.bath;else{await handoff(sock,jid,'Consulta sobre baño');return true;}}
   else if(/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural))answer='El servicio suele tardar entre 1 y 2 horas, según el comportamiento y las condiciones de la mascota. Te avisaremos en cuanto esté lista.';
   else if(/\b(productos|champu|shampoo)\b/.test(natural)&&/\b(utilizan|usan|utiliza|usan|aplican)\b/.test(natural)){if(info.products)answer=info.products;else{await handoff(sock,jid,'Consulta sobre productos utilizados');return true;}}
@@ -378,7 +384,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
    answer=products.length?'Nuestro catálogo disponible:\n'+products.map(p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP').join('\n')+'\nUn encargado puede ayudarte a comprar.':null;
    if(!answer){await handoff(sock,jid,'Consulta de compra sin catálogo disponible');return true;}
-  }else if(!draft(jid)&&/\b(list[oa]|recoger|como esta|como va)\b/.test(natural)&&/\b(perr[oa]|gat[oa]|mascota|peludit[oa])\b/.test(natural)){
+  }else if((!draft(jid)||(classified&&questionLike))&&/\b(list[oa]|recoger|como esta|como va)\b/.test(natural)&&/\b(perr[oa]|gat[oa]|mascota|peludit[oa])\b/.test(natural)){
    const latest=Object.values(db.appointments).filter(a=>a.jid===jid).sort((a,b)=>(b.updated??0)-(a.updated??0));
    const byPet=new Map();for(const a of latest)if(!byPet.has(a.petUid||a.pet))byPet.set(a.petUid||a.pet,a);
    const relevant=[...byPet.values()].filter(a=>['in_service','completed','delivered','confirmed'].includes(a.status));
@@ -537,7 +543,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      if(/^[1-6]$/.test(text)||/^(una?|uno|dos|tres|cuatro|cinco|seis)$/.test(natural)){d.count=/^[1-6]$/.test(text)?Number(text):({un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6})[natural];d.members=[];reply=startMember();break;}
      // Allow an existing client using the older complete text format to continue.
      if(!parseIntake(body).missing.length){d.count=1;d.members=[];Object.assign(d,parseIntake(body).data);next('photo');reply=prompt.photo;break;}
-     if(!/^\d+$/.test(text)){await handoff(sock,jid,'Solicitud que no coincide con cantidad de mascotas');return true;}reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
+     if(!/^\d+$/.test(text)&&!turnPlan){await handoff(sock,jid,'Solicitud que no coincide con cantidad de mascotas');return true;}reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
     }
     case 'returnPet':{
      if(text==='0'){next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
