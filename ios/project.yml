@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.0.20"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "0.0.21"
+    CURRENT_PROJECT_VERSION: "21"
 targets:
   TARS:
     type: application
