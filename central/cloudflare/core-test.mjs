@@ -184,3 +184,22 @@ test('universal listing exposes registered port and fails closed for future remo
  assert.equal(b.productPort,8966);assert.equal(b.productName,'TARS Gym');assert.equal(b.remoteAllowed,false);
  assert.equal(req('/v1/businesses',{}, {method:'GET',remoteProducts:['gym']}).data.businesses[0].remoteAllowed,true);
 });
+
+test('AI metrics are isolated, whitelisted, updated by health event, and paused reports ignored',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),key='c'.repeat(64);let now=Date.UTC(2026,11,15);
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ const b=req('/v1/businesses',adminHash,{name:'PET QA',product:'pet'},{newHash:code,newToken:code}).data.business;
+ req('/v1/enroll/pet',null,{}, {codeHash:code,newHash:key,newToken:key});
+ const metrics={date:'2026-12-15',attempts:2,measured:1,input:100,output:5,total:105,unmeasured:1,failed:1,unassigned:0};
+ const ai={configured:true,enabled:true,verified:true,model:'@cf/google/gemma-4-26b-a4b-it',used:2,limit:80,metrics,token:'PRIVATE'};
+ const list=()=>req('/v1/businesses',adminHash,{}, {method:'GET'}).data.businesses[0];
+ assert.equal(req('/v1/agent/poll',key,{product:'pet',server:'running',intelligence:ai}).status,200);
+ assert.equal(list().health.intelligence.metrics.total,105);assert.ok(!JSON.stringify(db).includes('PRIVATE'));
+ now+=6000;const next={...ai,metrics:{...metrics,total:205,input:200}};
+ assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',intelligence:next}).status,409);
+ assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',intelligence:next}).status,200);
+ assert.equal(list().health.intelligence.metrics.total,205);
+ req('/v1/businesses/'+b.id+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});
+ now+=6000;assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',intelligence:ai}).data.reported,false);
+ assert.equal(list().health.intelligence.metrics.total,205);
+});
