@@ -26,6 +26,7 @@ final class PetAgendaPage extends InstallerPage {
     private final TextView monthLabel, title, filterLabel, totalLabel, processLabel, readyLabel, requestLabel;
     private String date=day(new Date()), filter="confirmed", openId="";
     private JSONObject latest;
+    private TextView inboxLink;
     private boolean pending, thumbnailBusy;
     private final LruCache<String,Bitmap> thumbnails=new LruCache<>(32);
     private final Map<String,Long> failedPhotos=new HashMap<>();
@@ -42,6 +43,7 @@ final class PetAgendaPage extends InstallerPage {
         for(String name:new String[]{"Caja","Clientes","Inbox"}){
             TextView link=label(name,16,LAVENDER,true);link.setGravity(Gravity.CENTER);link.setPadding(0,d(14),0,d(14));link.setBackground(outline(CARD,EDGE,15));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(d(3),d(8),d(3),d(4));management.addView(link,lp);
+            if(name.equals("Inbox"))inboxLink=link;
             link.setOnClickListener(v->{if(name.equals("Inbox")){PetInboxPage page=new PetInboxPage(activity);page.show();page.load();}else{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();}});
         }
         body.addView(management);
@@ -124,7 +126,7 @@ final class PetAgendaPage extends InstallerPage {
     }
     private void setFilter(String selected){filter=selected;openId="";updateHeader();if(latest!=null)display(latest);else load();}
     private void updateHeader(){String dayTitle=date.equals(day(new Date()))?"Citas de hoy":"Citas del "+format(calendar().getTime(),"d MMM",ES);title.setText("upcoming".equals(filter)?"Citas confirmadas · todas las fechas":"requests".equals(filter)?"Solicitudes pendientes":"in_service".equals(filter)?"En proceso":"completed".equals(filter)?"Listos del "+format(calendar().getTime(),"d MMM",ES):"all".equals(filter)?dayTitle:dayTitle);for(int i=0;i<states.length;i++)if(states[i].equals(filter))filterLabel.setText(labels[i]+"  ▾");}
-    private void updateMetrics(){JSONObject counts=latest==null?null:latest.optJSONObject("summary");totalLabel.setText(counts==null?"—":String.valueOf(counts.optInt("confirmed")));processLabel.setText(counts==null?"—":String.valueOf(counts.optInt("in_service")));readyLabel.setText(counts==null?"—":String.valueOf(counts.optInt("completed")));requestLabel.setText(counts==null?"—":String.valueOf(counts.optInt("requests")));if(latest!=null&&counts==null)status.setText("Actualiza el servidor PET para ver los totales globales y solicitudes.");}
+    private void updateMetrics(){if(inboxLink!=null){int attention=latest==null?0:latest.optInt("attentionCount");inboxLink.setText(attention>0?"Inbox · "+attention:"Inbox");inboxLink.setTextColor(attention>0?0xffffcf88:LAVENDER);}JSONObject counts=latest==null?null:latest.optJSONObject("summary");totalLabel.setText(counts==null?"—":String.valueOf(counts.optInt("confirmed")));processLabel.setText(counts==null?"—":String.valueOf(counts.optInt("in_service")));readyLabel.setText(counts==null?"—":String.valueOf(counts.optInt("completed")));requestLabel.setText(counts==null?"—":String.valueOf(counts.optInt("requests")));if(latest!=null&&counts==null)status.setText("Actualiza el servidor PET para ver los totales globales y solicitudes.");}
     void start(){activity.timer.removeCallbacks(poll);activity.timer.post(poll);}
     private void tick(){if(!active())return;if(!requestInFlight())pending=false;if(activity.active)load();activity.timer.postDelayed(poll,5000);}
     private void load(){
