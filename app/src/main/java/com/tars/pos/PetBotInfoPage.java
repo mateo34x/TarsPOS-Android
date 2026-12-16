@@ -6,6 +6,7 @@ final class PetBotInfoPage extends InstallerPage {
     private final android.view.View save;
     PetBotInfoPage(MainActivity a){
         super(a,"Información del bot",a::closeInstallerPage);
+        body.addView(PetUI.action(a,"TARS Intelligence","more",true,()->{IntelligenceSettingsPage p=new IntelligenceSettingsPage(a);p.show();p.load();}),new LinearLayout.LayoutParams(-1,a.dp(48)));
         LinearLayout location=PetUI.card(a,body);location.addView(a.text("Ubicación",18,a.INK,true));address=field(location,"Dirección del negocio",2);maps=field(location,"Enlace de Google Maps",2);
         LinearLayout faq=PetUI.card(a,body);faq.addView(a.text("Información del servicio",18,a.INK,true));bath=field(faq,"¿Qué incluye el baño?",4);products=field(faq,"Productos que utilizamos",4);
         LinearLayout prices=PetUI.card(a,body);prices.addView(a.text("Rangos de precios por raza",18,a.INK,true));prices.addView(a.text("Una línea por raza y servicio. Ejemplo: Cocker | Baño | 35000 | 50000. Valores aproximados en COP.",13,a.MUTED,false));ranges=field(prices,"Raza | Servicio | Mínimo | Máximo",7);
