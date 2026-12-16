@@ -102,3 +102,27 @@ test('AI-first plan uses redacted context; only validated opening and intent are
   ai.setEnabled(false);assert.equal(await ai.planTurn('pos','hola'),null);assert.equal(hits,3);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('AI response composer receives only public reply choices and preserves authoritative data',async()=>{
+ const {conversationSocket,prepareReply}=require('./intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-compose-'));let payloads=[],answer={choice:0,opening:'Entiendo.'};
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async(url,opts)=>{payloads.push(JSON.parse(opts.body));return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(answer)}}]})};}});
+  const plan={intent:'CONTINUE',opening:'Con gusto.'},socket={async sendMessage(){}};
+  const compose=(type,choices)=>ai.composeReply('pos',plan,'accept_total',type,choices,{scope:'573001234567@lid'});
+  const raw='Cliente Fernanda Ruiz. Dirección Calle 33. Teléfono 3001234567. Total $58.000. Pago pendiente de verificación.';
+  const formatted=await prepareReply(conversationSocket(socket,['12345@lid'],plan,compose),'12345@lid',raw);
+  assert.equal(formatted.text,'Entiendo.\n\n'+raw);
+  for(const privateValue of ['Fernanda','Ruiz','Calle 33','3001234567','58.000','573001234567'])assert.ok(!JSON.stringify(payloads).includes(privateValue));
+  answer={choice:2,opening:''};
+  const prompt='¿Cuál es el nombre del destinatario?';
+  const natural=await prepareReply(conversationSocket(socket,['12345@lid'],plan,compose),'12345@lid',prompt);
+  assert.equal(natural.text,'¿Me compartes el nombre de la persona que recibirá el pedido?');
+  answer={choice:99,opening:'Pago confirmado'};
+  const bad='Cita para Fernanda pendiente de valoración.';
+  const rejected=await prepareReply(conversationSocket(socket,['12345@lid'],plan,compose),'12345@lid',bad);
+  assert.ok(rejected.text.endsWith(bad));assert.match(rejected.text,/No pude personalizar/);
+  assert.equal(payloads.length,3);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
