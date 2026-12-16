@@ -1217,3 +1217,19 @@ test('POS local-first checkout works during outage; ambiguous query uses one AI 
  down=false;await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');assert.equal(calls,2);assert.match(f.messages.at(-1).text,/Personal|personal/);
  assert.deepEqual(routes,['local','local','local','local','clarify','ai']);assert.equal(f.prints(),0);
 });
+
+test('POS exclusive AI dialogue covers greetings, checkout, resume and outage without local fallback',async t=>{
+ const f=fixture(t);let calls=0,enabled=true,down=false;
+ const ai={enabled:()=>enabled,agentTurn:async(k,raw)=>{calls++;if(down)return null;const action=raw==='Hola'?'GREETING':raw.includes('continuar')?'RESUME':raw.includes('regálame')?'ORDER':'DATA';return {action,message:action==='GREETING'?'¡Hola! ¿Qué deseas pedir?':'{{RESULT}}'};}};
+ const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'Hola');assert.equal(calls,1);assert.match(f.messages.at(-1).text,/Hola/);assert.equal(f.read().active[customer],undefined);
+ await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
+ const id=f.read().active[customer];assert.ok(id);assert.equal(f.get(id).mixedHint,30000);
+ await f.customerMessage(pos,customer,'recoger','data');await f.customerMessage(pos,customer,'recoger','data');assert.equal(calls,3);
+ await f.customerMessage(pos,customer,'Quiero continuar la solicitud');assert.equal(calls,4);assert.equal(f.get(id).stage,'collect_details');
+ down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.get(id).stage,'collect_details');
+ down=false;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);
+ enabled=false;await f.customerMessage(pos,other,'Hola');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.read().active[other],undefined);assert.equal(f.prints(),0);
+});
