@@ -8,6 +8,7 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit}=require('./order-interpreter');
+const intelligence=require('./intelligence').createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
 const DYNAMIC=process.env.TARS_CATALOG_DYNAMIC==='1';
@@ -1144,6 +1145,11 @@ if(!active){
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
     if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     if(details.invalid.includes('items')){await reply(DYNAMIC?'Indica el nombre y la cantidad del producto.':'¿Qué tamaño de arroz deseas: personal, media o grande?');return true;}
+    if(!own){const intent=await intelligence.classify('pos',body,{test:!!active?.test});
+      if(intent==='MENU'||intent==='ORDER'){await draftFlow.sendMenu(s,chat);return true;}
+      if(intent==='STATUS'){await reply(latest?'Tu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest):'Todavía no tienes un pedido registrado.');return true;}
+      if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
+    }
     await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
@@ -1292,6 +1298,7 @@ for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerRemin
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}if(o.deliveryCapture?.quoteState==='calculating'){o.deliveryCapture.quoteState='unavailable';recoveredAlerts=true;}}
 if(recoveredAlerts)save();
 return {
+ intelligenceStatus:()=>intelligence.status(),
  businessSettings:business?()=>({...business.viewProfile(),open:service().open}):undefined,
  deliverySettings:business?()=>business.viewRates():undefined,
  updateBusiness:business?(a,authorize)=>serial(()=>{authorize();const result=business.updateProfile(a);dashboardCache.clear();return result;}):undefined,
