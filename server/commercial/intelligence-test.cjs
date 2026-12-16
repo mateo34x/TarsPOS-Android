@@ -126,3 +126,48 @@ test('AI response composer receives only public reply choices and preserves auth
   assert.equal(payloads.length,3);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('Gemma fenced JSON regression: plan, composer, strict schema and failed metrics',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-fence-'));
+ const fence=(text,lang='json')=>'\x60\x60\x60'+lang+'\n'+text+'\n\x60\x60\x60';
+ let answer;
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:answer},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:10,total_tokens:30}})})});
+  const petPlan={intent:'BOOK',opening:'Claro, con gusto te ayudo.'};
+  answer=fence(JSON.stringify(petPlan,null,2));
+  assert.deepEqual(await ai.planTurn('pet','Quiero agendar dos perritos para el 17 de diciembre uno a las 9 de la mañana y el otro a las 2 de la tarde'),petPlan);
+  const posPlan={intent:'ORDER',opening:'Con gusto.'};
+  answer=' \n'+fence(JSON.stringify(posPlan),'JSON').replaceAll('\n','\r\n')+' \n';
+  assert.deepEqual(await ai.planTurn('pos','quiero pedir dos arroces'),posPlan);
+  answer=fence(JSON.stringify({choice:0,opening:'Entiendo.'}),'');
+  assert.deepEqual(await ai.composeReply('pet',petPlan,'date','appointment',['Conservar íntegro el resultado verificado del motor local.']),{choice:0,opening:'Entiendo.'});
+  answer=fence('MENU','');
+  assert.equal(await ai.classify('pos','quisiera conocer sus opciones'),'MENU');
+  answer='Texto adicional\n'+fence(JSON.stringify(petPlan));
+  assert.equal(await ai.planTurn('pet','quiero cita hoy'),null);
+  answer=fence(JSON.stringify({...petPlan,price:1}));
+  assert.equal(await ai.planTurn('pet','quiero cita mañana'),null);
+  answer=fence(JSON.stringify({intent:'BOOK',opening:'Cita confirmada'}));
+  assert.equal(await ai.planTurn('pet','quiero cita el viernes'),null);
+  answer=fence(JSON.stringify({choice:9,opening:'Entiendo.'}));
+  assert.equal(await ai.composeReply('pos',posPlan,'idle','verified',['Conservar íntegro el resultado verificado del motor local.']),null);
+  assert.equal(ai.status('pet').metrics.failed,3);
+  assert.equal(ai.status('pos').metrics.failed,1);
+  assert.equal(ai.status('pet').metrics.total,150);
+  assert.equal(ai.status('pos').metrics.total,90);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+
+test('Gemma fenced order arrays retain local quantity validation',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-arr-fence-'));
+ const catalog=[{name:'Personal',word:'personal'},{name:'Media',word:'media'},{name:'Grande',word:'grande'}];
+ let answer='\x60\x60\x60json\n[{"i":0,"q":2},{"i":2,"q":1}]\n\x60\x60\x60';
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:answer}}]})})});
+  assert.deepEqual(await ai.extractOrder('Me antoja que me preparen dos personales acompañados de uno grande',catalog),[{i:0,q:2},{i:2,q:1}]);
+  answer='\x60\x60\x60json\n[{"i":0,"q":29},{"i":2,"q":1}]\n\x60\x60\x60';
+  assert.equal(await ai.extractOrder('Quisiera que me preparen dos personales y uno grande',catalog),null);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
