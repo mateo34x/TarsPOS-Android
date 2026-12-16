@@ -10,23 +10,25 @@ final class PetInboxPage extends InstallerPage {
     private final LinearLayout rows;
     private final EditText search;
     private String filter="all",thread="";
+    private final LinearLayout tabs;
+    private final Runnable searchTask=()->load();
     PetInboxPage(MainActivity a){
         super(a,"TARS PET · Inbox",a::closeInstallerPage);
-        search=new EditText(a);search.setSingleLine(true);search.setHint("Buscar dueño, mascota o teléfono");body.addView(search);
-        activity.button(body,"Buscar / Actualizar",this::load);
-        LinearLayout tabs=new LinearLayout(a);
-        String[] labels={"Todas","Nuevas","Manual","Agendadas"},keys={"all","unread","manual","booked"};
-        for(int i=0;i<keys.length;i++){String value=keys[i];TextView t=activity.text(labels[i],12,activity.PALE,true);t.setGravity(android.view.Gravity.CENTER);t.setMinHeight(a.dp(44));tabs.addView(t,new LinearLayout.LayoutParams(0,-2,1));t.setOnClickListener(v->{filter=value;thread="";load();});}
+        search=new EditText(a);search.setSingleLine(true);search.setHint("Dueño, mascota o teléfono");body.addView(PetUI.search(a,search));
+        search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){if(thread.isEmpty()){activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,300);}}public void afterTextChanged(android.text.Editable e){}});
+        LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"down","Actualizar Inbox",this::load),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));
+        tabs=new LinearLayout(a);renderTabs();
         body.addView(tabs);body.addView(status);rows=a.vertical();body.addView(rows);
     }
+    private void renderTabs(){tabs.removeAllViews();String[] labels={"Todas","Nuevas","Manual","Citas"},keys={"all","unread","manual","booked"};for(int i=0;i<keys.length;i++){String value=keys[i];com.google.android.material.chip.Chip chip=PetUI.chip(activity,labels[i],filter.equals(value),()->{filter=value;thread="";renderTabs();load();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.rightMargin=activity.dp(3);tabs.addView(chip,lp);}}
     private void text(LinearLayout p,String s,int size,int color,boolean bold){p.addView(activity.text(s,size,color,bold));}
-    private LinearLayout card(){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=activity.dp(9);return activity.cardInto(rows,activity.PANEL,p,null);}
+    private LinearLayout card(){return PetUI.card(activity,rows);}
     private JSONArray array(JSONObject v,String name){JSONArray a=v.optJSONArray(name);return a==null?new JSONArray():a;}
     void load(){
-        if(!thread.isEmpty()){open(thread);return;}
-        call("pet-agenda",activity.obj("action","inbox","query",search.getText().toString()),v->{if(v==null)return;rows.removeAllViews();JSONArray list=array(v,"conversations");int count=0;
+        if(!active())return;if(requestInFlight()){activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,200);return;}if(!thread.isEmpty()){open(thread);return;}
+        String q=search.getText().toString();call("pet-agenda",activity.obj("action","inbox","query",q),v->{if(v==null||!q.equals(search.getText().toString())||!thread.isEmpty())return;rows.removeAllViews();JSONArray list=array(v,"conversations");int count=0;
             for(int i=0;i<list.length();i++){JSONObject c=list.optJSONObject(i);if(c==null)continue;if("unread".equals(filter)&&c.optInt("unread")==0||"manual".equals(filter)&&!c.optBoolean("manual")||"booked".equals(filter)&&array(c,"appointments").length()==0)continue;
-                count++;LinearLayout card=card();text(card,c.optString("name")+(c.optInt("unread")>0?" · "+c.optInt("unread")+" nuevos":""),18,activity.INK,true);JSONObject last=c.optJSONObject("last");if(last!=null)text(card,last.optString("text"),13,activity.MUTED,false);text(card,c.optBoolean("manual")?"Atención manual":c.optString("stage").isEmpty()?"Bot activo":"Flujo de cita en curso",12,activity.PALE,true);activity.button(card,"Abrir conversación",()->open(c.optString("id")));
+                count++;LinearLayout card=card();text(card,c.optString("name")+(c.optInt("unread")>0?" · "+c.optInt("unread")+" nuevos":""),18,activity.INK,true);JSONObject last=c.optJSONObject("last");if(last!=null)text(card,last.optString("text"),13,activity.MUTED,false);text(card,c.optBoolean("manual")?"Atención manual":c.optString("stage").isEmpty()?"Bot activo":"Flujo de cita en curso",12,activity.PALE,true);card.setOnClickListener(w->open(c.optString("id")));card.setContentDescription(c.optString("name")+", abrir conversación");
             }if(count==0)text(rows,"No hay conversaciones en este filtro",14,activity.MUTED,false);
         });
     }
