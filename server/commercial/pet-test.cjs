@@ -668,6 +668,7 @@ function petLab(t,state,plan='CANCEL'){
   db.appointments[id]={id,jid:owner,start,end:start+3600000,date,service:'Baño',status:'confirmed',pet,minutes:60};
  }
  if(state==='draft')db.drafts[jid]={stage:'intake',pet:'Toby',breed:'Shih Tzu',count:1,members:[],updated:at};
+ if(state==='group')db.drafts[jid]={stage:'confirm',count:2,date:'2026-12-18',hour:'10:00',plan:{date:'2026-12-18',hour:'10:00'},members:[{pet:'Toby',service:defaults.services[0]},{pet:'Molly',service:defaults.services[1]}],updated:at};
  if(state==='manual')db.inbox[jid]={messages:[],unread:0,updated:at,manual:true};
  fs.writeFileSync(file,JSON.stringify(db));
  p=make();
@@ -724,4 +725,16 @@ for(const count of [20,30,50])test('PET lab · '+count+' turns with restart and 
  assert.equal(lab.calls(),count-Math.floor(count/3));
  assert.equal(Object.values(lab.read().appointments).length,2);
  t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()}));
+});
+
+test('PET group correction preserves schedule until target pet is selected',async t=>{
+ const lab=petLab(t,'group','DATA');const before=lab.read().drafts[lab.jid];
+ await lab.send('Mejor solo baño y mañana a las 4');
+ const after=lab.read().drafts[lab.jid];
+ assert.equal(after.stage,'correctionPet');
+ assert.deepEqual(after.members,before.members);
+ assert.deepEqual(after.plan,before.plan);
+ assert.equal(after.date,before.date);assert.equal(after.hour,before.hour);
+ assert.ok(after.pendingCorrection);
+ lab.restart();assert.deepEqual(lab.read().drafts[lab.jid],after);
 });
