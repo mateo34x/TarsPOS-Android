@@ -832,7 +832,7 @@ struct Settings:View{
         if pos.connected && pos.dashboard["catalogRevision"] != nil {Section("Catálogo"){NavigationLink("Productos"){CatalogSettings()}}}
         Section("Instalador"){
             if !pos.remote{NavigationLink("Control del servidor"){ServerControlView()}}
-            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Configuración del negocio"){BusinessSettingsView()}}
+            if pos.connected && pos.dashboard["catalogRevision"] != nil{NavigationLink("Configuración del negocio"){BusinessSettingsView()};NavigationLink{IntelligenceSettingsView()}label:{Label("TARS Intelligence",systemImage:"brain.head.profile")}}
             NavigationLink("Configurar un nuevo negocio"){InstallerSetup()}
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
