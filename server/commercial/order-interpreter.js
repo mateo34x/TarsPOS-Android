@@ -90,7 +90,7 @@ function productParser(catalog) {
   return input=>{
     const text=intentPhrase(input).replace(/[.,]/g,' ').replace(/\b(\d{1,2})x(?=\s|[a-z])/g,'$1 x ').replace(/\b(\d{1,2})(?=pers\b|med\b|gde\b)/g,'$1 ').replace(/\s+/g,' ').trim();
     if(!text||/[?¿]/.test(String(input))||/\b(?:sin|quitar|precio|cuesta|cuanto|o|mitad|no)\b/.test(text))return null;
-    const candidate=text.replace(/\b(?:hola|buenas|quiero|quisiera|deseo|necesito|me gustaria|me regalas|me regala|me da|me das|me vende|me vendes|deme|dame|pedir|comprar|mejor|cambia(?:r)?|agrega(?:r)?|agregame|anade|suma|adiciona|por favor|porfa|gracias|de arroz paisa|de arroz chino|para llevar|porcion|tamano)\b/g,' ').replace(/\s+/g,' ').trim();
+    const candidate=text.replace(/\b(?:hola|buenas|quiero|quisiera|deseo|necesito|me gustaria|me regalas|me regala|regalame|regalenme|me da|me das|me vende|me vendes|deme|dame|denme|preparame|preparenme|pedir|comprar|mejor|cambia(?:r)?|agrega(?:r)?|agregame|anade|suma|adiciona|por favor|porfa|gracias|de arroz paisa|de arroz chino|para llevar|porcion|tamano)\b/g,' ').replace(/\s+/g,' ').trim();
     const counts=new Map();let conflict=false;
     const rest=candidate.replace(pattern,(_,q,product)=>{
       if(ambiguous.has(product)){conflict=true;return ' ';}
@@ -119,10 +119,20 @@ const natural=[
   ['name',/\b(?:(?:quien |la persona que )?recibe(?: es)?|(?:mi |el )?nombre es|me llamo|a nombre de|(?:lo )?recoge)\s+/g]
 ];
 
+// Monetary data is interpreted locally, never sent to the AI.
+function mixedHint(text){
+ const v=intentPhrase(text);
+ if(/[?¿]/.test(String(text))||/\b(?:no|quizas|tal vez|o|entre|aproximadamente)\b/.test(v))return null;
+ const amount='(?:\\d{1,8}|\\d{1,3}(?:[., ]\\d{3}){1,2})(?:\\s*mil)?';
+ const re=new RegExp('\\b(?:pagar|pago|pagare|transfiero|transferire|transferir)\\s+(?:\\$\\s*)?('+amount+')\\s*(?:pesos\\s*)?(?:por|en|con)\\s+(?:transferencia|nequi|daviplata|bancolombia)\\s*(?:y|,)?\\s*(?:el|lo)\\s+(?:resto|restante|que falta)\\s+(?:en|con)\\s+efectivo\\b','g');
+ const matches=[...v.matchAll(re)];if(matches.length!==1)return null;
+ const n=cashAmount(matches[0][1],0);return Number.isSafeInteger(n)&&n>0&&n<=99999999?n:null;
+}
 function analyzeOrder(input,catalog,{pending=[]}={}) {
   // NFC preserves accented customer data while normalized match indices stay aligned.
   const source=String(input??'').normalize('NFC').slice(0,4000);
   const folded=normalize(source);
+  const hint=mixedHint(source);
   const products=productParser(catalog);
   const parse={items:products,address,phone:telephone,payment:paymentMethod,name:recipient,delivery:deliveryType};
   const segments=[];
@@ -183,7 +193,8 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     for(const key of Object.keys(values))delete values[key];
     invalid.clear();
   }
-  const prefix=clean(source.slice(0,segments[0]?.index??source.length)).replace(/\s+(?:y|para)\s*$/i,'');
+  let prefix=clean(source.slice(0,segments[0]?.index??source.length)).replace(/\s+(?:y|para)\s*$/i,'');
+  if(hint!==null){const at=normalize(prefix).search(/\b(?:(?:voy a |quiero )?pagar|pago|pagare|transfiero|transferire|transferir)\s+\$?\s*\d/);if(at>=0)prefix=clean(prefix.slice(0,at));add('payment','mixed');}
   for(const [i,segment] of segments.entries()){
     const content=clean(source.slice(segment.end,segments[i+1]?.index??source.length)).replace(/\s+y$/i,'').trim();
     add(segment.key,parse[segment.key](content));
@@ -219,7 +230,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
   }
   for(const key of invalid)delete values[key];
   if(values.address&&!values.delivery&&!invalid.has('delivery'))values.delivery='delivery';
-  return {values, invalid:[...invalid], addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
+  return {values, invalid:[...invalid], ...(hint!==null&&values.payment==='mixed'?{mixedHint:hint}:{}), addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
 }
 
 function cashAmount(text,total) {
@@ -235,4 +246,4 @@ function cancelsEdit(text) {
   return /^(?:nada|ninguno|ninguna|no quiero cambiar nada|dejalo asi|mejor no|ya no quiero modificar|cancelar cambio|continuar con mi pedido|esta bien como esta)(?: (?:por favor|gracias))?$/.test(intentPhrase(text));
 }
 
-module.exports={cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
+module.exports={mixedHint,cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
