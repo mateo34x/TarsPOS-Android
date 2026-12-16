@@ -344,6 +344,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    else{await handoff(sock,jid,'Consulta de estado de mascota sin servicio identificable');return true;}
   }
   if(answer!==null){await send(sock,jid,answer);return true;}
+  if(!draft(jid)&&/^(gracias|muchas gracias|mil gracias|perfecto|ok|vale|entendido)$/.test(natural)){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
   let reply='';
   const proposalReply=upper.replace(/^CAMBIAR FECHA\b/,'CAMBIAR CAMBIO').match(/^(ACEPTAR|RECHAZAR|CAMBIAR)\s+CAMBIO(?:\s+([A-F0-9]{8}))?$/);
    if(proposalReply){
@@ -419,7 +420,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
     write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
    }else {
-    if(!classified&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
+    if(!classified&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
     await handoff(sock,jid,'Mensaje no reconocido');return true;}
   }else{
    const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
