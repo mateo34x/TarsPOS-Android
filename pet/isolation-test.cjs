@@ -35,8 +35,8 @@ test('Pet and POS use distinct API keys and TEST/REAL agendas; POS routes unavai
  }finally{await Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve))));fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('PET 0.0.20 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
- const repo=path.resolve(__dirname,'..'),pin='e3862ff435439d60f97b0f3607296b7388fd55c2',branch='pet-management-v008';
+test('PET 0.0.21 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
+ const repo=path.resolve(__dirname,'..'),pin='300bd35f8eb574a1df4643ecc6e136b57b65dece',branch='pet-intelligence-v021';
  const read=p=>fs.readFileSync(path.join(repo,p),'utf8');
  const {execFileSync}=require('node:child_process');
  const names=['Copiar instalación nueva','Copiar actualización','Copiar preparación USB','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'];
