@@ -139,3 +139,21 @@ test('Gemma fenced JSON regression: plan, composer, strict schema and failed met
   assert.equal(ai.status('pos').metrics.total,90);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('hybrid router counts local, recognized AI and clarification without private chat data',async()=>{
+ const {createTurnRouter}=require('./intelligence');const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-routing-'));let calls=0;
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async()=>{calls++;return {ok:true,json:async()=>({choices:[{message:{content:'{"intent":"MENU","opening":"Con gusto."}'}}]})};}});
+  const local=createTurnRouter(ai,'pos',{scope:'SECRET-JID'});local.finish();local.finish();assert.equal(calls,0);
+  const ambiguous=createTurnRouter(ai,'pos',{scope:'SECRET-JID'});assert.equal((await ambiguous.ask('Quisiera conocer opciones de comida')).intent,'MENU');await ambiguous.ask('otro mensaje');ambiguous.finish();assert.equal(calls,1);
+  const privateInput=createTurnRouter(ai,'pos',{stage:'recipient_name'});assert.equal(await privateInput.ask('Nombre Ana'),null);privateInput.clarify();privateInput.finish();assert.equal(calls,1);
+  const photo=createTurnRouter(ai,'pet',{media:'image'});assert.equal(await photo.ask('foto mascota'),null);photo.finish();
+  const test=createTurnRouter(ai,'pos',{test:true});await test.ask('menu');test.finish();
+  assert.deepEqual(ai.status('pos').metrics.routing,{local:1,ai:1,clarify:1,total:3});
+  assert.deepEqual(ai.status('pet').metrics.routing,{local:1,ai:0,clarify:0,total:1});
+  assert.equal(ai.status().metrics.routing.total,4);
+  const files=fs.readdirSync(path.join(dir,'routing',new Date().toISOString().slice(0,10)));
+  for(const f of files)assert.ok(!fs.readFileSync(path.join(dir,'routing',new Date().toISOString().slice(0,10),f),'utf8').includes('SECRET'));
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
