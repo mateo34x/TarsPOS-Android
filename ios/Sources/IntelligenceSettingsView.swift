@@ -15,7 +15,7 @@ struct IntelligenceSettingsView:View{
             Panel{VStack(alignment:.leading,spacing:10){
                 Label("TARS Intelligence",systemImage:"brain.head.profile").font(.title2.bold())
                 Text(data.flag("enabled") ? "IA activa · reglas primero":data.flag("configured") ? "IA desactivada":"Pendiente de configurar").font(.subheadline).foregroundStyle(data.flag("enabled") ? TarsTheme.mint:TarsTheme.muted)
-                Text("Solo interpreta consultas que el bot no reconoce. Nunca confirma pagos, ventas o citas por su cuenta.").font(.caption).foregroundStyle(TarsTheme.muted)
+                Text("Motor local primero. La IA solo interpreta consultas ambiguas; nunca confirma pagos, ventas o citas por su cuenta.").font(.caption).foregroundStyle(TarsTheme.muted)
                 if !data.flag("configured") || !data.flag("verified"){Text("La activación verifica el proveedor mediante una consulta corta.").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if secure && pos.mode != "test"{Button(data.flag("configured") ? "Cambiar credenciales / verificar":"Configurar Cloudflare"){configuring=true}.buttonStyle(.bordered).disabled(busy)}
                 else{Text("Conecta mediante HTTPS privado y usa modo real para configurar credenciales.").font(.caption).foregroundStyle(.orange)}
@@ -32,6 +32,13 @@ struct IntelligenceSettingsView:View{
                 Text("Tokens del negocio · hoy UTC").font(.headline)
                 Text("\(m.num("total")) tokens medidos").font(.title2.bold()).monospacedDigit()
                 Text("Entrada: \(m.num("input")) · Salida: \(m.num("output")) · Sin medición: \(m.num("unmeasured"))").font(.caption).foregroundStyle(TarsTheme.muted)
+                if m["routing"] != nil {
+                    let r=m.obj("routing")
+                    Divider()
+                    Text("Ruta de atención · hoy UTC").font(.headline)
+                    Text("Motor local: \(r.num("local")) · IA: \(r.num("ai")) · Por aclarar: \(r.num("clarify"))").font(.subheadline.bold()).monospacedDigit()
+                    Text("Decisiones por mensaje; las consultas y tokens reales se muestran arriba. TARS verifica los datos y confirmaciones.").font(.caption).foregroundStyle(TarsTheme.muted)
+                }
                 if m.num("unassigned")>0{Text("Hay consultas anteriores sin datos de tokens.").font(.caption).foregroundStyle(.orange)}
             }}
             if pos.mode=="test"{Text("En pruebas no se consultará la IA. Actívala en modo real.").font(.caption).foregroundStyle(.orange)}
