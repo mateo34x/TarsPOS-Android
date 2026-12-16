@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -28,7 +29,8 @@ const localKey=()=>fs.readFileSync(path.join(root,'.setup-android-key'),'utf8').
 async function local(method='GET'){
  const r=await fetch('http://127.0.0.1:8866/api/server-control',{method,headers:{Authorization:'Bearer '+localKey(),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({action:'restart'})}:{}),signal:AbortSignal.timeout(8000),redirect:'error'});if(!r.ok)throw Error('Supervisor no disponible');const result=await r.json();if(method==='GET'&&result.petAvailable!==true)throw Error('Supervisor incorrecto');return result;
 }
-async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),version:'0.0.7-pet'};}catch{return {server:'unavailable',remoteRestart:false,version:'0.0.7-pet'};}}
+function intelligence(){try{const ai=createRequire(import.meta.url)(path.join(root,'intelligence.js')).createIntelligence();const v=ai.status('pet');if(!v.metrics)return undefined;return {configured:v.configured,enabled:v.enabled,verified:v.verified,model:v.model,used:v.used,limit:v.limit,metrics:v.metrics};}catch{return undefined;}}
+async function health(){try{const s=await local();return {server:s.serverState,api:s.api===true,whatsapp:s.whatsapp,tunnel:s.tunnel?.edge,printer:s.printer?.detected===true,database:s.database===true,remoteRestart:support(),intelligence:intelligence(),version:'0.0.8-pet'};}catch{return {server:'unavailable',remoteRestart:false,intelligence:intelligence(),version:'0.0.8-pet'};}}
 const journal=path.join(dir,'last-job.json');
 async function runJob(j){
  if(!j||j.action!=='restart'||!/^[a-f0-9-]{36}$/.test(j.id))return;
@@ -48,7 +50,7 @@ async function runJob(j){
  await post(origin,'/v1/agent/result',{id:j.id,state},cfg.key);
 }
 const policyFile=path.join(dir,'policy.json'),attemptFile=path.join(dir,'last-attempt.json');
-const runtime={version:'0.0.7-pet',pid:process.pid};
+const runtime={version:'0.0.8-pet',pid:process.pid};
 let paused=false,eventsEnabled=false,lastHealth=null,controlSeconds=0,interval=60;
 let nextHeartbeat=0,nextControl=Infinity,nextLocal=Infinity;
 try{paused=JSON.parse(fs.readFileSync(policyFile,'utf8')).paused===true;}catch{}
