@@ -8,7 +8,7 @@ const intelligence=x=>{
  if(!x||typeof x!=='object'||!x.metrics||!/^\d{4}-\d{2}-\d{2}$/.test(x.metrics.date||''))return undefined;
  const m=x.metrics,integer=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max?n:0;
  const limit=Number.isSafeInteger(x.limit)&&x.limit>=1&&x.limit<=10000?x.limit:80;
- const attempts=integer(m.attempts,10000),measured=integer(m.measured,attempts);
+ const attempts=integer(m.attempts,10000),measured=integer(m.measured,attempts),failed=integer(m.failed,attempts);
  const d=m.diagnostics;
  const diagnosticKeys=['provider_http','provider_timeout','provider_error','invalid_plan','tool_rejected','tool_error','context_missing','manual','disabled','limited','unanswered','turn'];
  const bounds=[100,250,500,1000,2000,4000,8000,16000,32000,60000];
@@ -24,7 +24,7 @@ const intelligence=x=>{
  return {configured:x.configured===true,enabled:x.enabled===true,verified:x.verified===true,
   model:x.model==='@cf/google/gemma-4-26b-a4b-it'?x.model:'unknown',
   used:integer(x.used,10000),limit,
-  metrics:{date:m.date,attempts,measured,input:integer(m.input,800000000),output:integer(m.output,800000000),total:integer(m.total,800000000),unmeasured:attempts-measured,failed:integer(m.failed,attempts),unassigned:integer(m.unassigned,10000),...(diagnostics?{diagnostics}:{})}};
+  metrics:{date:m.date,attempts,measured,input:integer(m.input,800000000),output:integer(m.output,800000000),total:integer(m.total,800000000),unmeasured:attempts-measured,failed,...(Number.isSafeInteger(m.succeeded)&&m.succeeded>=0&&m.succeeded<=attempts-failed?{succeeded:m.succeeded}:{}),unassigned:integer(m.unassigned,10000),...(diagnostics?{diagnostics}:{})}};
 };
 const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,...(intelligence(x.intelligence)?{intelligence:intelligence(x.intelligence)}:{}),version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];

@@ -196,12 +196,14 @@ test('AI metrics are isolated, whitelisted, updated by health event, and paused 
  assert.equal(req('/v1/agent/poll',key,{product:'pet',server:'running',intelligence:ai}).status,200);
  assert.equal(list().health.intelligence.metrics.total,105);assert.ok(!JSON.stringify(db).includes('PRIVATE'));
  assert.equal(list().health.intelligence.metrics.diagnostics,undefined);
- now+=6000;const next={...ai,metrics:{...metrics,total:205,input:200,diagnostics:{
+ assert.equal(list().health.intelligence.metrics.succeeded,undefined);
+ now+=6000;const next={...ai,metrics:{...metrics,total:205,input:200,succeeded:1,diagnostics:{
   counts:{provider_http:7,tool_error:1,unexpected:'PRIVATE-DIAGNOSTIC'},timed:20,totalMs:10000,
   latencyBuckets:[0,0,18,1,1,0,0,0,0,0]}}};
  assert.equal(req('/v1/agent/health',key,{product:'pos',server:'running',intelligence:next}).status,409);
  assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running',intelligence:next}).status,200);
  assert.equal(list().health.intelligence.metrics.total,205);
+ assert.equal(list().health.intelligence.metrics.succeeded,1);
  assert.deepEqual(list().health.intelligence.metrics.diagnostics,{counts:{provider_http:7,tool_error:1},averageMs:500,p95UpperMs:1000});
  assert.doesNotMatch(JSON.stringify(db),/PRIVATE-DIAGNOSTIC/);
  req('/v1/businesses/'+b.id+'/monitor',adminHash,{paused:'true',intervalSeconds:'60'});

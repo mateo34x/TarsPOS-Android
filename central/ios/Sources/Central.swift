@@ -3,7 +3,7 @@ import SwiftUI
 import Security
 
 struct AIDiagnostics:Codable{let counts:[String:Int];let averageMs:Int?;let p95UpperMs:Int?}
-struct AIUsage:Codable{let date:String;let attempts:Int;let measured:Int;let input:Int;let output:Int;let total:Int;let unmeasured:Int;let failed:Int;let unassigned:Int;let diagnostics:AIDiagnostics?}
+struct AIUsage:Codable{let date:String;let attempts:Int;let measured:Int;let input:Int;let output:Int;let total:Int;let unmeasured:Int;let failed:Int;let succeeded:Int?;let unassigned:Int;let diagnostics:AIDiagnostics?}
 private func diagnosticLabel(_ key:String)->String{
  let labels=["provider_http":"Errores HTTP","provider_timeout":"Tiempo agotado","provider_error":"Fallos del proveedor","invalid_plan":"Respuestas inválidas","tool_rejected":"Herramientas rechazadas","tool_error":"Fallos de herramientas","context_missing":"Contexto insuficiente","manual":"Mensajes en modo manual","disabled":"IA desactivada","limited":"Consultas limitadas","unanswered":"Sin respuesta automática"]
  return labels[key] ?? key
@@ -514,7 +514,7 @@ struct Detail:View {
        Text(ai.metrics.total.formatted()).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().foregroundStyle(Brand.accent)
        Text("Tokens medidos · "+ai.metrics.date+" UTC").font(.caption).foregroundStyle(.secondary)
        statusRow("Entrada",ai.metrics.input.formatted());statusRow("Salida",ai.metrics.output.formatted());statusRow("Consultas del negocio",String(ai.metrics.attempts));statusRow("Sin medición",String(ai.metrics.unmeasured));statusRow("Fallidas",String(ai.metrics.failed))
-       statusRow("Exitosas",max(0,ai.metrics.attempts-ai.metrics.failed).formatted())
+       if let succeeded=ai.metrics.succeeded{statusRow("Exitosas",succeeded.formatted())}
        statusRow("Consultas disponibles",max(0,ai.limit-ai.used).formatted())
        if let d=ai.metrics.diagnostics{
         if let average=d.averageMs{statusRow("Latencia promedio",average.formatted()+" ms")}
