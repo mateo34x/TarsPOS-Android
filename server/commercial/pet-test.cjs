@@ -488,3 +488,29 @@ test('PET interruption regression: greeting, natural restart and cancellation ca
   assert.equal(p.list('2026-12-17').appointments.length,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('AI exclusive PET conversation resumes, understands breed count and repeats verified history',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-agent-'));const jid='573001234567@s.whatsapp.net',sent=[],contexts=[];let n=0,enabled=true,down=false;
+ const ai={enabled:()=>enabled,agentTurn:async(k,raw,options)=>{contexts.push({raw,options});if(down)return null;const action=/^hola$/i.test(raw)?'GREETING':/agendar/i.test(raw)?'BOOK':/lo de siempre/i.test(raw)?'REPEAT_SERVICE':/continuar/i.test(raw)?'RESUME':/cancelar/i.test(raw)?'CANCEL':'DATA';return {action,message:action==='GREETING'?'¡Hola! ¿En qué puedo ayudarte?':'{{RESULT}}'};}};
+ try{
+  const now=()=>instant('2026-12-16','08:00');
+  let p=createPet({dir,now});p.admin({action:'settings',settings:{...defaults,enabled:true}});
+  const ownerUid=p.admin({action:'saveOwner',name:'Mateo',phone:'3001234567'}).ownerUid;
+  const petUid=p.admin({action:'savePet',ownerUid,name:'Molly',size:'Mediano',breed:'Cocker',species:'dog'}).petUid;
+  const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file));db.owners[ownerUid].jid=jid;db.appointments['PET-AAAAAAAA']={id:'PET-AAAAAAAA',jid,petUid,ownerUid,pet:'Molly',service:'Baño y corte',status:'delivered',start:instant('2026-12-14','10:00'),end:instant('2026-12-14','11:30'),date:'2026-12-14',minutes:90};
+  fs.writeFileSync(file,JSON.stringify(db));
+  p=createPet({dir,now,intelligence:ai,agentOnly:true,sendMessage:async(_,j,text)=>sent.push(text)});
+  const msg=(body,id=String(++n))=>p.handle({key:{remoteJid:jid,id},message:{conversation:body}},{},body);
+  const draft=()=>JSON.parse(fs.readFileSync(file)).drafts[jid];
+  await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,1);
+  await msg('Quiero agendar para 1 cocker hoy a las 3 de la tarde, si hay agenda?');assert.equal(draft().count,1);assert.equal(draft().stage,'returnService');assert.equal(draft().plan.hour,'15:00');assert.match(sent.at(-1),/Molly/);
+  await msg('Quiero continuar la solicitud');assert.match(sent.at(-1),/servicio.*Molly/);assert.equal(draft().stage,'returnService');
+  await msg('Lo de siempre','repeat');assert.match(sent.at(-1),/último servicio realizado.*Baño y corte/);assert.match(sent.at(-1),/15:00/);assert.equal(draft().stage,'confirm');assert.equal(contexts.at(-1).options.context.previousService,true);
+  await msg('Lo de siempre','repeat');assert.equal(contexts.length,4);
+  assert.equal(p.list('2026-12-16').appointments.length,0);
+  down=true;await msg('SI');assert.match(sent.at(-1),/no está disponible/);assert.equal(draft().stage,'confirm');
+  down=false;await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
+  enabled=false;await msg('Quiero agendar');assert.equal(draft(),undefined);assert.match(sent.at(-1),/no está disponible/);
+  assert.equal(JSON.parse(fs.readFileSync(file)).appointments['PET-AAAAAAAA'].status,'delivered');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
