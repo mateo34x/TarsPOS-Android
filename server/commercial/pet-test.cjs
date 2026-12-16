@@ -505,8 +505,9 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,1);
   await msg('Quiero agendar para 1 cocker hoy a las 3 de la tarde, si hay agenda?');assert.equal(draft().count,1);assert.equal(draft().stage,'returnService');assert.equal(draft().plan.hour,'15:00');assert.match(sent.at(-1),/Molly/);
   await msg('Quiero continuar la solicitud');assert.match(sent.at(-1),/servicio.*Molly/);assert.equal(draft().stage,'returnService');
-  await msg('Lo de siempre','repeat');assert.match(sent.at(-1),/último servicio realizado.*Baño y corte/);assert.match(sent.at(-1),/15:00/);assert.equal(draft().stage,'confirm');assert.equal(contexts.at(-1).options.context.previousService,true);
-  await msg('Lo de siempre','repeat');assert.equal(contexts.length,4);
+  await msg('Lo de siempre','repeat');assert.match(sent.at(-1),/último servicio realizado.*Baño y corte/);assert.match(sent.at(-1),/macho o hembra/);assert.equal(draft().stage,'returnSex');assert.equal(contexts.at(-1).options.context.previousService,true);
+  await msg('Hembra');assert.match(sent.at(-1),/15:00/);assert.equal(draft().stage,'confirm');assert.equal(draft().members[0].sex,'F');
+  await msg('Lo de siempre','repeat');assert.equal(contexts.length,5);
   assert.equal(p.list('2026-12-16').appointments.length,0);
   down=true;await msg('SI');assert.match(sent.at(-1),/no está disponible/);assert.equal(draft().stage,'confirm');
   down=false;await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
