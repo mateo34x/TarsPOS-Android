@@ -350,9 +350,32 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const media=m.message?.ephemeralMessage?.message||m.message||{};
   const router=createTurnRouter(intelligence,'pet',{scope:jid,stage:draft(jid)?.stage||'idle',media:mediaKind(media),test:testMode||classified});
   let appliedPlan=null;
-  const aiPlan=async(raw=body)=>{const plan=await router.ask(raw);if(plan&&!appliedPlan){sock=conversationSocket(sock,[jid],plan);appliedPlan=plan;}return plan;};
+  const aiPlan=async(raw=body,options={})=>{const plan=await router.ask(raw,options);if(plan&&!appliedPlan){sock=conversationSocket(sock,[jid],plan);appliedPlan=plan;}return plan;};
   try{
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
+  // Explicit conversation controls take priority over any data-entry state.
+  // Closing a draft never cancels a confirmed appointment, and vice versa.
+  const controlText=natural.replace(/[¿?¡!.,]/g,'').trim();
+  const current=draft(jid);
+  const restart=/^(?:quiero |quisiera |necesito |puedo )?(?:agendar|reservar|empezar|comenzar|reiniciar|volver a agendar|volver a empezar|volver a comenzar)(?: (?:una cita|la cita|la solicitud|una reserva|la reserva|nuevamente|de nuevo|desde cero|otra vez|todo|por favor|porfa)){1,6}$/.test(controlText)&&/\b(?:desde cero|de nuevo|nuevamente|otra vez|reiniciar)\b/.test(controlText)||/^(?:reiniciar|empezar de cero|nueva cita|nueva reserva)$/.test(controlText);
+  const stop=/^(?:quiero |quisiera |necesito |deseo |por favor )?(?:cancelar|cancela|anular|anula|cerrar|abandonar)(?: (?:mi|la|esta|el|una|solicitud|reserva|cita|proceso|todo|por favor|porfa)){0,8}$/.test(controlText)||/^(?:salir|no quiero continuar|ya no quiero agendar|no deseo continuar|no quiero la cita)$/.test(controlText);
+  const scheduled=()=>Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).sort((a,b)=>a.start-b.start);
+  const closeDraft=()=>write(()=>{delete db.drafts[jid];delete db.rescheduleDrafts[jid];});
+  if(current&&restart){closeDraft();return handleInner(m,sock,'AGENDAR',true,'Listo, cerré la solicitud incompleta anterior. Tus citas registradas no cambian.\n');}
+  if((current||db.rescheduleDrafts[jid])&&stop){
+   const rows=scheduled();
+   if(rows.length&&/\b(?:cita|reserva)\b/.test(controlText)&&!/\b(?:solicitud|proceso)\b/.test(controlText)){
+    await send(sock,jid,'Tienes una solicitud en curso y citas registradas. Para cerrar solo la solicitud escribe SALIR. Para cancelar una cita registrada, indica su código:\n'+rows.map(a=>a.pet+' · '+a.date+' · CANCELAR '+a.id).join('\n'));return true;
+   }
+   closeDraft();await send(sock,jid,'Listo, cerré tu solicitud en curso. No se canceló ninguna cita registrada. Puedes escribir AGENDAR cuando quieras comenzar de nuevo.');return true;
+  }
+  if(!current&&!db.rescheduleDrafts[jid]&&stop&&controlText!=='salir'){
+   const rows=scheduled();await send(sock,jid,rows.length?'¿Cuál cita deseas cancelar? Escribe el código indicado:\n'+rows.map(a=>a.pet+' · '+a.date+' · CANCELAR '+a.id).join('\n'):'No tienes citas activas ni solicitudes pendientes. Puedes iniciar una nueva cuando quieras.');return true;
+  }
+  if(current&&/^(?:hola(?: buenas(?: tardes| noches)?| buenos dias)?|buenos dias|buen dia|buenas tardes|buenas noches|buenas|holi|que mas)$/.test(controlText)){
+   await send(sock,jid,'¡Hola! 🐾 Tienes una solicitud de cita en curso. Puedes continuar, hacerme una pregunta, escribir SALIR para cerrarla o REINICIAR para comenzar desde cero.');return true;
+  }
+  if(current&&/^(?:gracias|muchas gracias|mil gracias|perfecto gracias)$/.test(controlText)){await send(sock,jid,'¡Con gusto! 🐾 Tu solicitud sigue abierta.');return true;}
   // Read-only questions must not overwrite an active appointment draft.
   const questionLike=typeof body==='string'&&!/[\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(natural));
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
@@ -495,12 +518,30 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     // Do not save an unresolved question as customer data.
     const stage=draft(jid).stage;
     const expectedQuestion=(['date','splitDate'].includes(stage)&&!!dates(text))||(['hour','splitHour'].includes(stage)&&!!booking.hourAnswer(text))||(['service','returnService'].includes(stage)&&!!serviceAt(manage.serviceIndex(text,db.settings.services)));
-    if(!classified&&questionLike&&!expectedQuestion){
-     const plan=await aiPlan();
+    // The form is a local handler only when its input is actually a form.
+    // Free-form messages, even without a question mark, need arbitration.
+    const hasFormFields=/(?:^|\n)\s*\**\s*(?:nombre del cliente|nombre completo|cliente|tel[eé]fono|celular|nombre de la mascota|mascota|raza|especie(?: \(perro\/gato\))?|tama[nñ]o|servicio)\s*\**\s*:/i.test(String(body||''));
+    const ordinaryForm=stage==='intake'&&hasFormFields;
+    const strictService=['service','returnService'].includes(stage)&&(/^\d+$/.test(text)||db.settings.services.some(x=>manage.norm(x.name)===natural));
+    const invalidInput=mediaKind(media)==='text'&&(
+     stage==='intake'&&!ordinaryForm||
+     stage==='count'&&!/^(?:[1-6]|un|una|uno|dos|tres|cuatro|cinco|seis)$/.test(natural)&&!hasFormFields||
+     ['returnPet','petChoice'].includes(stage)&&!/^\d+$/.test(text)||
+     ['returnService','service'].includes(stage)&&!strictService&&!/^(?:nueva mascota|otra mascota|registrar otra mascota|bano|banito|banar|bano y corte|corte de unas)$/.test(natural)||
+     stage==='photo'||
+     ['date','splitDate'].includes(stage)&&!dates(text)||
+     ['hour','splitHour'].includes(stage)&&!booking.hourAnswer(text)||
+     ['owner','pet','breed','size','phone','observations'].includes(stage)&&/^(?:quiero|quisiera|necesito|puedo|podria|me puedes|me podrias|no quiero|no necesito|ayuda|consultar|saber|como|donde|cuando|que|cual|cuanto)\b/.test(natural)||
+     stage==='confirm'&&!/^(?:si|si porfa|si por favor|dale|listo|de una|confirmo|hagale|esta bien|perfecto|no|no gracias|cambiar horario|otra hora)$/.test(natural)
+    );
+    if(!classified&&((questionLike&&!expectedQuestion)||invalidInput)){
+     const plan=await aiPlan(body,{control:true});
      const queries={LOCATION:'¿Dónde están ubicados?',BATH:'¿Qué incluye el baño?',DURATION:'¿Cuánto demora el servicio?',PRODUCTS:'¿Qué productos utilizan?',CATALOG:'¿Ustedes venden productos?',STATUS:'¿Cómo está mi mascota?'};
      if(queries[plan?.intent])return handleInner(m,sock,queries[plan.intent],true);
      if(plan?.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
-     router.clarify();await send(sock,jid,'No quiero confundir tu pregunta con los datos de tu cita. ¿Puedes aclararme qué quieres consultar? Tu solicitud sigue abierta. Escribe ENCARGADO si prefieres atención personalizada.');return true;
+     if(plan?.intent==='GREETING'||plan?.intent==='THANKS'){await send(sock,jid,'Tu solicitud sigue abierta. Puedes continuar, consultar algo o escribir SALIR para cerrarla.');return true;}
+     if(plan?.intent==='BOOK'){await send(sock,jid,'Tienes una solicitud de cita en curso. ¿Quieres continuar con ella o comenzar otra desde cero? Escribe REINICIAR para comenzar de nuevo.');return true;}
+     router.clarify();await send(sock,jid,'No quiero confundir tu mensaje con los datos de tu cita. ¿Qué necesitas hacer: continuar la solicitud, consultar algo, reiniciar o cancelarla? Escribe ENCARGADO si prefieres atención personalizada.');return true;
     }
     const d=structuredClone(draft(jid)),next=(stage)=>{delete d.pendingPlan;d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
    function startMember(){
