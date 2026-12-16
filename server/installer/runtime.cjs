@@ -131,7 +131,7 @@ async function connect(){
   await connect();return;
  }
  commercial=createPOS({downloadProof:proof});
- if(petMode){const {createPet}=require('./pet'),{printer}=require('./usb-printer');const businessProfile=()=>commercial.businessSettings();pet={real:createPet({dir:path.join(root,'data-pet','real'),downloadPhoto:proof,businessProfile,printReceipt:printer}),test:createPet({dir:path.join(root,'data-pet','test'),businessProfile,printReceipt:printer,testMode:true})};}
+ if(petMode){const {createPet}=require('./pet'),{printer}=require('./usb-printer');const businessProfile=()=>commercial.businessSettings();pet={real:createPet({dir:path.join(root,'data-pet','real'),downloadPhoto:proof,businessProfile,printReceipt:printer,agentOnly:true}),test:createPet({dir:path.join(root,'data-pet','test'),businessProfile,printReceipt:printer,testMode:true})};}
  server=start({commercial,getSocket,root,host:'127.0.0.1',port:petMode?8868:8768,sessionHealth:()=>health.snapshot(),pet});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
  server.on('listening',()=>console.log('API interna 127.0.0.1:'+(petMode?8868:8768)));
