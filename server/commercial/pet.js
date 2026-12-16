@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
-const {createIntelligence,createTurnRouter,conversationSocket,prepareReply,mediaKind}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,prepareReply,mediaKind,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const booking=require('./pet-booking');
 const DAY=86400000,MIN=60000,ZONE='America/Bogota';
@@ -339,7 +339,125 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(near.length)return 'Tenemos cupos en los próximos tres días:\n'+near.join('\n')+'\n'+prompt.date;
   return later.length?'No tenemos cupos hoy, mañana ni pasado mañana. Las siguientes fechas disponibles son:\n'+later.join('\n')+'\nElige una fecha.':'No encontramos cupos dentro del calendario disponible. Comunícate con la peluquería para revisar alternativas.';
  }
- async function handleInner(m,sock,body,classified=false,prefix=''){
+
+ function lastService(jid,d){
+  if(!d?.petUid)return null;
+  const pet=db.pets[d.petUid],owner=pet&&db.owners[pet.ownerUid];if(!owner||owner.jid!==jid)return null;
+  const last=Object.values(db.appointments).filter(a=>a.petUid===pet.uid&&a.ownerUid===owner.uid&&['completed','delivered'].includes(a.status)).sort((a,b)=>b.start-a.start)[0];
+  if(!last)return null;
+  const index=db.settings.services.findIndex(x=>manage.norm(x.name)===manage.norm(last.service));
+  return {last,index};
+ }
+ function resumeText(d){
+  if(!d)return 'Aún no tenemos una solicitud abierta. ¿Quieres agendar una cita o consultar nuestros servicios?';
+  if(d.stage==='count')return '¿Para cuántas mascotas deseas una cita?';
+  if(['returnPet','petChoice'].includes(d.stage))return '¿Cuál de tus mascotas deseas atender?\n'+(d.petChoices||[]).map((id,i)=>(i+1)+'. '+(db.pets[id]?.name||'Mascota')).join('\n')+'\nTambién puedes registrar otra.';
+  if(['returnService','service'].includes(d.stage))return '¿Qué servicio deseas'+(d.pet?' para '+d.pet:'')+'?\n'+db.settings.services.map(x=>x.name).join(' · ');
+  if(d.stage==='intake')return d.agentAwait?intakeQuestion(d.agentAwait):intakeForm();
+  if(d.stage==='confirm')return bookingSummary(d);
+  if(d.stage==='splitDate')return prompt.date;
+  if(d.stage==='splitHour')return prompt.hour;
+  return prompt[d.stage]||'Cuéntame qué dato deseas actualizar o consultar.';
+ }
+ const intakeFields=['owner','phone','pet','breed','species','size','service'];
+ function intakeQuestion(k){return ({owner:'¿Cuál es tu nombre completo?',phone:'¿Cuál es tu número de contacto?',pet:'¿Cómo se llama tu mascota?',breed:'¿De qué raza es?',species:'¿Es perro o gato?',size:'¿Qué tamaño tiene: pequeño, mediano o grande?',service:'¿Qué servicio deseas? '+db.settings.services.map(s=>s.name).join(' · ')})[k];}
+ function nextIntake(d){return intakeFields.find(k=>!d[k]);}
+ function collectIntake(d,raw){
+  const parsed=parseIntake(raw),v=parsed.data,n=manage.norm(raw),t=String(raw||'').trim();
+  if(/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(t)){
+   const missing=new Set(parsed.missing);
+   for(const [k,label] of [['owner','Nombre del cliente'],['phone','Teléfono'],['pet','Nombre de la mascota'],['breed','Raza'],['size','Tamaño (pequeño, mediano o grande)']])if(!missing.has(label)&&v[k])d[k]=v[k];
+   if(v.species)d.species=v.species;
+   if(!missing.has('Servicio')&&serviceAt(v.serviceIndex))d.service={...serviceAt(v.serviceIndex)};
+  }else{
+   const k=d.agentAwait||nextIntake(d);
+   if(k==='owner'||k==='pet'||k==='breed'){
+    const value=t.replace(/^(?:mi nombre es|me llamo|se llama|su nombre es|es de raza|es un[ao]?|es)\s+/i,'').trim();
+    if(value.length>=2&&value.length<=100&&/^[\p{L}][\p{L} .’'-]*$/u.test(value)&&!/^(?:quiero|necesito|puedo|hola|gracias|continuar|cancelar|salir|no se)\b/.test(manage.norm(value)))d[k]=value;
+   }else if(k==='phone'){const phone=manage.phone(t);if(phoneRE.test(phone))d.phone=phone;}
+   else if(k==='species'){if(/\b(?:perro|perra|canino|canina)\b/.test(n))d.species='dog';else if(/\b(?:gato|gata|felino|felina)\b/.test(n))d.species='cat';}
+   else if(k==='size'){if(/^(?:es |de tamano )?(?:pequen[oa]|median[oa]|grande|mini|gigante)(?:\b|$)/.test(n))d.size=clean(t,200);}
+   else if(k==='service'){const i=manage.serviceIndex(t,db.settings.services);if(serviceAt(i)&&(/^\d+$/.test(t)||db.settings.services.some(x=>manage.norm(x.name)===n)||/^(?:quiero |deseo |necesito )?(?:un |una )?(?:bano(?: y corte)?|corte de unas|banito|banar)(?: por favor)?$/.test(n)))d.service={...serviceAt(i)};}
+  }
+  return nextIntake(d);
+ }
+ async function agentHandle(m,sock,body,jid,media){
+  const d=draft(jid),stage=d?.stage||(db.rescheduleDrafts[jid]?'reschedule':'idle'),text=String(body||''),n=manage.norm(text),type=mediaKind(media);
+  const own=Object.values(db.owners).find(x=>x.jid===jid),pets=own?Object.values(db.pets).filter(x=>x.ownerUid===own.uid):[];
+  const rows=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a));
+  const requested=booking.parseBooking(text,today(now()),true),last=lastService(jid,d);
+  const repeat=/\b(?:lo de siempre|de siempre|como siempre|mismo servicio|servicio habitual|ultimo servicio|servicio anterior|el ultimo|repetir|repite)\b/.test(n);
+  const resume=/^(?:quiero |quisiera |deseo )?(?:continuar|seguir|retomar|sigamos|continuemos)(?: (?:con |la |mi |esta |el |esa |solicitud|cita|reserva|proceso|por favor)){0,8}$/.test(n);
+  const cancelCue=/\b(?:cancelar|cancela|anular|anula|salir|cerrar|abandonar|no quiero continuar)\b/.test(n)&&!/\bno (?:quiero |deseo )?(?:cancelar|anular)\b/.test(n);
+  const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
+  const service=manage.serviceIndex(text,db.settings.services);
+  const context={draft:!!d,knownCustomer:!!own,knownPet:!!d?.petUid||pets.length===1,previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
+  let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
+  const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
+  if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
+  note('ai');
+  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){await send(sock,jid,plan.message+(d&&plan.action==='GREETING'?'\n'+resumeText(d):''));return true;}
+  const out=agentSocket(sock,[jid],plan);
+  const run=(value,action='DATA')=>handleInner(m,out,value,true,'',action);
+  const respond=async value=>{await send(out,jid,value);return true;};
+  const faq={LOCATION:'¿Dónde están ubicados?',BATH:'¿Qué incluye el baño?',DURATION:'¿Cuánto demora el servicio?',PRODUCTS:'¿Qué productos utilizan?',CATALOG:'¿Ustedes venden productos?',STATUS:'¿Cómo está mi mascota?',APPOINTMENTS:'MIS CITAS',PRICE:'¿Cuánto cuesta el servicio?'};
+  if(faq[plan.action])return run(plan.action==='PRICE'&&/\b(?:precio|cuesta|valor|vale|cuanto)\b/.test(n)?text:faq[plan.action],'QUERY');
+  if(plan.action==='HUMAN'){await handoff(out,jid,'Cliente solicita atención humana mediante Intelligence');return true;}
+  if(plan.action==='RESUME')return respond(resumeText(d));
+  if(plan.action==='CANCEL'){
+   if(!cancelCue)return respond('¿Deseas cancelar la solicitud actual o consultar tus citas? No he realizado cambios.');
+   if(/^cancelar\s+PET-[A-F0-9]{8}$/i.test(text.trim()))return run(text);
+   if(d&&(!rows.length||/\b(?:solicitud|proceso|salir)\b/.test(n)))return run('SALIR');
+   return respond(rows.length?'Indica cuál de tus citas deseas cancelar:\n'+rows.map(a=>a.pet+' · '+a.date+' · CANCELAR '+a.id).join('\n'):'No tienes citas registradas ni solicitudes pendientes.');
+  }
+  if(plan.action==='RESTART'){
+   if(d&&!restartCue)return respond('¿Quieres descartar la solicitud actual y empezar de nuevo? No cambiaré tus citas registradas.');
+   if(d)write(()=>{delete db.drafts[jid];delete db.rescheduleDrafts[jid];});
+   return run('AGENDAR','BOOK');
+  }
+  if(plan.action==='REPEAT_SERVICE'){
+   if(!d?.petUid||!['returnService','service'].includes(stage))return respond('Primero necesito saber a cuál de tus mascotas te refieres. '+resumeText(d));
+   if(!last||last.index<0)return respond('No encuentro un servicio anterior realizado que siga en el catálogo para '+d.pet+'. '+resumeText(d));
+   return run(String(last.index+1),'DATA');
+  }
+  if(plan.action==='REBOOK')return run(/^REAGENDAR(?:\s+PET-[A-F0-9]{8})?$/i.test(text.trim())?text:'REAGENDAR','QUERY');
+  if(plan.action==='ACCEPT_QUOTE'){
+   if(!/^(?:aceptar|acepto|confirmo)(?:\s|$)/.test(n))return respond('Para aceptar una cotización necesito que indiques cuál deseas aceptar.');
+   return run(text,'DATA');
+  }
+  if(plan.action==='AVAILABILITY'){
+   if(!requested?.date)return respond('¿Para qué día deseas consultar la disponibilidad?');
+   if(requested.unsupported||requested.separate)return respond('Indica cada fecha y hora por separado para revisar los horarios.');
+   const count=requested.count||d?.count||1;
+   const options=d?.service?[d.service]:serviceAt(service)?[serviceAt(service)]:db.settings.services;
+   const results=options.map(s=>({name:s.name,slots:available(requested.date,s.minutes*count)}));
+   const availableText=results.map(r=>r.name+': '+(requested.hour?(r.slots.includes(requested.hour)?'hay disponibilidad preliminar':'no hay disponibilidad para esa hora'):r.slots.length?r.slots.join(' · '):'sin cupos')).join('\n');
+   if(d&&requested.hour&&requested.count&&['count','returnService','service'].includes(stage)){
+    // Retain the customer supplied date/hour but never book on a read-only check.
+    write(()=>{d.plan={...(d.plan||{}),date:requested.date,hour:requested.hour,count:requested.count};d.updated=now();});
+   }
+   return respond('Disponibilidad para '+requested.date+(requested.hour?' a las '+requested.hour:'')+':\n'+availableText+'\nSujeta al servicio, duración y confirmación final. '+(d?resumeText(d):'¿Quieres solicitar una cita?'));
+  }
+  if(plan.action==='BOOK'){
+   if(d&&!['count'].includes(stage)&&!restartCue){
+    if(requested?.date&&requested?.hour&&(!d.count||!requested.count||d.count===requested.count)){
+     write(()=>{d.plan={...(d.plan||{}),date:requested.date,hour:requested.hour};d.updated=now();});
+     return respond('Anoté el horario solicitado, sin reservarlo todavía. '+resumeText(d));
+    }
+    return respond(resumeText(d));
+   }
+   return run(requested?' '+text:'AGENDAR','BOOK');
+  }
+  if(plan.action==='DATA'){
+   if(!d&&!db.rescheduleDrafts[jid]&&!/^(?:aceptar|cancelar|reagendar)\b/.test(n))return respond('¿Quieres agendar una cita? Cuéntame qué servicio necesitas.');
+   if(repeat||resume||cancelCue||restartCue)return respond(repeat?'¿Quieres repetir el servicio anterior de tu mascota? '+resumeText(d):resumeText(d));
+   if(type==='audio'){await handoff(out,jid,'Nota de voz pendiente de revisar');return true;}
+   return run(body,'DATA');
+  }
+  return respond(resumeText(d));
+ }
+
+ async function handleInner(m,sock,body,classified=false,prefix='',agentExecution=''){
   const jid=m.key?.remoteJid;if(m.key?.fromMe||!jidRE.test(jid||''))return false;
   expire();
   const text=clean(body,500),upper=text.toUpperCase(),natural=manage.norm(text),mid=m.key.id?jid+'|'+m.key.id:'';
@@ -348,6 +466,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual)return true;
   const media=m.message?.ephemeralMessage?.message||m.message||{};
+  if(!classified&&!testMode&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function')return agentHandle(m,sock,body,jid,media);
   const router=createTurnRouter(intelligence,'pet',{scope:jid,stage:draft(jid)?.stage||'idle',media:mediaKind(media),test:testMode||classified});
   let appliedPlan=null;
   const aiPlan=async(raw=body,options={})=>{const plan=await router.ask(raw,options);if(plan&&!appliedPlan){sock=conversationSocket(sock,[jid],plan);appliedPlan=plan;}return plan;};
@@ -361,7 +480,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const stop=/^(?:quiero |quisiera |necesito |deseo |por favor )?(?:cancelar|cancela|anular|anula|cerrar|abandonar)(?: (?:mi|la|esta|el|una|solicitud|reserva|cita|proceso|todo|por favor|porfa)){0,8}$/.test(controlText)||/^(?:salir|no quiero continuar|ya no quiero agendar|no deseo continuar|no quiero la cita)$/.test(controlText);
   const scheduled=()=>Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).sort((a,b)=>a.start-b.start);
   const closeDraft=()=>write(()=>{delete db.drafts[jid];delete db.rescheduleDrafts[jid];});
-  if(current&&restart){closeDraft();return handleInner(m,sock,'AGENDAR',true,'Listo, cerré la solicitud incompleta anterior. Tus citas registradas no cambian.\n');}
+  if(current&&restart){closeDraft();return handleInner(m,sock,'AGENDAR',true,'Listo, cerré la solicitud incompleta anterior. Tus citas registradas no cambian.\n',agentExecution);}
   if((current||db.rescheduleDrafts[jid])&&stop){
    const rows=scheduled();
    if(rows.length&&/\b(?:cita|reserva)\b/.test(controlText)&&!/\b(?:solicitud|proceso)\b/.test(controlText)){
@@ -406,9 +525,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(answer!==null){await send(sock,jid,answer);return true;}
   if(!draft(jid)&&/^(gracias|muchas gracias|mil gracias|perfecto|ok|vale|entendido)$/.test(natural)){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
   let reply='';
-  const plain=!classified&&!db.rescheduleDrafts[jid]&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k));
-  let naturalBooking=plain?booking.parseBooking(body,today(now())):null,attemptedProjection=false;
-  if(plain&&!naturalBooking&&!draft(jid)){
+  const plain=(!classified||agentExecution==='BOOK')&&!db.rescheduleDrafts[jid]&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k));
+  let naturalBooking=plain?booking.parseBooking(body,today(now()),agentExecution==='BOOK'):null,attemptedProjection=false;
+  if(plain&&!classified&&!naturalBooking&&!draft(jid)){
    const projected=booking.intentProjection(body,today(now()));
    if(projected){attemptedProjection=true;const intent=(await aiPlan(projected))?.intent;if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
   }
@@ -427,7 +546,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const hints=pre.map((x,i)=>x.date&&x.hour?'Mascota '+(p.separate?i+1:'(s)')+' · '+x.date+' '+x.hour+' · '+(available(x.date,p.separate?90:p.count*90).includes(x.hour)?'cupo preliminar':'horario no disponible; buscaremos otro'):'').filter(Boolean);
     write(()=>{db.drafts[jid]={stage:'count',updated:now(),plan:p};});
     const intro='Entiendo que deseas solicitar servicio para '+p.count+' mascota(s).'+(hints.length?'\n'+hints.join('\n'):'')+'\nAún no hay reserva; validaremos la duración y disponibilidad al terminar los datos.\n';
-    return handleInner(m,sock,String(p.count),true,intro);
+    return handleInner(m,sock,String(p.count),true,intro,agentExecution?'DATA':'');
    }
    write(()=>{db.drafts[jid]={stage:'count',updated:now(),plan:p};});
    await send(sock,jid,'Entiendo que deseas una cita'+(p.date?' para '+p.date:'')+(p.hour?' a las '+p.hour:'')+'. ¿Para cuántas mascotas? Responde del 1 al 6.');return true;
@@ -555,6 +674,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(owner){d.owner=owner.name;d.phone=owner.phone;}
     if(pets.length===1&&d.count===1){const pet=pets[0];d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');return 'Hola '+owner.name+' 🐾. ¿Qué servicio deseas para '+pet.name+'?\n'+services()+'\nSi deseas registrar otra mascota, escribe NUEVA MASCOTA.';}
     if(pets.length){d.petChoices=pets.map(p=>p.uid);next('returnPet');return 'Mascota '+n+' de '+d.count+': selecciona una mascota registrada:\n'+pets.map((p,i)=>(i+1)+'. '+p.name+' · '+p.breed).join('\n')+'\n0. Registrar otra mascota';}
+    if(agentExecution){d.agentAwait=nextIntake(d);next('intake');return 'Mascota '+n+' de '+d.count+'\n'+intakeQuestion(d.agentAwait);}
     next('intake');return 'Mascota '+n+' de '+d.count+'\n'+(d.owner&&d.phone?intakeForm().replace('Nombre del cliente:\nTeléfono:\n',''):intakeForm());
    }
    function finishMember(){
@@ -602,7 +722,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      const i=manage.serviceIndex(text,db.settings.services);if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}
      d.service={...serviceAt(i)};d.observations='Cliente recurrente: confirmar condiciones actuales antes de valorar.';reply=finishMember();break;
     }
-    case 'intake':{const parsed=parseIntake((d.owner&&d.phone?'Nombre del cliente: '+d.owner+'\nTeléfono: '+d.phone+'\n':'')+body);if(parsed.missing.length){reply='Revisa estos datos: '+parsed.missing.join(', ')+'.\n'+intakeForm();break;}Object.assign(d,parsed.data);next('photo');reply=prompt.photo;break;}
+    case 'intake':{if(agentExecution==='DATA'){
+     const missing=collectIntake(d,body);if(missing){d.agentAwait=missing;next('intake');reply=intakeQuestion(missing);break;}
+     delete d.agentAwait;next('photo');reply=prompt.photo;break;
+    }const parsed=parseIntake((d.owner&&d.phone?'Nombre del cliente: '+d.owner+'\nTeléfono: '+d.phone+'\n':'')+body);if(parsed.missing.length){reply='Revisa estos datos: '+parsed.missing.join(', ')+'.\n'+intakeForm();break;}Object.assign(d,parsed.data);next('photo');reply=prompt.photo;break;}
     case 'owner':if(text.length<2){reply=prompt.owner;break;}d.owner=clean(text,100);next('phone');reply=prompt.phone;break;
     case 'phone':{const phone=manage.phone(text);if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;const linked=Object.values(db.owners).find(x=>x.jid===jid);const matches=jid.endsWith('@s.whatsapp.net')&&phone===jid.split('@')[0]?Object.values(db.owners).filter(x=>!x.jid&&manage.phone(x.phone)===phone):[];const owner=linked||(matches.length===1?matches[0]:null);const pets=owner?Object.values(db.pets).filter(x=>x.ownerUid===owner.uid):[];if(pets.length){d.petChoices=pets.map(x=>x.uid);next('petChoice');reply='Selecciona tu mascota:\n'+pets.map((x,i)=>(i+1)+'. '+x.name+' · '+(x.breed||x.size)).join('\n')+'\n0. Registrar otra mascota';}else{next('pet');reply=prompt.pet;}break;}
     case 'petChoice':{if(text==='0'){next('pet');reply=prompt.pet;break;}const i=Number(text)-1,pet=db.pets[d.petChoices?.[i]];if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para registrar otra mascota.';break;}d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed||'';d.species=pet.species||'';next(d.breed?'size':'breed');reply=d.breed?prompt.size:prompt.breed;break;}
