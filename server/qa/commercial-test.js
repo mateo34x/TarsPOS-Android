@@ -1233,3 +1233,37 @@ test('POS exclusive AI dialogue covers greetings, checkout, resume and outage wi
  await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);
  enabled=false;await f.customerMessage(pos,other,'Hola');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.read().active[other],undefined);assert.equal(f.prints(),0);
 });
+
+test('POS Intelligence keeps unrelated items and revalidates a corrected mixed payment across restart',async t=>{
+ const f=fixture(t);const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
+ let pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ const msg=(text,id)=>f.customerMessage(pos,customer,text,id);
+ await msg('Pedido: una personal y un grande\nEntrega: recoger\nNombre: Mateo Rojas\nTeléfono: 3001234567\nPago: efectivo');
+ const id=f.read().active[customer];
+ assert.equal(f.get(id).stage,'accept_total');
+ await msg('Mejor dos arroces personales');
+ assert.deepEqual(f.get(id).items,[{i:0,q:2},{i:2,q:1}]);
+ await msg('Quita el grande');
+ assert.deepEqual(f.get(id).items,[{i:0,q:2}]);
+ await msg('Observaciones: sin cebolla');
+ await msg('Me equivoqué de teléfono');
+ assert.equal(f.get(id).stage,'editing_details');assert.equal(f.get(id).reviewReady,false);
+ await msg('Sí');assert.equal(f.get(id).stage,'editing_details');
+ await msg('3012345678');
+ await msg('Pago $20.000 en efectivo y el resto por transferencia');
+ assert.equal(f.get(id).stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*24/);
+ assert.equal(f.get(id).notes,'sin cebolla');assert.equal(f.get(id).recipientPhone,'3012345678');assert.equal(f.prints(),0);
+ pos=f.make({intelligence:ai,agentOnly:true});
+ await msg('Sí','mix-confirm');await msg('Sí','mix-confirm');
+ assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,24000);assert.equal(f.prints(),0);
+});
+
+test('POS correction updates only the named product or field and flags an address correction',()=>{
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const catalog=[{name:'Personal',active:true},{name:'Gaseosa',active:true}];
+ assert.deepEqual(analyzeOrder('Quita la gaseosa',catalog).values.items,[{i:1,q:1}]);
+ assert.equal(analyzeOrder('Quita la gaseosa',catalog).itemMode,'remove');
+ assert.deepEqual(analyzeOrder('Me equivoqué de dirección',catalog).clear,['address']);
+ assert.equal(analyzeOrder('¿Quita la gaseosa?',catalog).itemMode,null);
+});

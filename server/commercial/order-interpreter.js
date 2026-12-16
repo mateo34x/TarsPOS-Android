@@ -128,11 +128,23 @@ function mixedHint(text){
  const matches=[...v.matchAll(re)];if(matches.length!==1)return null;
  const n=cashAmount(matches[0][1],0);return Number.isSafeInteger(n)&&n>0&&n<=99999999?n:null;
 }
+function correctionFields(raw){
+ const n=intentPhrase(raw);
+ if(/[¿?]/.test(raw))return [];
+ const field=n.match(/^(?:me equivoque (?:de|con)|(?:quiero |necesito )?(?:cambiar|cambia|corregir|corrige|modificar)) (?:mi |el |la |las )?(direccion|telefono|celular|nombre|destinatario|observaciones|notas|forma de pago|metodo de pago|pago)(?: del pedido)?$/)?.[1];
+ return field?[({celular:'phone',telefono:'phone',direccion:'address',nombre:'name',destinatario:'name',observaciones:'observations',notas:'observations','forma de pago':'payment','metodo de pago':'payment',pago:'payment'})[field]]:[];
+}
+function cashSplitHint(raw){
+ const text=intentPhrase(raw);
+ if(/[?¿]/.test(raw)||/\b(?:no|o|quizas|aproximadamente)\b/.test(text))return null;
+ const match=text.match(/\b(?:pago|pagare|pagar)\s+(\$?\s*[\d., ]+(?:mil)?)(?: pesos)? en efectivo\s*(?:y|,)\s*(?:el|lo) (?:resto|restante|que falta) (?:por|en|con) (?:transferencia|nequi|daviplata|bancolombia)\b/);
+ return match?cashAmount(match[1],0):null;
+}
 function analyzeOrder(input,catalog,{pending=[]}={}) {
   // NFC preserves accented customer data while normalized match indices stay aligned.
   const source=String(input??'').normalize('NFC').slice(0,4000);
   const folded=normalize(source);
-  const hint=mixedHint(source);
+  const hint=mixedHint(source),cashHint=cashSplitHint(source),clear=correctionFields(source);
   const products=productParser(catalog);
   const parse={items:products,address,phone:telephone,payment:paymentMethod,name:recipient,delivery:deliveryType};
   const segments=[];
@@ -145,6 +157,12 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
   }
   segments.sort((a,b)=>a.index-b.index);
   const values={},invalid=new Set();
+  const editItems=!/[¿?]/.test(source)&&intentPhrase(source).match(/^(?:por favor )?(quita|quitar|elimina|eliminar|retira|retirar|mejor(?: deja)?)\s+(?:el |la |los |las )?(.+)$/);
+  const itemEdit=editItems&&products(editItems[2]);
+  const itemMode=itemEdit?(editItems[1].startsWith('mejor')?'set':'remove'):null;
+  const note=source.match(/^(?:observaciones|notas)(?: del pedido)?\s*:\s*([^\r\n]{1,500})$/i);
+  if(note)values.observations=note[1].trim();
+  if(!note&&pending.length===1&&pending[0]==='observations'&&source.trim()&&!/[¿?]/.test(source)&&!clear.length)values.observations=source.trim().slice(0,500);
   function add(key,value){
     if(!value){invalid.add(key);return;}
     if(key in values&&JSON.stringify(values[key])!==JSON.stringify(value))invalid.add(key);
@@ -194,7 +212,7 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     invalid.clear();
   }
   let prefix=clean(source.slice(0,segments[0]?.index??source.length)).replace(/\s+(?:y|para)\s*$/i,'');
-  if(hint!==null){const at=normalize(prefix).search(/\b(?:(?:voy a |quiero )?pagar|pago|pagare|transfiero|transferire|transferir)\s+\$?\s*\d/);if(at>=0)prefix=clean(prefix.slice(0,at));add('payment','mixed');}
+  if(hint!==null||cashHint!==null){const at=normalize(prefix).search(/\b(?:(?:voy a |quiero )?pagar|pago|pagare|transfiero|transferire|transferir)\s+\$?\s*\d/);if(at>=0)prefix=clean(prefix.slice(0,at));add('payment','mixed');}
   for(const [i,segment] of segments.entries()){
     const content=clean(source.slice(segment.end,segments[i+1]?.index??source.length)).replace(/\s+y$/i,'').trim();
     add(segment.key,parse[segment.key](content));
@@ -228,9 +246,10 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
     const delivery=deliveryType(normalize(prefix)+' '+(segments.length?folded.slice(segments[0].index,segments[0].end):''));
     if(delivery&&(!segments.some(x=>x.key==='delivery')))add('delivery',delivery);
   }
+  if(itemEdit){values.items=itemEdit;invalid.delete('items');}
   for(const key of invalid)delete values[key];
   if(values.address&&!values.delivery&&!invalid.has('delivery'))values.delivery='delivery';
-  return {values, invalid:[...invalid], ...(hint!==null&&values.payment==='mixed'?{mixedHint:hint}:{}), addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
+  return {values, invalid:[...invalid], clear, itemMode, ...(cashHint!==null&&values.payment==='mixed'?{mixedCashHint:cashHint}:{}), ...(hint!==null&&values.payment==='mixed'?{mixedHint:hint}:{}), addItems:/^(?:agrega(?:r|me)?|anade|suma|adiciona)\b/.test(folded.trim())};
 }
 
 function cashAmount(text,total) {
