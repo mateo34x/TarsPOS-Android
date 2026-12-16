@@ -466,3 +466,25 @@ test('PET local-first routing, deduplication, outage and safe ambiguity',async()
   assert.equal(p.list('2026-12-15').appointments.length,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET interruption regression: greeting, natural restart and cancellation cannot get trapped in intake',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-interrupt-'));const sent=[],jid='573001234567@s.whatsapp.net';let calls=0,n=0,down=false,intent='DURATION';
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent,opening:'Con gusto.'}}};
+ try{
+  const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),intelligence:ai,sendMessage:async(_,j,text)=>sent.push(text)});
+  p.admin({action:'settings',settings:{...defaults,enabled:true}});
+  const msg=body=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{conversation:body}},{},body);
+  const draft=()=>JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid];
+  await msg('AGENDAR');await msg('1');assert.equal(draft().stage,'intake');
+  const prior=draft();
+  await msg('Hola buenas tardes');assert.match(sent.at(-1),/Hola.*solicitud de cita en curso/);assert.deepEqual(draft(),prior);
+  await msg('Quisiera saber si puedo dejar al peludo y luego volver');assert.equal(calls,1);assert.match(sent.at(-1),/1 y 2 horas/);assert.deepEqual(draft(),prior);
+  intent='CANCEL';await msg('Quisiera anular todo lo que comenzamos');assert.equal(calls,2);assert.match(sent.at(-1),/SALIR/);assert.deepEqual(draft(),prior);
+  down=true;await msg('Necesito ayuda con el proceso');assert.equal(calls,3);assert.match(sent.at(-1),/aclarar|Qué necesitas hacer/);assert.deepEqual(draft(),prior);
+  await msg('Quiero agendar nuevamente desde cero por favor');assert.equal(draft().stage,'count');assert.match(sent.at(-1),/cuántas mascotas/);
+  await msg('2');assert.equal(draft().stage,'intake');
+  await msg('Quiero cancelar la reserva');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
+  await msg('AGENDAR');await msg('1');await msg('Cancelar');assert.equal(draft(),undefined);
+  assert.equal(p.list('2026-12-17').appointments.length,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
