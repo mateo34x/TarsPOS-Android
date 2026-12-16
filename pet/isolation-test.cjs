@@ -36,7 +36,7 @@ test('Pet and POS use distinct API keys and TEST/REAL agendas; POS routes unavai
 });
 
 test('PET 0.0.20 setup guides: all commands pin one management runtime; shell syntax and fresh module layout',()=>{
- const repo=path.resolve(__dirname,'..'),pin='44e13d59ec3510ec4f7125aba54ed14548294887',branch='pet-management-v008';
+ const repo=path.resolve(__dirname,'..'),pin='e3862ff435439d60f97b0f3607296b7388fd55c2',branch='pet-management-v008';
  const read=p=>fs.readFileSync(path.join(repo,p),'utf8');
  const {execFileSync}=require('node:child_process');
  const names=['Copiar instalación nueva','Copiar actualización','Copiar preparación USB','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'];
