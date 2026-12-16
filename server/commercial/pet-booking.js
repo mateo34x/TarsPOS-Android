@@ -39,7 +39,9 @@ function parseBooking(raw,today,assisted=false){
  const v=scheduleText(raw);
  if((!assisted&&!/\b(?:agendar|agenda|reservar|reserva|solicitar|sacar|programar|cita|turno|cupos?|peluquear|motilar|banar)\b/.test(v))||/\b(?:cancelar|reagendar|reprogramar|cambiar|anular|mis citas|mi cita|no quiero|no necesito|no puedo)\b/.test(v))return null;
  const c=v.match(/\b(\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\s+(?:perrit[oa]s?|perr[oa]s?|peludit[oa]s?|mascotas?|gatit[oa]s?|gat[oa]s?|animales?)\b/);
- const explicit=c?number(c[1]):null;
+ const breed=v.match(/\b(\d{1,2}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(?:cocker(?: spaniel)?s?|schnauzers?|poodles?|caniches?|labradores?|golden(?: retriever)?s?|bulldogs?|beagles?|yorkshires?|chihuahuas?|mestiz[oa]s?|shih tzus?|huskys?|pugs?|pomeranias?|border collies?)\b/);
+ const singular=/\b(?:mi|un|una) (?:perrit[oa]|perr[oa]|gatit[oa]|gat[oa]|peludit[oa]|mascota)\b/.test(v)&&!/\b(?:mascotas|perritos|perros|gatos|otro|otra|ambos|cada)\b/.test(v);
+ const explicit=c?number(c[1]):breed?number(breed[1]):singular?1:null;
  const hs=times(v);
  const date=datePhrase(v,today);
  const count=explicit??(hs.length>1?hs.length:null);
