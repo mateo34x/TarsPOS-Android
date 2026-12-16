@@ -6,6 +6,9 @@ on:
       - 'ios/**'
       - '.github/workflows/ios.yml'
       - 'server/**'
+      - 'pet/**'
+      - 'app/src/main/assets/remote-wifi-setup.sh'
+      - 'app/src/main/java/com/tars/pos/InstallGuidePage.java'
   workflow_dispatch:
 permissions:
   contents: read
