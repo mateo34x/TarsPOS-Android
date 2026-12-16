@@ -10,14 +10,32 @@ final class IntelligenceSettingsPage extends InstallerPage{
   LinearLayout c=activity.vertical();c.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));c.setBackground(activity.bg(activity.PANEL,20));content.addView(c);
   c.addView(activity.text("TARS Intelligence",23,activity.INK,true));
   boolean configured=v.optBoolean("configured"),enabled=v.optBoolean("enabled");
-  c.addView(activity.text(enabled?"IA activa · reglas primero":configured?"IA desactivada":"Pendiente de configurar en Termux",15,activity.PALE,true));
+  c.addView(activity.text(enabled?"IA activa · reglas primero":configured?"IA desactivada":"Pendiente de configurar",15,activity.PALE,true));
   c.addView(activity.text("Solo interpreta consultas no reconocidas. No confirma pagos, ventas ni citas.",13,activity.MUTED,false));
+  ServerEndpoint ep=ServerEndpoint.parse(session.host,session.pin);boolean secure=ep!=null&&ep.encrypted();
+  if(!session.test&&secure)activity.button(c,configured?"Cambiar credenciales / verificar":"Configurar Cloudflare",this::configure);
+  else c.addView(activity.text("Conecta mediante HTTPS privado y usa modo real para configurar credenciales.",13,activity.MUTED,false));
   if(configured&&!session.test)activity.button(c,enabled?"Desactivar IA":"Activar IA",()->call("intelligence-status",activity.obj("enabled",!enabled),next->{if(next!=null)render(next);}));
   LinearLayout budget=activity.vertical();budget.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));budget.setBackground(activity.bg(activity.PANEL,20));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=activity.dp(12);content.addView(budget,p);
   budget.addView(activity.text("Presupuesto diario local",17,activity.INK,true));
   budget.addView(activity.text(v.optInt("used")+" / "+v.optInt("limit")+" consultas",30,activity.PALE,true));
   ProgressBar bar=new ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,v.optInt("limit")));bar.setProgress(v.optInt("used"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(activity.PALE));budget.addView(bar);
   budget.addView(activity.text("Compartido entre PET y POS en este Android. Reinicio 19:00 en Colombia. No representa el saldo oficial de Cloudflare.",13,activity.MUTED,false));
+  JSONObject m=v.optJSONObject("metrics");if(m!=null){budget.addView(activity.text("Tokens del negocio · hoy UTC",17,activity.INK,true));budget.addView(activity.text(m.optLong("total")+" tokens medidos",26,activity.PALE,true));budget.addView(activity.text("Entrada: "+m.optLong("input")+" · Salida: "+m.optLong("output")+" · Sin medición: "+m.optInt("unmeasured"),13,activity.MUTED,false));if(m.optInt("unassigned")>0)budget.addView(activity.text("Hay consultas anteriores sin datos de tokens.",13,activity.MUTED,false));}
   if(session.test)budget.addView(activity.text("En pruebas la IA no realiza consultas.",13,activity.MUTED,false));
+ }
+ private void configure(){
+  ServerEndpoint ep=ServerEndpoint.parse(session.host,session.pin);if(session.test||ep==null||!ep.encrypted())return;
+  LinearLayout fields=activity.vertical();fields.setPadding(activity.dp(20),activity.dp(12),activity.dp(20),activity.dp(12));
+  EditText account=new EditText(activity);account.setSingleLine(true);account.setHint("Cloudflare Account ID");fields.addView(account);
+  EditText token=new EditText(activity);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("API Token Workers AI");fields.addView(token);
+  CheckBox free=new CheckBox(activity);free.setText("Confirmo Workers Free sin facturación de IA");fields.addView(free);
+  CheckBox privacy=new CheckBox(activity);privacy.setText("Autorizo enviar consultas filtradas a Cloudflare");fields.addView(privacy);
+  fields.addView(activity.text("La clave queda solo en el servidor. Central recibe métricas. Una consulta de prueba se contabiliza.",13,activity.MUTED,false));
+  androidx.appcompat.app.AlertDialog d=new com.google.android.material.dialog.MaterialAlertDialogBuilder(activity).setTitle("Activar Intelligence").setView(fields).setNegativeButton("Cancelar",null).setPositiveButton("Guardar y probar",null).create();
+  d.setOnDismissListener(w->token.setText(""));d.show();if(d.getWindow()!=null)d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+  d.getButton(-1).setOnClickListener(w->{String a=account.getText().toString().trim(),t=token.getText().toString().trim();if(!a.matches("[a-fA-F0-9]{32}")||t.length()<20||!free.isChecked()||!privacy.isChecked()){token.setError("Revisa datos y confirmaciones");return;}
+   d.getButton(-1).setEnabled(false);boolean started=call("intelligence-status",activity.obj("action","configure","account",a,"token",t,"freePlanConfirmed",true,"privacyAccepted",true),v->{if(v!=null){d.dismiss();render(v);}else d.getButton(-1).setEnabled(true);});if(!started)d.getButton(-1).setEnabled(true);
+  });
  }
 }
