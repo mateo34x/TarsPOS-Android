@@ -45,6 +45,7 @@ final class PetAgendaPage extends InstallerPage {
             link.setOnClickListener(v->{if(name.equals("Inbox")){PetInboxPage page=new PetInboxPage(activity);page.show();page.load();}else{PetManagementPage page=new PetManagementPage(activity,name.equals("Caja"));page.show();page.load();}});
         }
         body.addView(management);
+        add(body,PetUI.action(activity,"Información del bot","more",false,()->{PetBotInfoPage p=new PetBotInfoPage(activity);p.show();p.load();}),4,0);
         LinearLayout calendar=activity.vertical();calendar.setPadding(d(10),d(8),d(10),d(10));calendar.setBackground(outline(CARD,EDGE,18));
         add(body,calendar,12,12);
         LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);
@@ -180,7 +181,7 @@ final class PetAgendaPage extends InstallerPage {
         String state=a.optString("status");
         if("review".equals(state))actionButton(card,"Valorar y cotizar",true,false,()->quote(a));
         JSONObject proposal=a.optJSONObject("rebookProposal");if(proposal!=null)add(card,label("Esperando respuesta del cliente · "+proposal.optString("date")+" "+proposal.optString("hour")+"\n"+proposal.optString("reason"),13,LAVENDER,false),4,8);
-        if("confirmed".equals(state))actionButton(tools,"Reagendar",false,false,()->rebook(a));
+        if("confirmed".equals(state)&&a.optString("groupId").isEmpty())actionButton(tools,"Reagendar",false,false,()->rebook(a));
         if("confirmed".equals(state)||"in_service".equals(state))actionButton(card,"Ajustar precio final",false,false,()->finalPrice(a));
         if("confirmed".equals(state))actionButton(card,"Iniciar servicio",true,false,()->confirmState(a,"in_service"));
         if("in_service".equals(state))actionButton(card,"Marcar lista para recoger",true,false,()->confirmState(a,"completed"));
