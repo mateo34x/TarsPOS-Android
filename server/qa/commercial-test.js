@@ -1179,3 +1179,24 @@ require('node:test').test('Logo térmico: valida dimensiones, raster y marca deb
  const {receipt}=require('../commercial/commercial');const ticket=receipt({id:'1',source:'pos',items:[],createdAt:Date.now(),payment:'cash',cash:0},false,false,{name:'Mi negocio',logo:'configured',logoRaster});
  assert.ok(ticket.indexOf(bytes)>=0);assert.ok(ticket.indexOf(Buffer.from('Mi negocio'))>ticket.indexOf(bytes));
 });
+
+test('natural compound order and mixed split: local parsing, customer review, no premature bank approval',async t=>{
+ const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
+ await req('action',{action:'enabled',value:true});
+ await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
+ let id=f.read().active[customer],d=f.get(id);
+ assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(d.payment,'mixed');assert.equal(d.mixedHint,30000);
+ for(const msg of ['recoger','Nombre: Cliente QA\nTeléfono: 3000000001'])await f.customerMessage(pos,customer,msg);
+ d=f.get(id);assert.equal(d.stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);assert.equal(f.prints(),0);
+ await f.customerMessage(pos,customer,'sí');d=f.get(id);assert.equal(d.stage,'proof');assert.equal(d.transferAmount,30000);assert.equal(f.prints(),0);
+});
+test('AI extraction enters normal draft, exactly one call and no sale without confirmation',async t=>{
+ const f=fixture(t);let calls=0;
+ const pos=f.make({intelligence:{extractOrder:async()=>{calls++;return [{i:0,q:2},{i:2,q:1}]},classify:async()=>{throw Error('unexpected second query')}}});
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{conversation:'hola'},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'hola');
+ // Enable through the same application API used by real clients.
+ const token=access.issue(f.root,'qa'),server=start({commercial:pos,getSocket:()=>f.socket,root:f.root,port:0});t.after(()=>new Promise(resolve=>server.close(resolve)));await once(server,'listening');
+ await fetch('http://127.0.0.1:'+server.address().port+'/api/action?mode=real',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'enabled',value:true})});
+ await f.customerMessage(pos,customer,'Me antoja que me preparen dos personales acompañados de uno grande');
+ const d=f.get(f.read().active[customer]);assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(calls,1);assert.equal(f.prints(),0);
+});
