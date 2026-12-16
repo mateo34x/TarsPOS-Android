@@ -8,7 +8,7 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection}=require('./order-interpreter');
-const {createIntelligence,conversationSocket,mediaKind,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,mediaKind}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
@@ -995,18 +995,9 @@ if(!own&&drafts.length>1&&!drafts.every(o=>o.id===active?.id)){
 const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sameCustomer(draftStore.get(humanChats()[k].order),chat,null):matches.some(o=>o.id===humanChats()[k].order));
 let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
 let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;let turnPlan=null;
-if(!admin&&!own&&intelligence.enabled?.()&&!humanIntent(phrase(body))){
-  const kind=mediaKind(msgContent(m)||{});
-  turnPlan=await intelligence.planTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind});
-  if(!turnPlan){
-    if(kind!=='text'&&active&&['proof','location'].includes(active.stage)){
-      // Record already-arriving evidence locally even when the provider is down.
-      turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; procesaremos este dato con el sistema de pedidos.'};
-    }else{await s.sendMessage(chat,{text:UNAVAILABLE+' Escribe «Hablar con alguien» si necesitas ayuda.'});return true;}
-  }
-  const compose=intelligence.composeReply&&['MENU','ORDER','STATUS','HUMAN','UNKNOWN','GREETING','THANKS','CONTINUE'].includes(turnPlan.intent)&&!turnPlan.opening.startsWith('El asistente inteligente no está disponible')?(type,choices)=>intelligence.composeReply('pos',turnPlan,active?.stage||'idle',type,choices,{scope:active?.chat||chat}):null;
-  s=conversationSocket(s,[chat,active?.chat],turnPlan,compose);
-}
+const router=createTurnRouter(intelligence,'pos',{scope:active?.chat||chat,stage:active?.stage||'idle',media:mediaKind(msgContent(m)||{}),test:own||admin||!!active?.test});
+async function askAI(){turnPlan=await router.ask(body);if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
+try{
 const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){if(!test){const draft=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));save();return draft;}let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
 const payPrompt=o=>(o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'')+summary(o)+'\n\n¿Cómo deseas pagar?\n1. Efectivo\n2. Transferencia\n3. Mixto';
@@ -1052,13 +1043,6 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 // AI can answer read-only questions mid-order without replacing supplied transaction data.
 const localIntent=conversationalIntent(body)||phrase(body);
 let p=localIntent;
-if(turnPlan&&active&&!own&&typeof body==='string'&&!/[\d\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(phrase(body)))&&!/^(?:si|no|confirmar|cancelar|modificar)\b/.test(phrase(body))){
- const parsed=analyzeOrder(body,PRODUCTS);
- if(!Object.keys(parsed.values).length&&!parsed.invalid.length){
-  if(turnPlan.intent==='MENU')p='menu';
-  else if(turnPlan.intent==='STATUS')p='estado de mi pedido';
- }
-}
 const confirmed=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0));
 const ongoing=confirmed.filter(o=>o.fulfillment!=='delivered');
 const latest=ongoing[0]||confirmed[0];
@@ -1085,6 +1069,22 @@ if(!own&&!service().open){
     if(latest&&(cancelIntent(p)||humanIntent(p)||changes)){await reply(service().message+'\n\nUn encargado revisará tu pedido registrado.');await changeHuman(s,latest,true,'customer',m.key,body);return true;}
     await reply(service().message);return true;
   }
+}
+// Intercept unresolved questions before a data-entry stage can mistake them
+// for a recipient name, address or other transaction data.
+if(!own&&active&&typeof body==='string'&&!/[\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(phrase(body)))&&
+ ![menuIntent,statusIntent,humanIntent,greeting,thanks,cancelIntent,changeOrderIntent,locationChangeIntent,newOrderIntent,additionalOrderIntent].some(fn=>fn(p))){
+ const parsed=analyzeOrder(body,PRODUCTS);
+ if(!Object.keys(parsed.values).length&&!parsed.invalid.length){
+  if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p))p='menu';
+  else{
+   const plan=await askAI();
+   if(plan?.intent==='MENU')p='menu';
+   else if(plan?.intent==='STATUS')p='estado de mi pedido';
+   else if(plan?.intent==='HUMAN')p='hablar con alguien';
+   else{router.clarify();await reply('¿Puedes aclararme qué quieres consultar? Tu pedido sigue abierto. '+stagePrompt(active));return true;}
+  }
+ }
 }
 if(!own&&draftStore.isDraft(active)){
  const editing=active.stage==='editing_details'||!!active.editReturn;
@@ -1166,14 +1166,14 @@ if(!active){
   const details=analyzeOrder(body,PRODUCTS);
   let attemptedAI=false;
   if(!own&&!details.values.items&&orderProjection(body,PRODUCTS)&&!Object.keys(msgContent(m)||{}).some(k=>/^(audio|image|video|document|location|contact|sticker)/.test(k))){
-    attemptedAI=true;const items=await intelligence.extractOrder(body,PRODUCTS,{test:false,scope:chat});
+    attemptedAI=true;const items=orderProjection(body,PRODUCTS)?.pairs;
     if(items){details.values.items=items;details.invalid=details.invalid.filter(k=>k!=='items');}
   }
   const supplied=Object.keys(details.values).some(k=>k==='items'||k==='delivery');
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
     if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     if(details.invalid.includes('items')){await reply(DYNAMIC?'Indica el nombre y la cantidad del producto.':'¿Qué tamaño de arroz deseas: personal, media o grande?');return true;}
-    if(!own&&!attemptedAI){const intent=turnPlan?.intent??await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
+    if(!own&&!attemptedAI){const intent=(await askAI())?.intent;
       if(intent==='MENU'){await draftFlow.sendMenu(s,chat);return true;}
       if(intent==='ORDER'){active=begin(false);trackDraft(active);save();await draftFlow.greet(s,active,{returning:!!ongoing.length});return true;}
       if(intent==='STATUS'){await reply(latest?'Tu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest):'Todavía no tienes un pedido registrado.');return true;}
@@ -1181,7 +1181,7 @@ if(!active){
     }
     if(turnPlan?.intent==='THANKS'){await reply('¡Con mucho gusto! 😊');return true;}
     if(turnPlan?.intent==='GREETING'){await reply('¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
-    await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
+    router.clarify();await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
   active=begin(false);
@@ -1246,7 +1246,7 @@ if(o.stage==='payment'){if(/^(?:3|mixto|pago mixto|efectivo y transferencia|tran
 if(o.stage==='mixed_amount'){const val=money(p);if(!Number.isSafeInteger(val)||val<=0||val>=total(o)){await reply('Indica un monto de transferencia mayor a cero y menor al total.');return true;}o.transferAmount=val;o.stage='proof';save();await reply('Transfiere '+cop(val)+' y paga '+cop(total(o)-val)+' en efectivo al recibir.\n'+transferInfo()+'\nEnvía el comprobante.');return true;}
 if(o.stage==='cash'){let amount=t.replace(/^(?:pago con|pagare con|voy a pagar con|te pago con|tengo|con)\s+/,'');let val=/^(?:exacto|justo|lo justo|valor exacto)$/.test(amount)?total(o):money(amount);if(val===null){const mil=amount.match(/^(\d{1,3})\s*mil(?: pesos)?$/);if(mil)val=Number(mil[1])*1000;}if(val==null||val<total(o)){await reply(`Escribe un valor de al menos ${cop(total(o))}, o exacto.`);return true;}o.cash=val;o.stage='confirm';save();await reply(summary(o)+`\nPagas con: ${cop(val)}\nCambio: ${cop(val-total(o))}\n¿Confirmas? Responde sí o no.`);return true;}
 if(o.stage==='confirm'){if(yes(p))await finalize(o);else if(t==='no'){o.stage='cancelled';delete db.active[o.chat];save();await reply('Pedido cancelado.');}else await reply('Responde sí para confirmar o no para cancelar.');return true;}
-if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await captureProof(s,o,m);await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}
+if(o.stage==='proof'){let c=msgContent(m);if(!c.imageMessage&&!(c.documentMessage?.mimetype==='application/pdf')){await reply('Envía una foto o archivo PDF del comprobante.');return true;}o.proof={id:m.key.id,receivedAt:Date.now()};o.stage='verify_transfer';save();await captureProof(s,o,m);await reply('Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');await proofNotice(s,o);return true;}return false;}finally{router.finish();}}
 // TARS_ANDROID_V002: all writes use the same serial chain as WhatsApp.
 const projectOrder=o=>({id:o.id,source:o.source||'whatsapp',hasPhoto:!!o.posPhoto,locationChangePending:locationChangePending(o)||orderChange.captureActive(o),hasProof:!!o.proof?.file,proofReceivedAt:o.stage==='verify_transfer'?(o.proof?.receivedAt||0):0,name:o.recipientName||o.name||'Cliente',phone:o.recipientPhone||'',stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||'',verified:!!o.verified,confirmedAt:o.confirmedAt||0,createdAt:o.createdAt||0,delivery:o.delivery||'',address:o.address||'',neighborhood:o.neighborhood||'',notes:o.notes||'',coords:o.coords||null,amountReceived:received(o,total(o)),...(o.payment==='mixed'?{...pendingSplit(o,total(o)),cashPending:o.source==='pos'||o.cashCollectedAt?0:pendingSplit(o,total(o)).cashAmount}:{}),deliveryFee:o.deliveryFee||0,cash:o.cash??null,courier:o.courier||'',printStatus:o.printStatus||'',test:!!o.test,items:(o.items||[]).map(i=>({name:PRODUCTS[i.i].name,qty:i.q,price:PRODUCTS[i.i].price,...(DYNAMIC?{index:i.i}:{})})),total:total(o),history:o.appHistory||[],stateRevision:o.stateRevision||0});
 function appPage(options){
@@ -1323,7 +1323,7 @@ function serial(operation) {
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText:menu,save,trackDraft,closeDraft,
  total,cop,quote:quoteDelivery,deliveryAvailable:type=>profile()[type]!==false,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,inboxLog,
- transferInfo,captureProof,assistOrder:(raw,scope)=>intelligence.extractOrder(raw,PRODUCTS,{scope})});
+ transferInfo,captureProof,assistOrder:async raw=>orderProjection(raw,PRODUCTS)?.pairs??null});
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}if(o.deliveryCapture?.quoteState==='calculating'){o.deliveryCapture.quoteState='unavailable';recoveredAlerts=true;}}
