@@ -62,3 +62,30 @@ test('PET 0.0.14 setup guides: all commands pin one management runtime; shell sy
   assert.equal(fresh.settings().enabled,false);
  }finally{fs.rmSync(stage,{recursive:true,force:true});}
 });
+
+test('PET API accepts two bounded photos on checkout and a final photo for an already-paid delivery',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'pet-delivery-api-'));let server;
+ try{
+  const key=access.issue(root,'pet');
+  const pet={test:createPet({dir:path.join(root,'test')}),real:createPet({dir:path.join(root,'real')})};
+  const commercial={appPage:()=>({schema:2})};
+  server=start({commercial,getSocket:()=>null,root,port:0,pet});
+  await new Promise(resolve=>server.once('listening',resolve));
+  const url='http://127.0.0.1:'+server.address().port+'/api/pet-agenda?mode=test';
+  const req=body=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const a=body=>pet.test.admin(body);
+  const ownerUid=a({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid;
+  const petUid=a({action:'savePet',ownerUid,name:'Luna',size:'Mediana'}).petUid;
+  const id=a({action:'recordService',petUid,requestId:'api-delivery-000001',service:'Baño',price:50000}).id;
+  const shiftId=a({action:'openCash',opening:0}).current.id;
+  const photo=n=>{const b=Buffer.alloc(n,1);b[0]=255;b[1]=216;b[2]=255;b[n-2]=255;b[n-1]=217;return b.toString('base64');};
+  const final=photo(180000),proof=photo(480000);
+  const checkout={action:'checkout',id,shiftId,cash:0,transfer:50000,transferConfirmed:true,proofRequired:true,proof,deliver:true,deliveryPhoto:final};
+  assert.equal((await req(checkout)).status,200);
+  assert.equal((await req(checkout)).status,200);
+  const legacy=a({action:'recordService',petUid,requestId:'api-delivery-000002',service:'Baño',price:10000}).id;
+  a({action:'checkout',id:legacy,cash:10000,transfer:0});
+  assert.equal((await req({action:'finishDelivery',id:legacy,deliveryPhoto:final})).status,200);
+  assert.equal((await req({action:'management',query:'x'.repeat(17000)})).status,413);
+ }finally{if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
+});
