@@ -5,6 +5,7 @@ import UIKit
 struct PetManagementView: View {
     @EnvironmentObject var pos: POS
     @Environment(\.dismiss) private var dismiss
+    @State private var showIncome = false
     let cashier: Bool
     init(cashier:Bool, initialService:JSON=[:]){self.cashier=cashier;let paid = !(initialService["payment"] as? JSON ?? [:]).isEmpty;_selectedService=State(initialValue:paid ? [:]:initialService);_paidDelivery=State(initialValue:paid ? initialService:[:])}
     @State private var data: JSON = [:]
@@ -97,6 +98,7 @@ struct PetManagementView: View {
                 PetProofCamera{raw in showCamera=false;if let raw{if capturingDelivery{deliveryPhoto=jpeg(raw,maxBytes:180000);if deliveryPhoto==nil{error="No se pudo preparar la foto final"}}else{captureProof(raw)}}}
             }
             .sheet(isPresented:$showProof){proofPreview}
+            .sheet(isPresented:$showIncome){NavigationStack{ScrollView{dailyIncome.padding(16)}.background(TarsTheme.bg.ignoresSafeArea()).navigationTitle("Ingresos y estadísticas").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showIncome=false}}}}}
     }
     private var managementTasks: some View {
         managementContent
@@ -149,19 +151,7 @@ struct PetManagementView: View {
     @ViewBuilder private var cashSections:some View {
         let current=data.obj("current")
         saleHero
-        dailyIncome
-        Panel{VStack(alignment:.leading,spacing:10){
-            Button{withAnimation(.easeInOut(duration:0.2)){shiftExpanded.toggle()}}label:{HStack{VStack(alignment:.leading,spacing:4){Label(current.isEmpty ? "Caja cerrada":"Caja abierta",systemImage:current.isEmpty ? "lock":"lock.open").font(.headline);if !current.isEmpty && !shiftExpanded{Text("Ventas del turno · "+cop(current.num("total"))).font(.caption).foregroundStyle(TarsTheme.muted)}};Spacer();Image(systemName:shiftExpanded ? "chevron.up":"chevron.down")}}.buttonStyle(.plain)
-            if current.isEmpty{Button("Abrir caja"){begin("openCash")}.buttonStyle(.borderedProminent)}
-            else if shiftExpanded{
-                LabeledContent("Ventas del turno",value:cop(current.num("total")))
-                LabeledContent("Base inicial",value:cop(current.num("opening")))
-                LabeledContent("Efectivo",value:cop(current.num("cash")))
-                LabeledContent("Transferencias",value:cop(current.num("transfer")))
-                LabeledContent("Efectivo esperado",value:cop(current.num("expectedCash")))
-                Button("Cerrar caja"){begin("closeCash",current)}.disabled(pendingSale)
-            }
-        }}
+        Button{showIncome=true}label:{Label("Ingresos y estadísticas",systemImage:"chart.bar")}
         if pendingSale{
             Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text(pos.recoveryError.isEmpty ? "Reintenta la solicitud original con el mismo servidor y modo para no duplicar ventas.":pos.recoveryError).font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy || !pos.canResumeSale)}}
         }else{
@@ -185,9 +175,22 @@ struct PetManagementView: View {
                 }.buttonStyle(.plain)}
             }
             Button("Vaciar selección"){cart=[:];selectedService=[:]}
+            HStack(spacing:7){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","wallet.pass","mixed")}.disabled(pendingSale)
             paymentPanel
             Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
         }
+        Panel{VStack(alignment:.leading,spacing:10){
+            Button{withAnimation(.easeInOut(duration:0.2)){shiftExpanded.toggle()}}label:{HStack{VStack(alignment:.leading,spacing:4){Label(current.isEmpty ? "Caja cerrada":"Caja abierta",systemImage:current.isEmpty ? "lock":"lock.open").font(.headline);if !current.isEmpty && !shiftExpanded{Text("Ventas del turno · "+cop(current.num("total"))).font(.caption).foregroundStyle(TarsTheme.muted)}};Spacer();Image(systemName:shiftExpanded ? "chevron.up":"chevron.down")}}.buttonStyle(.plain)
+            if current.isEmpty{Button("Abrir caja"){begin("openCash")}.buttonStyle(.borderedProminent)}
+            else if shiftExpanded{
+                LabeledContent("Ventas del turno",value:cop(current.num("total")))
+                LabeledContent("Base inicial",value:cop(current.num("opening")))
+                LabeledContent("Efectivo",value:cop(current.num("cash")))
+                LabeledContent("Transferencias",value:cop(current.num("transfer")))
+                LabeledContent("Efectivo esperado",value:cop(current.num("expectedCash")))
+                Button("Cerrar caja"){begin("closeCash",current)}.disabled(pendingSale)
+            }
+        }}
         Button{withAnimation(.easeInOut(duration:0.2)){movementsExpanded.toggle()}}label:{HStack{Text("Movimientos del turno").font(.headline);Spacer();Text(String(current.num("count"))).foregroundStyle(TarsTheme.muted);Image(systemName:movementsExpanded ? "chevron.up":"chevron.down")}}.buttonStyle(.plain)
         if movementsExpanded{ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
             let a=entry.element
@@ -204,7 +207,7 @@ struct PetManagementView: View {
         VStack(alignment:.leading,spacing:10){
             Text("Total de la venta").font(.subheadline.weight(.semibold)).foregroundStyle(TarsTheme.muted)
             HStack(alignment:.lastTextBaseline){Text(cop(total)).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1);Spacer(minLength:6);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption).foregroundStyle(TarsTheme.muted)}
-            HStack(spacing:7){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","wallet.pass","mixed")}.disabled(pendingSale)
+
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:22))
     }
     private var dailyIncome:some View{
