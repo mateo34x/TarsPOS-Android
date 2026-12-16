@@ -509,6 +509,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const plan=!classified?await aiPlan():null;
     const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[plan?.intent];
     if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);
+    if(plan?.intent==='CANCEL'||plan?.intent==='APPOINTMENTS')return handleInner(m,sock,'MIS CITAS',true);
+    if(plan?.intent==='RESTART')return handleInner(m,sock,'AGENDAR',true);
     if(plan?.intent==='THANKS'){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
     if(plan?.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
     router.clarify();
@@ -540,6 +542,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      if(queries[plan?.intent])return handleInner(m,sock,queries[plan.intent],true);
      if(plan?.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
      if(plan?.intent==='GREETING'||plan?.intent==='THANKS'){await send(sock,jid,'Tu solicitud sigue abierta. Puedes continuar, consultar algo o escribir SALIR para cerrarla.');return true;}
+     if(plan?.intent==='APPOINTMENTS')return handleInner(m,sock,'MIS CITAS',true);
+     if(plan?.intent==='CANCEL'){const rows=scheduled();await send(sock,jid,'Puedo ayudarte a cancelar. Para cerrar la solicitud incompleta escribe SALIR.'+(rows.length?' Para cancelar una cita registrada, elige su código:\n'+rows.map(a=>a.pet+' · '+a.date+' · CANCELAR '+a.id).join('\n'): ' No tienes citas registradas activas.'));return true;}
+     if(plan?.intent==='RESTART'){await send(sock,jid,'¿Deseas descartar la solicitud actual y empezar otra? Escribe REINICIAR para confirmarlo. Las citas registradas no se modificarán.');return true;}
      if(plan?.intent==='BOOK'){await send(sock,jid,'Tienes una solicitud de cita en curso. ¿Quieres continuar con ella o comenzar otra desde cero? Escribe REINICIAR para comenzar de nuevo.');return true;}
      router.clarify();await send(sock,jid,'No quiero confundir tu mensaje con los datos de tu cita. ¿Qué necesitas hacer: continuar la solicitud, consultar algo, reiniciar o cancelarla? Escribe ENCARGADO si prefieres atención personalizada.');return true;
     }
