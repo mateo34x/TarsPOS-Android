@@ -220,6 +220,7 @@ const skipped=()=>printerMode()==='off'?'disabled':'manual';
 const printLabel=o=>({sent:'Recibo enviado.',disabled:'Impresión desactivada.',manual:'Impresión manual pendiente.',uncertain:'Impresión no confirmada; revisa antes de repetir.'}[o.printStatus]||'Impresión pendiente.');
 const currentPrint=new WeakMap();
 let automaticPrints=Promise.resolve();
+function recordPrint(o,state,reason){const history=o.printHistory??=[];history.push({at:Date.now(),state,reason,revision:o.stateRevision||0});if(history.length>100)history.splice(0,history.length-100);}
 async function printOrder(o,corrected=false){
   if(DYNAMIC&&o.test&&print===printer){o.printStatus='simulated';save();return;}
  if(!autoPrint()){
@@ -227,9 +228,9 @@ async function printOrder(o,corrected=false){
   o.printStatus=skipped();save();return;
  }
  const ticket=receipt(o,false,corrected,profile());
- o.printStatus='sending';save();
+ o.printStatus='sending';recordPrint(o,'sending',corrected?'correction':'order');save();
  async function transfer(){try{await print(ticket,{kind:corrected?'correction':'order',id:String(o.id)});return 'sent';}catch{return 'uncertain';}}
- if(!backgroundPrinting){o.printStatus=await transfer();save();return;}
+ if(!backgroundPrinting){o.printStatus=await transfer();recordPrint(o,o.printStatus,corrected?'correction':'order');save();return;}
  const job=Symbol('print');
  currentPrint.set(o,job);
  automaticPrints=automaticPrints.then(async()=>{
@@ -237,7 +238,7 @@ async function printOrder(o,corrected=false){
   const result=autoPrint()?await transfer():skipped();
   await serial(()=>{
    if(currentPrint.get(o)!==job||o.printStatus!=='sending')return;
-   currentPrint.delete(o);o.printStatus=result;save();
+   currentPrint.delete(o);o.printStatus=result;recordPrint(o,result,corrected?'correction':'order');save();
   });
  }).catch(()=>{});
 }
