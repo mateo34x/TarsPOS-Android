@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
+const intelligence=require('./intelligence').createIntelligence();
 const DAY=86400000,MIN=60000,ZONE='America/Bogota';
 const defaults={enabled:false,open:'09:00',close:'18:00',weekdays:[1,2,3,4,5,6],step:30,lead:30,horizon:30,reminder:'09:00',services:[{name:'Baño',minutes:60},{name:'Baño y corte',minutes:90},{name:'Corte de uñas',minutes:30}]};
 const timeRE=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -150,6 +151,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    const a={id,manualRequest:body.requestId,source:'manual',ownerUid:o.uid,petUid:p.uid,jid:o.jid||'',owner:o.name,phone:o.phone,pet:p.name,breed:p.breed,size:p.size,species:p.species||'unknown',service:svc.name,minutes:svc.minutes,date:body.date,start,end:start+svc.minutes*MIN,price:body.price,estimatedPrice:body.price,priceFinal:false,status:'confirmed',observations:clean(body.observations,500),created:now(),updated:now()};
    write(()=>{db.appointments[id]=a;});return {message:'Cita de mostrador confirmada',appointment:publicRow(a)};
   }
+  if(body.action==='intelligenceStatus')return intelligence.status();
   if(body.action==='botInfo')return structuredClone(db.botInfo);
   if(body.action==='setBotInfo'){
    const v=body.info;if(!v||typeof v!=='object'||!Array.isArray(v.ranges)||v.ranges.length>100||![v.address,v.maps,v.bath,v.products].every(x=>typeof x==='string'&&x.length<=2000))throw Error('Información del bot inválida');
@@ -306,13 +308,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(near.length)return 'Tenemos cupos en los próximos tres días:\n'+near.join('\n')+'\n'+prompt.date;
   return later.length?'No tenemos cupos hoy, mañana ni pasado mañana. Las siguientes fechas disponibles son:\n'+later.join('\n')+'\nElige una fecha.':'No encontramos cupos dentro del calendario disponible. Comunícate con la peluquería para revisar alternativas.';
  }
- async function handleInner(m,sock,body){
+ async function handleInner(m,sock,body,classified=false){
   const jid=m.key?.remoteJid;if(m.key?.fromMe||!jidRE.test(jid||''))return false;
   expire();
   const text=clean(body,500),upper=text.toUpperCase(),natural=manage.norm(text),mid=m.key.id?jid+'|'+m.key.id:'';
-  if(mid&&db.seen[mid])return true;
+  if(!classified&&mid&&db.seen[mid])return true;
   // Mark before sending: duplicate delivery cannot create duplicate appointments.
-  write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
+  if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual)return true;
   const media=m.message?.ephemeralMessage?.message||m.message||{};
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
@@ -416,7 +418,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }else if(upper==='AGENDAR'||!draft(jid)){
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
     write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
-   }else {await handoff(sock,jid,'Mensaje no reconocido');return true;}
+   }else {
+    if(!classified&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
+    await handoff(sock,jid,'Mensaje no reconocido');return true;}
   }else{
    const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
    function startMember(){
