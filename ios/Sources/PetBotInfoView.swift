@@ -13,6 +13,7 @@ struct PetBotInfoView:View {
     @State private var notice=""
     var body:some View{
         NavigationStack{ScrollView{VStack(alignment:.leading,spacing:14){
+            NavigationLink{IntelligenceSettingsView()}label:{Panel{HStack{Label("TARS Intelligence",systemImage:"brain.head.profile").font(.headline);Spacer();Image(systemName:"chevron.right")}}}.buttonStyle(.plain)
             Panel{VStack(alignment:.leading,spacing:10){Label("Ubicación",systemImage:"mappin.and.ellipse").font(.headline);TextField("Dirección del negocio",text:$address,axis:.vertical);TextField("Enlace de Google Maps",text:$maps).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()}}
             Panel{VStack(alignment:.leading,spacing:8){Label("¿Qué incluye el baño?",systemImage:"drop").font(.headline);TextEditor(text:$bath).frame(minHeight:100).scrollContentBackground(.hidden)}}
             Panel{VStack(alignment:.leading,spacing:8){Label("Productos que utilizamos",systemImage:"shippingbox").font(.headline);TextEditor(text:$products).frame(minHeight:100).scrollContentBackground(.hidden)}}
