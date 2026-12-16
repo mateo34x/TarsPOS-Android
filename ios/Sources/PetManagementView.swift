@@ -6,7 +6,7 @@ struct PetManagementView: View {
     @EnvironmentObject var pos: POS
     @Environment(\.dismiss) private var dismiss
     let cashier: Bool
-    init(cashier:Bool, initialService:JSON=[:]){self.cashier=cashier;_selectedService=State(initialValue:initialService)}
+    init(cashier:Bool, initialService:JSON=[:]){self.cashier=cashier;let paid = !(initialService["payment"] as? JSON ?? [:]).isEmpty;_selectedService=State(initialValue:paid ? [:]:initialService);_paidDelivery=State(initialValue:paid ? initialService:[:])}
     @State private var data: JSON = [:]
     @State private var query = ""
     @State private var error = ""
@@ -42,6 +42,9 @@ struct PetManagementView: View {
     @State private var deliveryPhoto:Data?
     @State private var paidDelivery:JSON=[:]
     @State private var species="unknown"
+    @State private var clientPhotos:[String:UIImage]=[:]
+    @State private var reminderPet:JSON=[:]
+    @State private var showReminder=false
     @State private var manualDate=Date()
     @State private var manualSlots:[String]=[]
     @State private var manualHour=""
@@ -74,6 +77,7 @@ struct PetManagementView: View {
     }
     private var managementPresentation: some View {
         managementSheets
+            .confirmationDialog("Recordar nueva cita a "+reminderPet.str("name"),isPresented:$showReminder){Button("Enviar por WhatsApp"){Task{await sendReminder()}};Button("Cancelar",role:.cancel){}}message:{Text("Se recomienda agendar un nuevo servicio. Se enviará solo si corresponde según su última visita.")}
             .confirmationDialog("Registrar "+cop(total),isPresented:$showPay){
                 Button("Confirmar"){createSale()}
                 Button("Cancelar",role:.cancel){}
@@ -96,7 +100,7 @@ struct PetManagementView: View {
                 ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
                 ToolbarItem(placement:.primaryAction){Button("Actualizar"){Task{await load()}}.disabled(busy)}
             }
-            .task(id:connectionScope){await pollManagement()}
+            .task(id:connectionScope){clientPhotos.removeAll();await pollManagement()}
             .task(id:pickedProof){await importProof()}
             .onChange(of:total){_ in bankVerified=false;proof=nil;pickedProof=nil}
             .onChange(of:selectedService.str("id")){_ in deliveryPhoto=nil;paidDelivery=[:]}
@@ -104,7 +108,7 @@ struct PetManagementView: View {
     }
     @ViewBuilder private var managementContent: some View {
         if cashier{cashContent}
-        else{List{if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}}
+        else{ScrollView{VStack(alignment:.leading,spacing:12){if !error.isEmpty{Text(error).foregroundStyle(.orange)};if busy{ProgressView()};clientSections}.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())}
     }
     private var cashContent: some View {
         ScrollView {
@@ -277,30 +281,44 @@ struct PetManagementView: View {
         NavigationStack{List{Button("Añadir producto"){showProducts=false;begin("saveProduct")};ForEach(Array(products.enumerated()),id:\.offset){entry in let p=entry.element;Button{showProducts=false;begin("saveProduct",p)}label:{VStack(alignment:.leading){Text(p.str("name"));Text(cop(p.num("price"))+" · Stock "+String(p.num("stock"))).font(.caption)}}}}.navigationTitle("Productos").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showProducts=false}}}}
     }
     @ViewBuilder private var clientSections:some View {
-        Section {
+        Panel{VStack(alignment:.leading,spacing:8){
             TextField("Nombre, teléfono o mascota",text:$query)
-            Button("Buscar"){Task{await load()}}
-            Button("Nuevo cliente"){begin("saveOwner")}
-            Text("Clientes encontrados: \(data.num("ownerCount"))").font(.caption)
-        }
+            HStack{Button("Buscar"){Task{await load()}};Spacer();Button("Nuevo cliente"){begin("saveOwner")}}
+            Text("Clientes encontrados: \(data.num("ownerCount"))").font(.caption).foregroundStyle(TarsTheme.muted)
+        }}
         ForEach(Array(data.rows("owners").enumerated()),id:\.offset){row in
             let o=row.element
-            Section(o.str("name")+" · "+o.str("phone")){
-                Button("Editar cliente"){begin("saveOwner",o)}
-                Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")}
-                ForEach(Array(o.rows("pets").enumerated()),id:\.offset){item in
-                    let p=item.element
-                    VStack(alignment:.leading,spacing:6){
-                        Text(p.str("name")+" · "+p.str("breed")).font(.headline)
-                        Text("Última visita: "+date(p.num("lastVisit"))).font(.caption)
-                        Button("Ver historial"){Task{await getHistory(p)}}
-                        Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)}
-                        Button("Agendar cita manual"){begin("manualAppointment",p)}
-                        Button("Registrar servicio realizado"){begin("recordService",p)}
-                    }.buttonStyle(.borderless)
-                }
+            HStack{Text(o.str("name")).font(.headline);Spacer();Menu{Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")}}label:{Image(systemName:"ellipsis.circle").font(.title2)}}
+            ForEach(Array(o.rows("pets").enumerated()),id:\.offset){item in
+                clientCard(o,item.element)
             }
         }
+    }
+    private func relativeVisit(_ at:Int)->String{
+        guard at>0 else{return "Sin servicio registrado"}
+        let d=max(0,Int((Date().timeIntervalSince1970-Double(at)/1000)/86400))
+        return d==0 ? "Hoy":d<30 ? "Hace \(d) "+(d==1 ? "día":"días"):"Hace \(d/30) "+(d/30==1 ? "mes":"meses")
+    }
+    private func clientCard(_ o:JSON,_ p:JSON)->some View{
+        let digest=p.str("finalPhotoDigest"),due=p.num("lastVisit")>0 && Date().timeIntervalSince1970-Double(p.num("lastVisit"))/1000 >= Double(max(7,p.num("intervalDays")==0 ? 30:p.num("intervalDays")))*86400
+        return Panel{VStack(alignment:.leading,spacing:12){
+            HStack(alignment:.center,spacing:12){
+                ZStack{RoundedRectangle(cornerRadius:16).fill(TarsTheme.accent.opacity(0.13));if let photo=clientPhotos[digest]{Image(uiImage:photo).resizable().scaledToFill()}else{Image(systemName:"pawprint.fill").font(.largeTitle).foregroundStyle(TarsTheme.accent)}}.frame(width:98,height:112).clipShape(RoundedRectangle(cornerRadius:16))
+                VStack(alignment:.leading,spacing:6){Text(p.str("name")).font(.title2.bold());Text(p.str("breed")).font(.subheadline).foregroundStyle(TarsTheme.muted);Text(o.str("name")).font(.subheadline);Text(relativeVisit(p.num("lastVisit"))).font(.caption.weight(.semibold)).foregroundStyle(due ? .orange:TarsTheme.mint)}
+                Spacer(minLength:0)
+            }
+            HStack{Button{Task{await getHistory(p)}}label:{Label("Historial",systemImage:"clock")};Spacer();Menu{Button("Agendar cita manual"){begin("manualAppointment",p)};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Label("Acciones",systemImage:"ellipsis.circle")}}.font(.subheadline)
+            Button{begin("manualAppointment",p)}label:{Label("Agendar cita",systemImage:"calendar.badge.plus")}.buttonStyle(.bordered)
+            if due{Button{reminderPet=p;showReminder=true}label:{Label("Recordar por WhatsApp",systemImage:"paperplane")}.buttonStyle(.bordered)}
+        }}.task(id:connectionScope+digest){if !digest.isEmpty && clientPhotos[digest]==nil{await fetchClientPhoto(p,digest)}}
+    }
+    private func fetchClientPhoto(_ p:JSON,_ digest:String)async{
+        let context=connectionScope
+        do{let value=try await pos.request("pet-agenda",["action":"petFinalPhoto","petUid":p.str("uid")]);guard !Task.isCancelled,context==connectionScope,let bytes=Data(base64Encoded:value.str("image")),let image=UIImage(data:bytes) else{return};if clientPhotos.count>32{clientPhotos.removeAll()};clientPhotos[digest]=image}catch{}
+    }
+    private func sendReminder()async{
+        guard !busy else{return};busy=true
+        do{let r=try await pos.request("pet-agenda",["action":"returnReminder","petUid":reminderPet.str("uid"),"requestId":UUID().uuidString]);error=r.str("message")}catch{self.error=error.localizedDescription};busy=false
     }
     private func begin(_ action:String,_ row:JSON=[:]){
         edit=action;target=row;name=row.str("name");phone=row.str("phone");breed=row.str("breed");size=row.str("size");notes=row.str("notes");allergies=row.str("allergies")
