@@ -2,7 +2,9 @@ import UIKit
 import SwiftUI
 import Security
 
-struct Health: Codable { let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
+struct AIUsage:Codable{let date:String;let attempts:Int;let measured:Int;let input:Int;let output:Int;let total:Int;let unmeasured:Int;let failed:Int;let unassigned:Int}
+struct AIHealth:Codable{let configured:Bool;let enabled:Bool;let verified:Bool;let model:String;let used:Int;let limit:Int;let metrics:AIUsage}
+struct Health: Codable { let intelligence:AIHealth?; let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
 struct RemoteDiagnostic: Codable { let stage:String; let kind:String; let status:Int?; let codes:[Int]; let message:String; let at:Double }
 struct CleanupStatus: Codable { let done:[String]; let state:String; let message:String? }
 struct RemoteSetup: Codable {
@@ -237,6 +239,7 @@ struct PrimaryButton:ButtonStyle{
  @StateObject var model=Model()
  var body:some Scene {WindowGroup{Root().environmentObject(model).preferredColorScheme(.dark).tint(Brand.accent)}}
 }
+private func utcUsageDay()->String{let f=DateFormatter();f.timeZone=TimeZone(secondsFromGMT:0);f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat="yyyy-MM-dd";return f.string(from:Date())}
 struct Root:View {
  @EnvironmentObject var m:Model
  @State private var host=""
@@ -298,6 +301,15 @@ struct Root:View {
        ProgressView(value:min(1,Double(estimate)/100000)).tint(Brand.accent)
        Text("Solo agentes; las pausas consultan control cada 5 min. No incluye otras solicitudes.").font(.caption).foregroundStyle(.secondary)
       }
+      Panel{
+       Label("TARS Intelligence",systemImage:"brain.head.profile").font(.headline)
+       let current=m.businesses.filter{!$0.revoked && !$0.isPaused && $0.online && $0.health?.intelligence?.metrics.date==utcUsageDay()}
+       let tokenTotal=current.reduce(0){$0+($1.health?.intelligence?.metrics.total ?? 0)}
+       let calls=current.reduce(0){$0+($1.health?.intelligence?.metrics.attempts ?? 0)}
+       HStack(alignment:.top,spacing:10){metric("Tokens medidos",tokenTotal,Brand.accent);metric("Consultas IA",calls,.white);metric("Reportando",current.count,.green)}
+       Text("Hoy UTC · solo negocios en línea con datos del día. Los intentos sin métricas no cuentan como tokens medidos.").font(.caption).foregroundStyle(.secondary)
+       if !m.snapshotFresh{Text("Últimos datos guardados").font(.caption).foregroundStyle(.orange)}
+      }
       HStack{Text("Negocios").font(.title2.bold());Spacer();Button{Task{await m.refresh()}}label:{Image(systemName:"arrow.clockwise")}.accessibilityLabel("Actualizar")}
       Picker("Producto",selection:$productFilter){Text("Todos").tag("all");ForEach(m.availableProducts,id:\.self){p in Text(p.uppercased()).tag(p)}}.pickerStyle(.segmented)
       Toggle("Mostrar negocios revocados",isOn:$showRevoked).font(.subheadline)
@@ -312,6 +324,11 @@ struct Root:View {
           Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
          }
         }.buttonStyle(.plain)
+        if let ai=b.health?.intelligence{
+         Divider()
+         HStack{Label(ai.enabled ? "IA activa":"IA inactiva",systemImage:"brain.head.profile").foregroundStyle(ai.enabled ? .green:.secondary);Spacer();Text(ai.metrics.date==utcUsageDay() ? ai.metrics.total.formatted()+" tokens":"Datos de otro día").fontWeight(.semibold).monospacedDigit()}.font(.caption)
+         Text("\(ai.metrics.attempts) consultas · \(ai.metrics.unmeasured) sin medición"+(!m.snapshotFresh || !b.online || b.isPaused ? " · último reporte":"")).font(.caption).foregroundStyle(.secondary)
+        }else if b.enrolled{Text("Intelligence · sin telemetría").font(.caption).foregroundStyle(.secondary)}
         if !b.revoked{
          HStack{
           Label(b.isPaused ? "Vigilancia pausada":Brand.intervalLabel(b.interval),systemImage:"clock").font(.caption).foregroundStyle(.secondary)
@@ -324,7 +341,7 @@ struct Root:View {
        }
       }
      }
-     Text("TARS CENTRAL · 0.0.18").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
+     Text("TARS CENTRAL · 0.0.19").font(.caption2.weight(.medium)).tracking(2).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding(.vertical,8)
     }.padding(18)
    }.background(Brand.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline)
     .refreshable{await m.refresh()}
@@ -485,6 +502,20 @@ struct Detail:View {
       if b.isPaused{Text("Último diagnóstico guardado. El POS sigue operativo localmente.").font(.caption).foregroundStyle(.orange)}
      }
      if !b.revoked{monitorPanel(b)}
+     Panel{
+      Label("Consumo de Intelligence",systemImage:"brain.head.profile").font(.headline)
+      if let ai=b.health?.intelligence{
+       Text(ai.enabled ? "IA activa":ai.configured ? "IA desactivada":"Sin configurar").font(.caption).foregroundStyle(ai.enabled ? .green:.secondary)
+       Text(ai.metrics.total.formatted()).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().foregroundStyle(Brand.accent)
+       Text("Tokens medidos · "+ai.metrics.date+" UTC").font(.caption).foregroundStyle(.secondary)
+       statusRow("Entrada",ai.metrics.input.formatted());statusRow("Salida",ai.metrics.output.formatted());statusRow("Consultas del negocio",String(ai.metrics.attempts));statusRow("Sin medición",String(ai.metrics.unmeasured));statusRow("Fallidas",String(ai.metrics.failed))
+       ProgressView(value:Double(ai.used),total:Double(max(1,ai.limit))).tint(Brand.accent)
+       Text("Presupuesto compartido del Android: \(ai.used)/\(ai.limit) consultas. No es el saldo de Cloudflare.").font(.caption).foregroundStyle(.secondary)
+       if ai.metrics.unassigned>0{Text("Hay consultas anteriores sin atribución por producto.").font(.caption).foregroundStyle(.orange)}
+       if !m.snapshotFresh || !b.online || b.isPaused || ai.metrics.date != utcUsageDay(){Text("Datos anteriores; no se confirma consumo actual.").font(.caption).foregroundStyle(.orange)}
+       if let at=b.healthAt{Text("Último reporte: ")+Text(Date(timeIntervalSince1970:at/1000),style:.relative)}
+      }else{Text("Sin métricas. Actualiza el servidor y su agente Central.").font(.caption).foregroundStyle(.secondary)}
+     }
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
       if let at=b.healthAt ?? b.lastSeen{HStack{Text("Diagnóstico recibido");Spacer();Text(Date(timeIntervalSince1970:at/1000),style:.relative)}.font(.caption)}
@@ -567,7 +598,7 @@ struct Detail:View {
        }.pickerStyle(.menu).disabled(!m.connected||m.editing.contains(id))
        Button{Task{await m.monitor(b,paused:!b.isPaused,interval:b.interval)}}label:{Label(b.isPaused ? "Reanudar vigilancia":"Pausar vigilancia",systemImage:b.isPaused ? "play.fill":"pause.fill")}.buttonStyle(PrimaryButton()).disabled(!m.connected||m.editing.contains(id))
        Text("Los cambios llegan según el intervalo del agente. POS admite control ligero adaptativo; PET mantiene su intervalo actual.").font(.caption).foregroundStyle(.secondary)
-       if let h=b.health,!(b.isPet ? ["0.0.6-pet"]:["0.0.4","0.0.5","0.0.6"]).contains(h.version){Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
+       if let h=b.health,!(b.isPet ? ["0.0.6-pet","0.0.7-pet","0.0.8-pet"]:["0.0.4","0.0.5","0.0.6","0.0.7","0.0.8"]).contains(h.version){Text("Agente anterior: actualizar para aplicar intervalos y pausa en el Android.").font(.caption).foregroundStyle(.orange)}
       }
 
  }
