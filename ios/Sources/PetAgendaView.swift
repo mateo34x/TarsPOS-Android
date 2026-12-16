@@ -42,6 +42,7 @@ struct PetAgendaView: View {
     @State private var originalHour=""
     @State private var rebookError=""
     @State private var showRebook=false
+    @State private var intakeMode = ""
     @State private var showManagement=false
     @State private var managementCash=false
     @State private var initialService:JSON=[:]
@@ -70,7 +71,8 @@ struct PetAgendaView: View {
                 VStack(alignment:.leading,spacing:4){Text("Agenda").font(.system(size:30,weight:.bold));Text(pos.mode=="test" ? "Modo de pruebas":"Modo real").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if !pos.connected && shown.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta el servidor TARS PET desde Ajustes.")}
                 else{
-                    HStack{Button{initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label(shown.num("attentionCount")>0 ? "Inbox · "+String(shown.num("attentionCount")):"Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
+                    HStack{Button{intakeMode="Nueva cita";initialService=[:];managementCash=false;showManagement=true}label:{Label("Nueva cita",systemImage:"calendar.badge.plus")};Spacer();Button{intakeMode="Atención inmediata";initialService=[:];managementCash=false;showManagement=true}label:{Label("Atención inmediata",systemImage:"pawprint")}}.buttonStyle(.borderedProminent)
+                    HStack{Button{intakeMode="";initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{intakeMode="";initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label(shown.num("attentionCount")>0 ? "Inbox · "+String(shown.num("attentionCount")):"Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
                     if !pos.connected{Text("Sin conexión · últimos datos guardados").font(.caption).foregroundStyle(.orange)}
                     Button{showBotInfo=true}label:{Label("Información del bot",systemImage:"info.circle")}.font(.subheadline.weight(.semibold))
                     monthCalendar
@@ -110,7 +112,7 @@ struct PetAgendaView: View {
 
         .sheet(isPresented:$showInbox){PetInboxView()}
         .sheet(isPresented:$showBotInfo){PetBotInfoView()}
-        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash,initialService:initialService).environmentObject(pos)}
+        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash,initialService:initialService,intakeMode:intakeMode).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){calendarSheet}
         .sheet(isPresented:$showRebook){rebookSheet}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
