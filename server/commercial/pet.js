@@ -61,24 +61,33 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }return out;
  }
  function serviceAt(i){return db.settings.services[i];}
+ function members(d){return d.members||[d];}
+ function bookingMinutes(d){return members(d).reduce((n,x)=>n+Math.max(90,(x.service||serviceAt(x.serviceIndex))?.minutes||90),0);}
  function create(d,jid){
-  expire();
-  const svc=d.service||serviceAt(d.serviceIndex);
-  if(!svc||!d.photo||!d.owner||!phoneRE.test(d.phone)||!d.pet||!d.size||!d.date||!available(d.date,svc.minutes,'',false,jid).includes(d.hour))throw Error('Datos incompletos o turno ya ocupado');
-  const id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase(),start=instant(d.date,d.hour);
-  const referencePrice=db.priceCatalog.find(x=>x.breed.toLocaleLowerCase('es')===(d.breed||'').toLocaleLowerCase('es')&&x.service===svc.name)?.price??null;
-  const a={id,jid,referencePrice,owner:d.owner,phone:d.phone,pet:d.pet,breed:d.breed,size:d.size,service:svc.name,observations:d.observations,photo:d.photo,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
+  expire();const group=members(d),duration=bookingMinutes(d);
+  if(!group.length||group.length>6||!d.date||!available(d.date,duration,'',false,jid).includes(d.hour))throw Error('Turno ya ocupado');
+  for(const x of group)if(!x.service||!x.owner||!phoneRE.test(x.phone)||!x.pet||!x.size||(!x.photo&&!x.petUid))throw Error('Datos incompletos');
+  const start=instant(d.date,d.hour),groupId=group.length>1?crypto.randomUUID():null,created=[];
   write(()=>{
    let owner=Object.values(db.owners).find(x=>x.jid===jid);
-   if(!owner&&jid.endsWith('@s.whatsapp.net')&&manage.phone(d.phone)===jid.split('@')[0]){const matches=Object.values(db.owners).filter(x=>!x.jid&&manage.phone(x.phone)===manage.phone(d.phone));if(matches.length===1){owner=matches[0];owner.jid=jid;}}
-   if(!owner){owner={uid:'CLI-'+crypto.randomUUID(),jid,name:d.owner,phone:d.phone,created:now()};db.owners[owner.uid]=owner;}
-   let pet=d.petUid?db.pets[d.petUid]:null;
-   if(pet&&pet.ownerUid!==owner.uid)throw Error('Mascota no pertenece al cliente');
-   if(!pet){const matches=Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&manage.norm(p.name)===manage.norm(d.pet)&&manage.norm(p.breed)===manage.norm(d.breed));if(matches.length===1)pet=matches[0];}
-   if(!pet)pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:d.pet,size:d.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
-   pet.size=d.size;pet.breed=d.breed||pet.breed||'';pet.species=d.species||pet.species||'unknown';a.species=pet.species;
-   db.pets[pet.uid]=pet;a.ownerUid=owner.uid;a.petUid=pet.uid;
-   db.appointments[id]=a;delete db.drafts[jid];});return a;
+   if(!owner&&jid.endsWith('@s.whatsapp.net')&&manage.phone(group[0].phone)===jid.split('@')[0]){const matches=Object.values(db.owners).filter(x=>!x.jid&&manage.phone(x.phone)===manage.phone(group[0].phone));if(matches.length===1){owner=matches[0];owner.jid=jid;}}
+   if(!owner){owner={uid:'CLI-'+crypto.randomUUID(),jid,name:group[0].owner,phone:group[0].phone,created:now()};db.owners[owner.uid]=owner;}
+   const used=new Set();
+   for(const x of group){
+    const svc=x.service,id='PET-'+crypto.randomBytes(4).toString('hex').toUpperCase();
+    let pet=x.petUid?db.pets[x.petUid]:null;
+    if(x.petUid&&(!pet||pet.ownerUid!==owner.uid))throw Error('Mascota no pertenece al cliente');
+    if(!pet){const matches=Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&manage.norm(p.name)===manage.norm(x.pet)&&manage.norm(p.breed)===manage.norm(x.breed));if(matches.length===1)pet=matches[0];}
+    if(!pet)pet={uid:'PET-'+crypto.randomUUID(),ownerUid:owner.uid,name:x.pet,size:x.size,temperament:'unclassified',notes:'',lastVisit:null,created:now()};
+    if(used.has(pet.uid))throw Error('Mascota repetida');used.add(pet.uid);
+    pet.size=x.size;pet.breed=x.breed||pet.breed||'';pet.species=x.species||pet.species||'unknown';db.pets[pet.uid]=pet;
+    const referencePrice=db.priceCatalog.find(z=>manage.norm(z.breed)===manage.norm(x.breed)&&z.service===svc.name)?.price??null;
+    const row={id,jid,referencePrice,owner:owner.name,phone:owner.phone,pet:pet.name,breed:pet.breed,size:pet.size,species:pet.species,ownerUid:owner.uid,petUid:pet.uid,service:svc.name,observations:x.observations||'Cliente recurrente: confirmar condiciones actuales antes de valorar.',photo:x.photo||null,date:d.date,start,end:start+svc.minutes*MIN,minutes:svc.minutes,status:'review',price:null,created:now(),updated:now(),expiresAt:Math.min(start,now()+DAY),reminderState:'pending'};
+    if(groupId){row.groupId=groupId;row.groupCount=group.length;row.groupEnd=start+duration*MIN;}
+    db.appointments[id]=row;created.push(row);
+   }
+   delete db.drafts[jid];
+  });return created;
  }
  function queue(a,type,body){
   const id=a.id+':'+type;
@@ -291,9 +300,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   return {data,missing};
  }
  function dateOptions(d,exclude=''){
-  const svc=d.service||serviceAt(d.serviceIndex);if(!svc)return 'Primero indica el servicio.';
+  const svc=d.members?.[0]?.service||d.service||serviceAt(d.serviceIndex);if(!svc)return 'Primero indica el servicio.';
   const first=today(now()),near=[],later=[];
-  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=exclude&&db.appointments[exclude]?rebookSlots(db.appointments[exclude],date):available(date,svc.minutes);if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
+  for(let i=0;i<=db.settings.horizon;i++){const date=shift(first,i),slots=exclude&&db.appointments[exclude]?rebookSlots(db.appointments[exclude],date):available(date,bookingMinutes(d));if(!slots.length)continue;const label=(i===0?'Hoy':i===1?'Mañana':i===2?'Pasado mañana':date)+' · '+date+' · '+slots.length+' horarios';if(i<3)near.push(label);else if(later.length<5)later.push(label);}
   if(near.length)return 'Tenemos cupos en los próximos tres días:\n'+near.join('\n')+'\n'+prompt.date;
   return later.length?'No tenemos cupos hoy, mañana ni pasado mañana. Las siguientes fechas disponibles son:\n'+later.join('\n')+'\nElige una fecha.':'No encontramos cupos dentro del calendario disponible. Comunícate con la peluquería para revisar alternativas.';
  }
@@ -309,7 +318,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
   const priceService=db.settings.services.filter(x=>natural.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
-  if(priceQuestion&&!draft(jid)){
+  if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&!draft(jid)){
    const candidates=info.ranges.filter(x=>(!priceService||x.service===priceService.name)&&(' '+natural+' ').includes(' '+manage.norm(x.breed)+' '));
    const best=candidates.reduce((n,x)=>Math.max(n,manage.norm(x.breed).length),0),ranges=candidates.filter(x=>manage.norm(x.breed).length===best).slice(0,4);
    const money=n=>'$ '+String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
@@ -405,12 +414,43 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    return true;
   }else if(upper==='AGENDAR'||!draft(jid)){
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
-    write(()=>{db.drafts[jid]={stage:'intake',updated:now()};});reply=messages().welcome+'\n¡Claro! Te ayudo a sacar una cita para tu peludito. Escribe SALIR si quieres parar.\n'+intakeForm();
+    write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
    }else {await handoff(sock,jid,'Mensaje no reconocido');return true;}
   }else{
    const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
+   function startMember(){
+    const owner=Object.values(db.owners).find(x=>x.jid===jid),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&!d.members.some(x=>x.petUid===p.uid)):[];
+    const n=d.members.length+1;
+    if(owner){d.owner=owner.name;d.phone=owner.phone;}
+    if(pets.length){d.petChoices=pets.map(p=>p.uid);next('returnPet');return 'Mascota '+n+' de '+d.count+': selecciona una mascota registrada:\n'+pets.map((p,i)=>(i+1)+'. '+p.name+' · '+p.breed).join('\n')+'\n0. Registrar otra mascota';}
+    next('intake');return 'Mascota '+n+' de '+d.count+'\n'+(d.owner&&d.phone?intakeForm().replace('Nombre del cliente:\nTeléfono:\n',''):intakeForm());
+   }
+   function finishMember(){
+    d.members??=[];d.members.push({owner:d.owner,phone:d.phone,pet:d.pet,petUid:d.petUid,breed:d.breed,size:d.size,species:d.species,service:d.service,photo:d.photo,observations:d.observations});
+    if(d.members.length<(d.count||1)){
+     for(const k of ['pet','petUid','breed','size','species','service','serviceIndex','photo','photoDigest','observations','petChoices'])delete d[k];
+     return startMember();
+    }
+    next('date');return dateOptions(d);
+   }
    switch(d.stage){
-    case 'intake':{const parsed=parseIntake(body);if(parsed.missing.length){reply='Revisa estos datos: '+parsed.missing.join(', ')+'.\n'+intakeForm();break;}Object.assign(d,parsed.data);next('photo');reply=prompt.photo;break;}
+    case 'count':{
+     if(/^[1-6]$/.test(text)){d.count=Number(text);d.members=[];reply=startMember();break;}
+     // Allow an existing client using the older complete text format to continue.
+     if(!parseIntake(body).missing.length){d.count=1;d.members=[];Object.assign(d,parseIntake(body).data);next('photo');reply=prompt.photo;break;}
+     reply='¿Para cuántas mascotas? Responde del 1 al 6.';break;
+    }
+    case 'returnPet':{
+     if(text==='0'){next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
+     const pet=db.pets[d.petChoices?.[Number(text)-1]];
+     if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para otra mascota.';break;}
+     d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed;d.size=pet.size;d.species=pet.species;next('returnService');reply=services();break;
+    }
+    case 'returnService':{
+     const i=manage.serviceIndex(text,db.settings.services);if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}
+     d.service={...serviceAt(i)};d.observations='Cliente recurrente: confirmar condiciones actuales antes de valorar.';reply=finishMember();break;
+    }
+    case 'intake':{const parsed=parseIntake((d.owner&&d.phone?'Nombre del cliente: '+d.owner+'\nTeléfono: '+d.phone+'\n':'')+body);if(parsed.missing.length){reply='Revisa estos datos: '+parsed.missing.join(', ')+'.\n'+intakeForm();break;}Object.assign(d,parsed.data);next('photo');reply=prompt.photo;break;}
     case 'owner':if(text.length<2){reply=prompt.owner;break;}d.owner=clean(text,100);next('phone');reply=prompt.phone;break;
     case 'phone':{const phone=manage.phone(text);if(!phoneRE.test(phone)){reply=prompt.phone;break;}d.phone=phone;const linked=Object.values(db.owners).find(x=>x.jid===jid);const matches=jid.endsWith('@s.whatsapp.net')&&phone===jid.split('@')[0]?Object.values(db.owners).filter(x=>!x.jid&&manage.phone(x.phone)===phone):[];const owner=linked||(matches.length===1?matches[0]:null);const pets=owner?Object.values(db.pets).filter(x=>x.ownerUid===owner.uid):[];if(pets.length){d.petChoices=pets.map(x=>x.uid);next('petChoice');reply='Selecciona tu mascota:\n'+pets.map((x,i)=>(i+1)+'. '+x.name+' · '+(x.breed||x.size)).join('\n')+'\n0. Registrar otra mascota';}else{next('pet');reply=prompt.pet;}break;}
     case 'petChoice':{if(text==='0'){next('pet');reply=prompt.pet;break;}const i=Number(text)-1,pet=db.pets[d.petChoices?.[i]];if(!/^\d+$/.test(text)||!pet){reply='Selecciona un número de la lista o 0 para registrar otra mascota.';break;}d.petUid=pet.uid;d.pet=pet.name;d.breed=pet.breed||'';d.species=pet.species||'';next(d.breed?'size':'breed');reply=d.breed?prompt.size:prompt.breed;break;}
@@ -427,16 +467,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
       if(d.service){next('observations');reply=prompt.observations;}else{next('service');reply=services();}
      }catch{reply='No pude guardar la foto. Envíala como imagen JPG de hasta 1 MB, no como documento.';}break;}
     case 'service':{const i=manage.serviceIndex(text,db.settings.services);if(!Number.isInteger(i)||!serviceAt(i)){reply=services();break;}d.serviceIndex=i;d.service={...serviceAt(i)};next('observations');const price=db.priceCatalog.find(x=>x.breed.toLocaleLowerCase('es')===(d.breed||'').toLocaleLowerCase('es')&&x.service===d.service.name)?.price;reply=(price==null?'':'Precio de referencia: $'+price+' COP, sujeto a valoración.\n')+prompt.observations;break;}
-    case 'observations':if(!text){reply=prompt.observations;break;}d.observations=clean(text,500);next('date');reply=dateOptions(d);break;
+    case 'observations':if(!text){reply=prompt.observations;break;}d.observations=clean(text,500);reply=finishMember();break;
     case 'date':{
-     const date=dates(text),svc=d.service||serviceAt(d.serviceIndex),slots=svc?available(date,svc.minutes,'',false,jid):[];
+     const date=dates(text),slots=available(date,bookingMinutes(d),'',false,jid);
      if(!slots.length){reply='No hay horarios disponibles para esa fecha. '+dateOptions(d);break;}
      d.date=date;next('hour');reply='Disponibilidad '+date+':\n'+slots.join(' · ')+'\n'+prompt.hour;break;}
     case 'hour':{
-     const hour=manage.hourInput(text),svc=d.service||serviceAt(d.serviceIndex);if(!svc||!available(d.date,svc.minutes,'',false,jid).includes(hour)){reply='Ese horario no está disponible o falta indicar a. m. / p. m. '+prompt.hour;break;}
-     d.hour=hour;next('confirm');reply='Revisa la solicitud:\n'+d.owner+' · '+d.pet+'\n'+d.size+'\n'+svc.name+' · '+d.date+' '+d.hour+'\nObservaciones: '+d.observations+'\nPrecio pendiente de valoración. '+prompt.confirm;break;}
+     const hour=manage.hourInput(text);if(!available(d.date,bookingMinutes(d),'',false,jid).includes(hour)){reply='Ese horario no está disponible o falta indicar a. m. / p. m. '+prompt.hour;break;}
+     d.hour=hour;next('confirm');reply='Revisa la solicitud:\n'+members(d).map(x=>x.pet+' · '+x.service.name).join('\n')+'\n'+d.date+' '+d.hour+' · tiempo reservado '+bookingMinutes(d)+' minutos\nPrecio pendiente de valoración. '+prompt.confirm;break;}
     case 'confirm':
-     if(['si','si porfa','si por favor','dale','listo','de una','confirmo','hagale','esta bien','perfecto'].includes(natural)){try{const a=create(d,jid);reply='Solicitud '+a.id+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{next('date');reply='Ese turno ya no está disponible. '+dateOptions(d);}}
+     if(['si','si porfa','si por favor','dale','listo','de una','confirmo','hagale','esta bien','perfecto'].includes(natural)){try{const rows=create(d,jid);reply='Solicitud '+rows.map(a=>a.id).join(', ')+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{next('date');reply='Ese turno ya no está disponible. '+dateOptions(d);}}
      else if(['no','no gracias','cambiar horario','otra hora'].includes(natural)){next('date');reply=dateOptions(d);}else reply=prompt.confirm;break;
     default:write(()=>{delete db.drafts[jid];});reply='Escribe AGENDAR para volver a comenzar.';
    }
