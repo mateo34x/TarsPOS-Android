@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016]
+    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016, pet-bot-v017]
   workflow_dispatch:
 jobs:
   apk:
