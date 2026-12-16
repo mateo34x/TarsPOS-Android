@@ -391,7 +391,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const cancelCue=/\b(?:cancelar|cancela|anular|anula|salir|cerrar|abandonar|no quiero continuar)\b/.test(n)&&!/\bno (?:quiero |deseo )?(?:cancelar|anular)\b/.test(n);
   const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
   const service=manage.serviceIndex(text,db.settings.services);
-  const context={draft:!!d,knownCustomer:!!own,knownPet:!!d?.petUid||pets.length===1,previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
+  const context={expectedField:stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!!d?.petUid||pets.length===1,previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');await send(sock,jid,UNAVAILABLE);return true;}
@@ -443,7 +443,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(d&&!['count'].includes(stage)&&!restartCue){
     if(requested?.date&&requested?.hour&&(!d.count||!requested.count||d.count===requested.count)){
      write(()=>{d.plan={...(d.plan||{}),date:requested.date,hour:requested.hour};d.updated=now();});
-     return respond('Anoté el horario solicitado, sin reservarlo todavía. '+resumeText(d));
+     const options=d.service?[d.service]:db.settings.services;
+     const availableText=options.map(s=>s.name+': '+(available(requested.date,s.minutes*(d.count||1)).includes(requested.hour)?'hay disponibilidad preliminar':'sin disponibilidad a esa hora')).join('\n');
+     return respond('Disponibilidad para '+requested.date+' a las '+requested.hour+':\n'+availableText+'\nAnoté el horario solicitado, sin reservarlo todavía. '+resumeText(d));
     }
     return respond(resumeText(d));
    }
