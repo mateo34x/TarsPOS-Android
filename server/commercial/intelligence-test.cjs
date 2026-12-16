@@ -43,3 +43,22 @@ test('app setup verifies before changing credentials; measured and unmeasured ca
   assert.equal(JSON.parse(fs.readFileSync(path.join(home,'.tars-intelligence','config.json'))).token,credentials.token);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('structured order inference enforces local product and quantity evidence, strips customer data, reuses cache',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-items-'));let hits=0;
+ const catalog=[{name:'Personal',word:'personal'},{name:'Media',word:'media'},{name:'Grande',word:'grande'}];
+ const raw='Me antoja que me preparen dos personales acompañados de uno grande';
+ let answer='[{"i":0,"q":2},{"i":2,"q":1}]';
+ try{
+ const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+ const ai=createIntelligence({home,fetcher:async(url,opts)=>{hits++;const body=JSON.parse(opts.body);assert.match(body.messages[1].content,/producto 0/);assert.ok(!body.messages[1].content.includes('3001234567'));assert.equal(body.store,false);return {ok:true,json:async()=>({choices:[{message:{content:answer}}],usage:{prompt_tokens:60,completion_tokens:20,total_tokens:80}})};}});
+ assert.deepEqual(await ai.extractOrder(raw,catalog),[{i:0,q:2},{i:2,q:1}]);
+ assert.deepEqual(await ai.extractOrder(raw,catalog),[{i:0,q:2},{i:2,q:1}]);assert.equal(hits,1);
+ assert.equal(await ai.extractOrder(raw+' mi teléfono es 3001234567',catalog),null);
+ assert.equal(await ai.extractOrder('No quiero dos personales',catalog),null);
+ assert.equal(await ai.extractOrder(raw,catalog,{test:true}),null);assert.equal(hits,1);
+ answer='[{"i":0,"q":29},{"i":2,"q":1}]';
+ assert.equal(await ai.extractOrder('Quisiera que me preparen dos personales y uno grande',catalog),null);assert.equal(hits,2);
+ assert.equal(ai.status('pos').metrics.total,160);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
