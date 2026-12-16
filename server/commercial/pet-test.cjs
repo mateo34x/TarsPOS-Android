@@ -447,3 +447,19 @@ test('walk-in starts service, blocks overlap and retries idempotently',()=>{
  assert.equal(p.list('2026-12-16').appointments.length,1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET AI-first on normal booking, per-chat deduplication and provider outage',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-ai-turn-'));let calls=0,down=false;const sent=[],jid='573001234567@s.whatsapp.net';
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'CONTINUE',opening:'Con gusto.'}},classify:async()=>{throw Error('duplicate classifier')}};
+ try{
+  const p=createPet({dir,now:()=>instant('2026-12-15','08:00'),intelligence:ai,sendMessage:async(_,j,text)=>sent.push({j,text})});
+  p.admin({action:'settings',settings:{...defaults,enabled:true}});
+  const msg=(body,id)=>p.handle({key:{remoteJid:jid,id},message:{conversation:body}},{},body);
+  await msg('AGENDAR','one');assert.equal(calls,1);assert.match(sent.at(-1).text,/^Con gusto\./);
+  await msg('AGENDAR','one');assert.equal(calls,1);
+  down=true;const before=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid];await msg('1','two');
+  assert.match(sent.at(-1).text,/asistente inteligente no está disponible/);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid],before);
+  down=false;await msg('1','three');assert.equal(calls,3);assert.match(sent.at(-1).text,/Copia y pega/);
+  assert.equal(p.list('2026-12-15').appointments.length,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
