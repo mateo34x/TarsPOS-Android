@@ -11,11 +11,11 @@ final class IntelligenceSettingsPage extends InstallerPage{
   c.addView(activity.text("TARS Intelligence",23,activity.INK,true));
   boolean configured=v.optBoolean("configured"),enabled=v.optBoolean("enabled");
   c.addView(activity.text(enabled?"IA activa · atención exclusiva":configured?"Atención automática pausada":"Pendiente de configurar",15,activity.PALE,true));
-  c.addView(activity.text("Motor local primero. La IA interpreta solo consultas ambiguas; no confirma pagos, ventas ni citas.",13,activity.MUTED,false));
+  c.addView(activity.text("Intelligence atiende cada mensaje. El motor local valida citas, pedidos y pagos; no atiende por su cuenta.",13,activity.MUTED,false));
   ServerEndpoint ep=ServerEndpoint.parse(session.host,session.pin);boolean secure=ep!=null&&ep.encrypted();
   if(!session.test&&secure)activity.button(c,configured?"Cambiar credenciales / verificar":"Configurar Cloudflare",this::configure);
   else c.addView(activity.text("Conecta mediante HTTPS privado y usa modo real para configurar credenciales.",13,activity.MUTED,false));
-  if(configured&&!session.test)activity.button(c,enabled?"Desactivar IA":"Activar IA",()->call("intelligence-status",activity.obj("enabled",!enabled),next->{if(next!=null)render(next);}));
+  if(configured&&!session.test)activity.button(c,enabled?"Pausar atención automática":"Activar atención IA",()->call("intelligence-status",activity.obj("enabled",!enabled),next->{if(next!=null)render(next);}));
   LinearLayout budget=activity.vertical();budget.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));budget.setBackground(activity.bg(activity.PANEL,20));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=activity.dp(12);content.addView(budget,p);
   budget.addView(activity.text("Presupuesto diario local",17,activity.INK,true));
   budget.addView(activity.text(v.optInt("used")+" / "+v.optInt("limit")+" consultas",30,activity.PALE,true));
