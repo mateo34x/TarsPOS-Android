@@ -21,3 +21,5 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+
+# Trigger native validation for Intelligence telemetry release.
