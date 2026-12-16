@@ -1145,7 +1145,7 @@ if(!active){
   if(!supplied&&!newOrderIntent(p)&&!additional&&!greeting(p)){
     if(recentDelivery){await reply('Tu pedido #'+recentDelivery.id+' ya está '+status(recentDelivery).toLowerCase()+'. Si necesitas ayuda con él, puedes pedir atención humana.');return true;}
     if(details.invalid.includes('items')){await reply(DYNAMIC?'Indica el nombre y la cantidad del producto.':'¿Qué tamaño de arroz deseas: personal, media o grande?');return true;}
-    if(!own){const intent=await intelligence.classify('pos',body,{test:!!active?.test});
+    if(!own){const intent=await intelligence.classify('pos',body,{test:!!active?.test,scope:chat});
       if(intent==='MENU'||intent==='ORDER'){await draftFlow.sendMenu(s,chat);return true;}
       if(intent==='STATUS'){await reply(latest?'Tu pedido #'+latest.id+': '+status(latest)+'.'+queueText(latest):'Todavía no tienes un pedido registrado.');return true;}
       if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
