@@ -380,3 +380,56 @@ test('PET 0.0.17: group of three reserves 9:00–13:30; existing profile reuses 
   const thread=a({action:'inboxThread',id:jid});assert.equal(thread.pets.length,3);assert.equal(thread.owner.uid,rows[0].ownerUid);assert.ok(thread.session);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET 0.0.20: natural booking parser retains dates and individual hours without sharing PII',()=>{
+ const {parseBooking,dateAnswer,hourAnswer,intentProjection}=require('./pet-booking');
+ const today='2026-12-16',raw='Quiero agendar dos perritos para el 17 de diciembre uno a las 9 de la mañana y el otro a las 2 de la tarde';
+ const p=parseBooking(raw,today);
+ assert.equal(p.count,2);assert.equal(p.separate,true);
+ assert.deepEqual(p.requests,[{date:'2026-12-17',hour:'09:00'},{date:'2026-12-17',hour:'14:00'}]);
+ assert.equal(dateAnswer('17 de diciembre',today),'2026-12-17');
+ assert.equal(hourAnswer('a las dos de la tarde'),'14:00');
+ assert.equal(hourAnswer('a las 2'),'');
+ assert.equal(parseBooking('Quiero agendar 8 perros para mañana',today).unsupported,true);
+ assert.equal(parseBooking('No quiero agendar dos perros mañana',today),null);
+ assert.equal(parseBooking('Quiero cancelar mi cita mañana a las 9 am',today),null);
+ const projected=intentProjection('Puedo llevar a Luna 3001234567 el 17 de diciembre a las 9 am',today);
+ assert.ok(projected);assert.ok(!/Luna|3001234567|17|diciembre|9/i.test(projected));
+ assert.equal(intentProjection('Mi teléfono es 3001234567 para el 17 de diciembre a las 9 am',today),'');
+});
+test('PET 0.0.20: exact WhatsApp request survives restart, confirms only after intake, reserves separate slots',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-natural-split-'));const now=()=>instant('2026-12-16','08:00'),jid='573001234567@s.whatsapp.net',sent=[];let n=0;
+ const make=()=>createPet({dir,now,testMode:true,downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,j,t)=>sent.push(t)});
+ try{
+  let p=make();p.admin({action:'enabled',enabled:true});
+  const msg=(body,image=false)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:image?{imageMessage:{}}:{}},{},body);
+  const raw='Quiero agendar dos perritos para el 17 de diciembre uno a las 9 de la mañana y el otro a las 2 de la tarde';
+  // An existing empty count draft must not cause human handoff.
+  await msg('Hola');await msg(raw);
+  assert.match(sent.at(-1),/09:00/);assert.match(sent.at(-1),/14:00/);assert.match(sent.at(-1),/Mascota 1 de 2/);
+  assert.equal(p.admin({action:'inbox'}).conversations[0].manual,false);
+  assert.equal(p.list('2026-12-17').appointments.length,0);
+  p=make();
+  for(let i=0;i<2;i++){
+   await msg((i===0?'Nombre del cliente: Ana\nTeléfono: 3001234567\n':'')+'Nombre de la mascota: Perro '+i+'\nRaza: Cocker\nEspecie: perro\nTamaño: mediano\nServicio: 1');
+   await msg('',true);await msg('Sin problemas de piel');
+  }
+  assert.match(sent.at(-1),/Perro 0.*2026-12-17 09:00/);assert.match(sent.at(-1),/Perro 1.*2026-12-17 14:00/);
+  assert.equal(p.list('2026-12-17').appointments.length,0);
+  // A competing appointment invalidates the second requested slot. Neither
+  // first nor second customer appointment may be committed partially.
+  const otherOwner=p.admin({action:'saveOwner',name:'Otro',phone:'3009876543'}).ownerUid;
+  const otherPet=p.admin({action:'savePet',ownerUid:otherOwner,name:'Otro perro',size:'Mediano'}).petUid;
+  p.admin({action:'manualAppointment',requestId:'natural-conflict-0001',petUid:otherPet,service:'Baño',date:'2026-12-17',hour:'14:00',price:30000});
+  await msg('SI');
+  assert.match(sent.at(-1),/Algún horario cambió/);
+  assert.equal(p.list('2026-12-17').appointments.length,1);
+  await msg('16:00');assert.match(sent.at(-1),/Perro 1.*16:00/);
+  await msg('SI');const rows=p.list('2026-12-17').appointments.filter(x=>x.owner==='Ana');
+  assert.deepEqual(rows.map(x=>x.hour),['09:00','16:00']);assert.ok(rows.every(x=>x.status==='review'&&!x.groupId));
+  assert.equal(new Set(rows.map(x=>x.ownerUid)).size,1);
+  assert.ok(p.available('2026-12-17',90).includes('11:00'));
+  assert.ok(!p.available('2026-12-17',90).includes('09:30'));
+  assert.match(sent.at(-1),/Aún no es una cita confirmada/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
