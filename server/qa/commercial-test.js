@@ -1190,7 +1190,7 @@ test('natural compound order and mixed split: local parsing, customer review, no
  d=f.get(id);assert.equal(d.stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);assert.equal(f.prints(),0);
  await f.customerMessage(pos,customer,'sí');d=f.get(id);assert.equal(d.stage,'proof');assert.equal(d.transferAmount,30000);assert.equal(f.prints(),0);
 });
-test('AI extraction enters normal draft, exactly one call and no sale without confirmation',async t=>{
+test('Locally proven product aliases enter normal draft without AI or premature sale',async t=>{
  const f=fixture(t);let calls=0;
  const pos=f.make({intelligence:{extractOrder:async()=>{calls++;return [{i:0,q:2},{i:2,q:1}]},classify:async()=>{throw Error('unexpected second query')}}});
  await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{conversation:'hola'},messageTimestamp:Math.floor(Date.now()/1000)},f.socket,'hola');
@@ -1198,22 +1198,22 @@ test('AI extraction enters normal draft, exactly one call and no sale without co
  const token=access.issue(f.root,'qa'),server=start({commercial:pos,getSocket:()=>f.socket,root:f.root,port:0});t.after(()=>new Promise(resolve=>server.close(resolve)));await once(server,'listening');
  await fetch('http://127.0.0.1:'+server.address().port+'/api/action?mode=real',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'enabled',value:true})});
  await f.customerMessage(pos,customer,'Me antoja que me preparen dos personales acompañados de uno grande');
- const d=f.get(f.read().active[customer]);assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(calls,1);assert.equal(f.prints(),0);
+ const d=f.get(f.read().active[customer]);assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(calls,0);assert.equal(f.prints(),0);
 });
 
-test('POS AI-first covers known inputs, deduplication, outage and preserves local checkout',async t=>{
- const f=fixture(t);let calls=0,down=false;
- const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'CONTINUE',opening:'Con gusto.'}},extractOrder:async()=>null,classify:async()=>{throw Error('duplicate classifier')}};
+test('POS local-first checkout works during outage; ambiguous query uses one AI call',async t=>{
+ const f=fixture(t);let calls=0,down=false;const routes=[];
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'MENU',opening:'Con gusto.'}},noteRoute:(k,r)=>routes.push(r),extractOrder:async()=>{throw Error('unnecessary extraction')},classify:async()=>{throw Error('duplicate classifier')},composeReply:async()=>{throw Error('unnecessary composition')}};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai});
  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
  await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
- assert.equal(calls,1);assert.match(f.messages.find(x=>x.jid===customer).text,/^Con gusto\./);
- const id=f.read().active[customer];assert.equal(f.get(id).mixedHint,30000);
- await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,2);
- await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,2);
- down=true;const stage=f.get(id).stage;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
- assert.equal(f.get(id).stage,stage);assert.match(f.messages.at(-1).text,/asistente inteligente no está disponible/);assert.equal(f.prints(),0);
- down=false;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
+ assert.equal(calls,0);const id=f.read().active[customer];assert.equal(f.get(id).mixedHint,30000);
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,0);
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,0);assert.equal(routes.length,2);
+ down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
  assert.equal(f.get(id).stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);
- await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);assert.equal(f.prints(),0);
+ await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);assert.equal(f.prints(),0);assert.equal(calls,0);
+ await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');assert.equal(calls,1);assert.match(f.messages.at(-1).text,/En qué podemos ayudarte/);
+ down=false;await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');assert.equal(calls,2);assert.match(f.messages.at(-1).text,/Personal|personal/);
+ assert.deepEqual(routes,['local','local','local','local','clarify','ai']);assert.equal(f.prints(),0);
 });
