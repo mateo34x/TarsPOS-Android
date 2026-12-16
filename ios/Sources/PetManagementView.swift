@@ -7,7 +7,8 @@ struct PetManagementView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showIncome = false
     let cashier: Bool
-    init(cashier:Bool, initialService:JSON=[:]){self.cashier=cashier;let paid = !(initialService["payment"] as? JSON ?? [:]).isEmpty;_selectedService=State(initialValue:paid ? [:]:initialService);_paidDelivery=State(initialValue:paid ? initialService:[:])}
+    let intakeMode:String
+    init(cashier:Bool, initialService:JSON=[:],intakeMode:String=""){self.cashier=cashier;self.intakeMode=intakeMode;let paid = !(initialService["payment"] as? JSON ?? [:]).isEmpty;_selectedService=State(initialValue:paid ? [:]:initialService);_paidDelivery=State(initialValue:paid ? initialService:[:])}
     @State private var data: JSON = [:]
     @State private var query = ""
     @State private var page=0
@@ -102,7 +103,7 @@ struct PetManagementView: View {
     }
     private var managementTasks: some View {
         managementContent
-            .navigationTitle(cashier ? "Caja":"Clientes")
+            .navigationTitle(cashier ? "Caja":intakeMode.isEmpty ? "Clientes":intakeMode)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
                 ToolbarItem(placement:.primaryAction){if cashier{Button{incomeExpanded=true;showIncome=true}label:{Image(systemName:"chart.bar")}.accessibilityLabel("Ingresos y estadísticas");Button("Actualizar"){Task{await load()}}.disabled(busy)}else{Button{begin("saveOwner")}label:{Image(systemName:"person.badge.plus").font(.title3)}.accessibilityLabel("Nuevo cliente")}}
@@ -322,7 +323,7 @@ struct PetManagementView: View {
                 Menu{Button("Ver historial"){Task{await getHistory(p)}};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Image(systemName:"ellipsis.circle").font(.system(size:26)).frame(width:44,height:44)}.accessibilityLabel("Acciones")
             }
             Button{begin("walkIn",p)}label:{Label("Atención inmediata",systemImage:"pawprint")}.buttonStyle(.bordered)
-            Button{begin("manualAppointment",p)}label:{Label("Agendar cita",systemImage:"calendar.badge.plus").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:Capsule())}.buttonStyle(.plain)
+            Button{begin(intakeMode=="Atención inmediata" ? "walkIn":"manualAppointment",p)}label:{Label(intakeMode=="Atención inmediata" ? "Iniciar atención":"Agendar cita",systemImage:"calendar.badge.plus").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:Capsule())}.buttonStyle(.plain)
             if due{Button{reminderPet=p;showReminder=true}label:{Label("Recordar por WhatsApp",systemImage:"paperplane")}.buttonStyle(.bordered)}
         }}.task(id:connectionScope+digest){if !digest.isEmpty && clientPhotos[digest]==nil{await fetchClientPhoto(p,digest)}}
     }
