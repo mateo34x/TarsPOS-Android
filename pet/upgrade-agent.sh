@@ -57,7 +57,7 @@ if ! flock -n "$dir/agent.lock" true;then
  node - "$dir" "$oldScript" <<'JS'
 const fs=require('fs'),[dir,script]=process.argv.slice(2);
 const r=JSON.parse(fs.readFileSync(dir+'/runtime-version.json'));
-if(!Number.isSafeInteger(r.pid)||r.pid<=1||!['0.0.6-pet','0.0.7-pet'].includes(r.version))throw Error('PID no reconocido');
+if(!Number.isSafeInteger(r.pid)||r.pid<=1||!['0.0.6-pet','0.0.7-pet','0.0.8-pet'].includes(r.version))throw Error('PID no reconocido');
 const proc='/proc/'+r.pid,args=fs.readFileSync(proc+'/cmdline','utf8').split('\0').filter(Boolean),status=fs.readFileSync(proc+'/status','utf8');
 if(args.at(-1)!==script||!args.slice(0,-1).some(x=>x.split('/').pop()==='node')||!/^PPid:\s+1\s*$/m.test(status))throw Error('Proceso no identificado como agente huérfano PET');
 if(fs.existsSync(dir+'/last-job.json')&&['started','uncertain'].includes(JSON.parse(fs.readFileSync(dir+'/last-job.json')).state))throw Error('Reinicio pendiente');
@@ -76,7 +76,7 @@ const fs=require('fs'),[dir,script,start]=process.argv.slice(2),read=n=>JSON.par
 (async()=>{for(let i=0;i<45;i++){try{
  const r=read('runtime-version.json'),a=read('last-control-ack.json'),c=read('config.json');
  const args=fs.readFileSync('/proc/'+r.pid+'/cmdline','utf8').split('\0').filter(Boolean);
- if(r.version==='0.0.7-pet'&&a.version===r.version&&a.pid===r.pid&&a.id===c.id&&a.at>=Number(start)&&args.at(-1)===script){console.log('Agente PET 0.0.7 autenticado. Vinculación conservada.');return;}
+ if(r.version==='0.0.8-pet'&&a.version===r.version&&a.pid===r.pid&&a.id===c.id&&a.at>=Number(start)&&args.at(-1)===script){console.log('Agente PET 0.0.8 autenticado. Vinculación conservada.');return;}
  }catch{}await new Promise(r=>setTimeout(r,1000));}throw Error('Nueva señal Central no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1;});
 JS
 echo 'Actualización PET completada. Respaldo: '"$backup"
