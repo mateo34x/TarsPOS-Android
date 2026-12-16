@@ -8,7 +8,7 @@ const keys={items:'items',address:'address',phone:'recipientPhone',payment:'paym
 const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash','mixed_amount']);
 const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
 const edit=/^(?:2|modificar(?: informacion| mi pedido)?|cambiar(?: informacion| mi pedido)?|quiero modificar mi pedido)$/;
-const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','transferAmount','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','unresolved'];
+const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','transferAmount','mixedHint','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','unresolved'];
 const manualLocation=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/;
 const explicitEdit={
   phone:/^(?:(?:mi|el) )?(?:telefono|numero|celular) es otro$|^(?:cambia(?:r)?|corrige) (?:mi |el )?(?:telefono|numero|celular)$/,
@@ -29,7 +29,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -47,10 +47,11 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    const address=draft.delivery==='delivery'?'\nDirección: '+draft.address:'';
    const route=draft.routeProvider==='geoapify'&&Number.isFinite(draft.km)
      ?'\nDistancia por carretera: '+draft.km.toFixed(2).replace('.',',')+' km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)':'';
+   const proposed=draft.payment==='mixed'&&Number.isSafeInteger(draft.mixedHint)&&draft.mixedHint>0&&draft.mixedHint<total(draft)?'\nTransferencia propuesta: '+cop(draft.mixedHint)+'\nEfectivo pendiente: '+cop(total(draft)-draft.mixedHint):'';
    const cash=Number.isSafeInteger(draft.cash)?'\nPagas con: '+cop(draft.cash)+'\nCambio: '+cop(draft.cash-total(draft)):'';
    return '📋 CONFIRMACIÓN DE TU PEDIDO\n\nProductos:\n'+products+delivery+route+'\n\nTotal: '+cop(total(draft))+
      '\n\nNombre: '+draft.recipientName+'\nTeléfono: '+draft.recipientPhone+address+'\nEntrega: '+deliveryLabel(draft)+
-     '\nForma de pago: '+(draft.payment==='mixed'?'Mixto (efectivo y transferencia)':draft.payment==='cash'?'Efectivo':'Transferencia')+cash+
+     '\nForma de pago: '+(draft.payment==='mixed'?'Mixto (efectivo y transferencia)':draft.payment==='cash'?'Efectivo':'Transferencia')+cash+proposed+
      '\n\n¿La información es correcta?\n\n1️⃣ Confirmar pedido.\n2️⃣ Modificar información.\n3️⃣ Cancelar solicitud.';
  }
  async function offer(socket,draft){
@@ -136,6 +137,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.cash!=null&&(draft.delivery!=='delivery'||draft.payment!=='cash'||draft.cash<total(draft)||switched||addressChanged)){
      delete draft.cash;
    }
+   if(v.payment||v.items||switched||addressChanged){delete draft.mixedHint;delete draft.customerAcceptedAt;}
+   if(draft.payment==='mixed'&&Number.isSafeInteger(details.mixedHint))draft.mixedHint=details.mixedHint;
+   if(draft.payment!=='mixed')delete draft.mixedHint;
    if(draft.payment!=='mixed'||!draft.customerAcceptedAt)delete draft.transferAmount;
    draft.reviewReady=false;
    return true;
@@ -186,7 +190,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    }
    await offer(socket,draft);
  }
- async function handle(socket,draft,text,content,messageId,originalMessage){
+ async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
    const p=phrase(text);
    if((draft.messages||[]).some(m=>m.id===messageId))return true;
    inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
@@ -243,7 +247,10 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      if(!draft.reviewReady){await offer(socket,draft);return true;}
      draft.customerAcceptedAt=Date.now();
      if(draft.payment==='mixed'){
-       change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');
+       if(Number.isSafeInteger(draft.mixedHint)&&draft.mixedHint>0&&draft.mixedHint<total(draft)){
+         draft.transferAmount=draft.mixedHint;delete draft.mixedHint;delete draft.cash;change(draft,'proof',false);
+         await reply(socket,draft,'Transfiere '+cop(draft.transferAmount)+' y paga '+cop(total(draft)-draft.transferAmount)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
+       }else{delete draft.mixedHint;change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');}
      }else if(draft.payment==='transfer'){
        change(draft,'proof',false);
        await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
@@ -292,7 +299,10 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      }
    }
    const pending=draft.editField?[draft.editField]:missing(draft);
-   const details=analyzeOrder(text,catalog,{pending});
+   const details=precomputed||analyzeOrder(text,catalog,{pending});
+   if(!precomputed&&!draft.test&&pending.includes('items')&&!draft.items.length&&!details.values.items&&['choose_delivery','collect_details'].includes(draft.stage)&&!Object.keys(content||{}).some(k=>/^(audio|image|video|document|location|contact|sticker)/.test(k))){
+     const assisted=await assistOrder(text,draft.chat);if(assisted){details.values.items=assisted;details.invalid=details.invalid.filter(k=>k!=='items');}
+   }
    const mode=deliveryType(text,draft.stage==='choose_delivery');
    if(mode){details.values.delivery=mode;details.explicitDelivery=true;}
    if(details.values.delivery&&!deliveryAvailable(details.values.delivery)&&details.values.delivery!==draft.delivery){
