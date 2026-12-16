@@ -10,22 +10,22 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
  const cash=db.cash;db.products??={};
  const finalDir=proofs&&path.join(path.dirname(proofs),'delivery-photos');
  function finalPhoto(value){
-  if(!finalDir||typeof value!=='string'||value.length>640000||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))throw Error('Toma la foto final de la mascota');
+  if(!finalDir||typeof value!=='string'||value.length>240000||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))throw Error('Toma la foto final de la mascota');
   const bytes=Buffer.from(value,'base64');
-  if(bytes.length<4||bytes.length>480000||bytes.toString('base64')!==value||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('Foto final JPEG inválida');
+  if(bytes.length<4||bytes.length>180000||bytes.toString('base64')!==value||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('Foto final JPEG inválida');
   const digest=crypto.createHash('sha256').update(bytes).digest('hex');
   fs.mkdirSync(finalDir,{recursive:true,mode:0o700});const file=path.join(finalDir,digest+'.jpg');
-  try{fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==digest)throw e;}
+  const tmp=path.join(finalDir,'.tmp-'+crypto.randomUUID());try{fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});try{fs.linkSync(tmp,file);}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==digest)throw e;}}finally{try{fs.unlinkSync(tmp);}catch{}}
   return digest;
  }
  function deliver(a,digest){
   a.status='delivered';a.deliveredAt=now();a.updated=now();a.finalPhotoDigest=digest;
-  const p=db.pets[a.petUid];if(p){p.finalPhotoDigest=digest;p.lastVisit=a.completedAt??now();p.updated=now();}
+  const p=db.pets[a.petUid];if(p){const visit=a.completedAt??now();if(!p.finalPhotoAt||visit>=p.finalPhotoAt){p.finalPhotoDigest=digest;p.finalPhotoAt=visit;}p.lastVisit=Math.max(p.lastVisit??0,visit);p.updated=now();}
  }
  function daily(){
   const date=today(now()),sales=Object.values(cash.sales).filter(s=>today(s.at)===date);
   const sum=key=>sales.reduce((n,s)=>n+(s[key]||0),0);
-  const total=sum('total'),cashTotal=sum('cash'),transfer=sum('transfer'),services=sum('serviceTotal');
+  const total=sum('total'),cashTotal=sum('cash'),transfer=sum('transfer'),services=sales.reduce((n,s)=>n+(Number.isSafeInteger(s.serviceTotal)?s.serviceTotal:s.appointmentId?s.total-(s.items||[]).reduce((x,i)=>x+(i.total||0),0):0),0);
   return {date,total,cash:cashTotal,transfer,services,products:total-services,count:sales.length};
  }
  function summary(sh){
