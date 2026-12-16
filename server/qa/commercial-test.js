@@ -1359,3 +1359,33 @@ for(const count of [20,30,50])test('POS lab · '+count+' turns with restart, que
  assert.equal(lab.f.prints(),0);assert.equal(Object.keys(lab.f.read().orders).length,0);
  t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()-calls}));
 });
+
+test('POS lab · invalid compound correction preserves valid fields across restart',async t=>{
+ const lab=await posLab(t,'review'),before=lab.read();
+ const text='Pedido: dos personales\nPago: transferencia\nTeléfono: 123';
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const parsed=analyzeOrder(text,[{name:'Personal',active:true},{name:'Media',active:true},{name:'Grande',active:true}]);
+ assert.ok(parsed.invalid.includes('phone'));assert.ok(parsed.values.items);assert.equal(parsed.values.payment,'transfer');
+ await lab.send(text);lab.restart();const after=lab.read();
+ for(const key of ['items','payment','recipientPhone','delivery','recipientName'])assert.deepEqual(after[key],before[key],key);
+ assert.equal(after.reviewReady,false);assert.equal(lab.f.prints(),0);
+ assert.equal(Object.keys(lab.f.read().orders).length,0);
+});
+
+test('Printer audit: USB failure and duplicate confirmation do not retry automatically after restart',async t=>{
+ const f=fixture(t);let attempts=0;
+ const printer=async()=>{attempts++;throw Error('USB disconnected');};
+ let pos=f.make({print:printer,backgroundPrinting:false});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'recoger');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nNombre: Cliente QA\nTeléfono: 3000000001\nPago: efectivo');
+ await f.customerMessage(pos,customer,'sí','printer-confirm');
+ const [order]=Object.values(f.read().orders);
+ assert.equal(attempts,1);assert.equal(order.printStatus,'uncertain');
+ assert.deepEqual(order.printHistory.map(h=>h.state),['sending','uncertain']);
+ pos=f.make({print:printer,backgroundPrinting:false});
+ await f.customerMessage(pos,customer,'sí','printer-confirm');
+ await pos.tick(f.socket,()=>f.socket);
+ assert.equal(attempts,1);assert.equal(Object.keys(f.read().orders).length,1);
+ assert.equal(f.get(order.id).printStatus,'uncertain');
+});

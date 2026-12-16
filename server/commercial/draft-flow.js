@@ -241,7 +241,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
    }
    if(!intakeStates.has(draft.stage))return false;
-   if(correction.conflicts?.length||correction.itemMode&&correction.invalid.length){
+   if(correction.conflicts?.length||(correction.itemMode||correction.clear?.length||Object.keys(correction.values).length>1)&&correction.invalid.length){
      draft.reviewReady=false;save();
      await reply(socket,draft,'Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
      return true;
