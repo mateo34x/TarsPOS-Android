@@ -2,7 +2,9 @@
 // Shared opt-in classifier. No customer records, prompts from history or write tools.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const MODEL='@cf/google/gemma-4-26b-a4b-it';
-const CAP=80; // reserve 100 estimated neurons per attempt, max 8,000/day/device.
+const CAP=300; // Local daily attempt ceiling; provider quota remains account-wide.
+const CHAT_CAP=30; // Per chat, per rolling ten minutes.
+const ESTIMATED_NEURONS_PER_ATTEMPT=15; // Planning estimate only; actual provider usage depends on tokens.
 const ALLOWED={pet:['BOOK','LOCATION','BATH','DURATION','PRODUCTS','CATALOG','STATUS','HUMAN','UNKNOWN'],pos:['MENU','ORDER','STATUS','HUMAN','UNKNOWN']};
 function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
@@ -47,7 +49,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(/[\d@]|https?:|www\.|\b(?:cedula|c[eé]dula|direcci[oó]n|calle|carrera|manzana|barrio|transferencia|comprobante|contrase[nñ]a|tarjeta|cuenta bancaria|me llamo|mi nombre|soy|ubicaci[oó]n exacta)\b/i.test(v))return '';
   const t=v.trim().toLowerCase();return t.length>=8&&t.split(/\s+/).length>=3?t:'';
  }
- function status(kind){const c=config();return {configured:!!c,enabled:c?.enabled===true,verified:c?.verified===true,model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*100,reset:'UTC 00:00',cooldown:now()<cooldown,metrics:metrics(kind)};}
+ function status(kind){const c=config();return {configured:!!c,enabled:c?.enabled===true,verified:c?.verified===true,model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*ESTIMATED_NEURONS_PER_ATTEMPT,reset:'UTC 00:00',cooldown:now()<cooldown,metrics:metrics(kind)};}
  function setEnabled(enabled){
   if(typeof enabled!=='boolean')throw Error('Estado de IA inválido');
   const c=config();if(!c)throw Error('Configura primero el plan gratuito y el token en Termux');
@@ -77,7 +79,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(old&&old.until>now())return old.intent;
   const who=scope?crypto.createHash('sha256').update(kind+'|'+scope).digest('hex'):'';
   const window=who?(recent.get(who)||[]).filter(t=>now()-t<600_000):[];
-  if(window.length>=5)return null;
+  if(window.length>=CHAT_CAP)return null;
   let slot=null;
   try{
    slot=reserve(kind);if(!slot)return null;
