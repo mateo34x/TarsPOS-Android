@@ -201,9 +201,12 @@ struct PetAgendaView: View {
     private func statusColor(_ a:JSON)->Color{
         switch a.str("status"){case "confirmed","completed","delivered":return TarsTheme.mint;case "in_service":return Color(red:0.61,green:0.79,blue:1);case "review":return Color(red:1,green:0.81,blue:0.53);case "quoted":return TarsTheme.accent;case "cancelled":return Color(red:0.95,green:0.65,blue:0.71);default:return TarsTheme.muted}
     }
+    private func localPhone(_ v:String)->String{let digits=v.filter{$0.isNumber};return digits.count==12 && digits.hasPrefix("573") ? String(digits.dropFirst(2)):v}
+    private func cop(_ n:Int)->String{"$ "+String(n).replacingOccurrences(of:"(?<=\\d)(?=(\\d{3})+$)",with:".",options:.regularExpression)}
+    private func stateIcon(_ a:JSON)->String{switch a.str("status"){case "confirmed":return "calendar.badge.checkmark";case "completed":return "checkmark.circle";case "delivered":return "checkmark.seal.fill";case "cancelled":return "xmark.circle";case "quoted":return "paperplane";case "review":return "exclamationmark.circle";case "in_service":return "scissors";default:return "clock"}}
     private func stateChip(_ a:JSON)->some View{
         let state=a.str("status"),color=statusColor(a)
-        let icon=state=="confirmed" || state=="completed" || state=="delivered" ? "checkmark.circle":state=="cancelled" ? "xmark.circle":state=="quoted" ? "paperplane":state=="review" ? "exclamationmark.circle":"clock"
+        let icon=stateIcon(a)
         let label=state=="completed" ? "Lista para recoger":state=="in_service" ? "En servicio":a.str("label")
         return Label(label,systemImage:icon).font(.caption.weight(.semibold)).foregroundStyle(color).padding(.horizontal,9).padding(.vertical,5).background(color.opacity(0.12),in:Capsule()).overlay{Capsule().strokeBorder(color.opacity(0.28))}.fixedSize(horizontal:false,vertical:true)
     }
@@ -225,17 +228,14 @@ struct PetAgendaView: View {
                             Text(a.str("pet")).font(.title3.bold()).foregroundStyle(.white)
                             Text(a.str("service")).font(.subheadline.weight(.semibold)).foregroundStyle(TarsTheme.accent)
                             Text(a.str("owner")).font(.subheadline).foregroundStyle(TarsTheme.muted)
-                            Text("+"+a.str("phone")).font(.caption).foregroundStyle(TarsTheme.muted)
+                            Text(localPhone(a.str("phone"))).font(.caption).foregroundStyle(TarsTheme.muted)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                         Image(systemName:opened ? "chevron.down":"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(TarsTheme.muted)
                     }
-                    VStack(alignment:.leading,spacing:8){
-                        HStack{Label(a.str("date"),systemImage:"calendar");Spacer(minLength:6);Label(a.str("hour")+" – "+a.str("endHour"),systemImage:"clock").monospacedDigit()}.font(.caption.weight(.medium)).foregroundStyle(TarsTheme.muted)
-                        stateChip(a)
-                    }.padding(10).background(TarsTheme.bg.opacity(0.65),in:RoundedRectangle(cornerRadius:12))
+                    if !opened{HStack(alignment:.center){VStack(alignment:.leading,spacing:6){Label(a.str("hour")+" – "+a.str("endHour"),systemImage:"clock").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(TarsTheme.muted);Text(a["price"] is NSNull || a["price"]==nil ? "Por valorar":cop(a.num("price"))).font(.system(size:26,weight:.bold,design:.rounded)).foregroundStyle(TarsTheme.mint).minimumScaleFactor(0.7)};Spacer();Image(systemName:stateIcon(a)).font(.system(size:24,weight:.medium)).foregroundStyle(statusColor(a)).frame(width:46,height:46).background(statusColor(a).opacity(0.12),in:Circle()).accessibilityLabel(a.str("label"))}.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.bg.opacity(0.65),in:RoundedRectangle(cornerRadius:12)).transition(.opacity)}
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if opened{Divider();appointment(a)}
+            if opened{VStack(alignment:.leading,spacing:10){Divider();appointment(a)}.transition(.opacity)}
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18))
     }
     private func actionButton(_ title:String,_ icon:String,primary:Bool=false,danger:Bool=false,action:@escaping ()->Void)->some View{
@@ -248,10 +248,9 @@ struct PetAgendaView: View {
     private func appointment(_ a:JSON)->some View{
         VStack(alignment:.leading,spacing:9){
                 HStack{Text(a.str("hour")+" – "+a.str("endHour")).font(.subheadline.bold());Spacer();stateChip(a)}
-                Text(a.str("pet")+" · "+a.str("service")).font(.title3.bold())
-                Text(a.str("owner")+" · +"+a.str("phone")).font(.subheadline).foregroundStyle(TarsTheme.muted)
+                Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.muted)
                 Text("Tamaño: "+a.str("size"));Text("Observaciones: "+a.str("observations"))
-                Text(a["price"] is NSNull ? "Precio pendiente":(a.flag("priceFinal") || a.str("status")=="completed" ? "Precio final: $":"Valor estimado: $")+String(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
+                Text(a["price"] is NSNull || a["price"]==nil ? "Precio pendiente":(a.flag("priceFinal") || ["completed","delivered"].contains(a.str("status")) ? "Precio final: ":"Valor estimado: ")+cop(a.num("price"))+" COP").foregroundStyle(TarsTheme.accent).font(.headline)
                 notificationHistory(a)
                 appointmentActions(a)
             }.disabled(loading)
