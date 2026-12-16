@@ -448,18 +448,21 @@ test('walk-in starts service, blocks overlap and retries idempotently',()=>{
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('PET AI-first on normal booking, per-chat deduplication and provider outage',async()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-ai-turn-'));let calls=0,down=false;const sent=[],jid='573001234567@s.whatsapp.net';
- const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'CONTINUE',opening:'Con gusto.'}},classify:async()=>{throw Error('duplicate classifier')}};
+test('PET local-first routing, deduplication, outage and safe ambiguity',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-hybrid-turn-'));let calls=0,down=false;const sent=[],routes=[],jid='573001234567@s.whatsapp.net',other='573001234568@s.whatsapp.net';
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'DURATION',opening:'Con gusto.'}},noteRoute:(k,r)=>routes.push(r),classify:async()=>{throw Error('duplicate classifier')},composeReply:async()=>{throw Error('unnecessary composition')}};
  try{
   const p=createPet({dir,now:()=>instant('2026-12-15','08:00'),intelligence:ai,sendMessage:async(_,j,text)=>sent.push({j,text})});
   p.admin({action:'settings',settings:{...defaults,enabled:true}});
-  const msg=(body,id)=>p.handle({key:{remoteJid:jid,id},message:{conversation:body}},{},body);
-  await msg('AGENDAR','one');assert.equal(calls,1);assert.match(sent.at(-1).text,/^Con gusto\./);
-  await msg('AGENDAR','one');assert.equal(calls,1);
-  down=true;const before=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid];await msg('1','two');
-  assert.match(sent.at(-1).text,/asistente inteligente no está disponible/);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid],before);
-  down=false;await msg('1','three');assert.equal(calls,3);assert.match(sent.at(-1).text,/Copia y pega/);
+  const msg=(body,id,j=jid)=>p.handle({key:{remoteJid:j,id},message:{conversation:body}},{},body);
+  await msg('AGENDAR','one');assert.equal(calls,0);assert.match(sent.at(-1).text,/cuántas mascotas/);
+  await msg('AGENDAR','one');assert.equal(calls,0);assert.equal(routes.length,1);
+  down=true;await msg('1','two');assert.equal(calls,0);assert.match(sent.at(-1).text,/Copia y pega/);
+  const before=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid];
+  await msg('¿Cuánto cuesta el baño?','price');assert.equal(calls,0);assert.match(sent.at(-1).text,/depende del tamaño/);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).drafts[jid],before);
+  await msg('¿Puedo dejar al peludo y luego volver?','ambiguous-outage',other);assert.equal(calls,1);assert.match(sent.at(-1).text,/consultar nuestros servicios/);
+  down=false;await msg('¿Puedo dejar al peludo y luego volver?','ambiguous-ok',other);assert.equal(calls,2);assert.match(sent.at(-1).text,/1 y 2 horas/);
+  assert.deepEqual(routes,['local','local','local','clarify','ai']);
   assert.equal(p.list('2026-12-15').appointments.length,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
