@@ -64,6 +64,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
       if (mode !== 'real' && mode !== 'test') return send(400,{error:'Modo obligatorio'});
       const test = mode === 'test';
       const route = url.pathname;
+      if(route==='/api/intelligence-status'&&req.method==='GET')return send(200,require('./intelligence').createIntelligence().status());
       if(route==='/api/pet-agenda'){
         if(!pet)return send(404,{error:'Servidor TARS Pet no disponible'});
         const selected=test?pet.test:pet.real;
