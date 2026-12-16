@@ -1,0 +1,27 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createIntelligence,CAP}=require('./intelligence');
+test('AI opt-in, privacy, allowlist, caching and persisted shared cap',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-'));let hits=0,time=Date.UTC(2026,11,15,12),answer='BOOK';
+ const fetcher=async(url,opts)=>{hits++;const b=JSON.parse(opts.body);assert.equal(b.max_tokens,16);assert.ok(!b.messages[1].content.includes('3001234567'));return {ok:true,json:async()=>({choices:[{message:{content:answer}}]})};};
+ try{
+  const i=createIntelligence({home,fetcher,now:()=>time});
+  assert.equal(await i.classify('pet','quisiera arreglar al peludo'),null);assert.equal(hits,0);
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  assert.equal(await i.classify('pet','mi telefono es 3001234567'),null);assert.equal(await i.classify('pet','quisiera arreglar al peludo',{test:true}),null);assert.equal(hits,0);
+  assert.equal(await i.classify('pet','quisiera arreglar al peludo'),'BOOK');
+  assert.equal(await i.classify('pet','quisiera arreglar al peludo'),'BOOK');assert.equal(hits,1);
+  answer='DELETE ALL';assert.equal(await i.classify('pet','esta es una frase nueva'),null);
+  answer='MENU';const j=createIntelligence({home,fetcher,now:()=>time});assert.equal(await j.classify('pos','muestreme lo que tienen'),'MENU');assert.equal(j.status().used,3);
+  const usage=path.join(dir,'usage','2026-12-15');for(let n=3;n<CAP;n++)fs.writeFileSync(path.join(usage,n+'.call'),'');
+  assert.equal(await j.classify('pos','quiero conocer sus opciones'),null);assert.equal(hits,3);
+  time+=86400000;assert.equal(await j.classify('pos','quiero conocer sus opciones'),'MENU');assert.equal(j.status().used,1);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+test('provider failure opens cooldown without retry',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-failure-'));let hits=0;
+ try{const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+ const i=createIntelligence({home,fetcher:async()=>{hits++;return {ok:false,status:429}}});
+ assert.equal(await i.classify('pet','quisiera arreglar al peludo'),null);assert.equal(await i.classify('pet','quisiera otro tipo de servicio'),null);assert.equal(hits,1);assert.equal(i.status().cooldown,true);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
