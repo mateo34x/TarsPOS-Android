@@ -46,6 +46,7 @@ struct PetAgendaView: View {
     @State private var managementCash=false
     @State private var initialService:JSON=[:]
     @State private var showInbox=false
+    @State private var showBotInfo=false
     private let filters=[("confirmed","Confirmadas del día"),("upcoming","Todas confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("delivered","Entregadas"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
     private var zone:TimeZone{TimeZone(identifier:"America/Bogota") ?? .current}
     private var key:String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=zone;f.dateFormat="yyyy-MM-dd";return f.string(from:date)}
@@ -71,6 +72,7 @@ struct PetAgendaView: View {
                 else{
                     HStack{Button{initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label("Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
                     if !pos.connected{Text("Sin conexión · últimos datos guardados").font(.caption).foregroundStyle(.orange)}
+                    Button{showBotInfo=true}label:{Label("Información del bot",systemImage:"info.circle")}.font(.subheadline.weight(.semibold))
                     monthCalendar
                     Button{chooseDate=true}label:{Label("Ver calendario completo",systemImage:"calendar")}.font(.subheadline.bold())
                     let counts=shown.obj("summary")
@@ -107,6 +109,7 @@ struct PetAgendaView: View {
         }
 
         .sheet(isPresented:$showInbox){PetInboxView()}
+        .sheet(isPresented:$showBotInfo){PetBotInfoView()}
         .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash,initialService:initialService).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){calendarSheet}
         .sheet(isPresented:$showRebook){rebookSheet}
@@ -259,7 +262,7 @@ struct PetAgendaView: View {
         if !a.rows("notifications").isEmpty{DisclosureGroup("Historial de avisos · "+String(a.rows("notifications").count)){ForEach(a.rows("notifications").indices,id:\.self){i in let n=a.rows("notifications")[i];Text(n.str("type")+" · "+n.str("state")).font(.caption).foregroundStyle(TarsTheme.muted)}}.font(.caption)}
     }
     @ViewBuilder private func appointmentActions(_ a:JSON)->some View{
-                HStack(spacing:8){if a.flag("hasPhoto"){actionButton("Ver foto","photo"){Task{await loadPhoto(a.str("id"))}}};if a.str("status")=="confirmed"{rebookButton(a)}}
+                HStack(spacing:8){if a.flag("hasPhoto"){actionButton("Ver foto","photo"){Task{await loadPhoto(a.str("id"))}}};if a.str("status")=="confirmed" && a.str("groupId").isEmpty{rebookButton(a)}}
                 if a.str("status")=="review"{actionButton("Valorar y cotizar","checkmark.circle",primary:true){price="";duration=String(a.num("minutes"));quoteID=a.str("id")}}
                 if !a.obj("rebookProposal").isEmpty{let p=a.obj("rebookProposal");VStack(alignment:.leading,spacing:4){Label("Esperando respuesta del cliente",systemImage:"clock").foregroundStyle(.orange);Text(p.str("date")+" · "+p.str("hour"));Text(p.str("reason")).foregroundStyle(TarsTheme.muted)}.font(.caption).padding(10).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:10))}
 
