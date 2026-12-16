@@ -1359,3 +1359,15 @@ for(const count of [20,30,50])test('POS lab · '+count+' turns with restart, que
  assert.equal(lab.f.prints(),0);assert.equal(Object.keys(lab.f.read().orders).length,0);
  t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()-calls}));
 });
+
+test('POS lab · invalid compound correction preserves valid fields across restart',async t=>{
+ const lab=await posLab(t,'review'),before=lab.read();
+ const text='Pedido: dos personales\nPago: transferencia\nTeléfono: 123';
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const parsed=analyzeOrder(text,[{name:'Personal',active:true},{name:'Media',active:true},{name:'Grande',active:true}]);
+ assert.ok(parsed.invalid.includes('phone'));assert.ok(parsed.values.items);assert.equal(parsed.values.payment,'transfer');
+ await lab.send(text);lab.restart();const after=lab.read();
+ for(const key of ['items','payment','recipientPhone','delivery','recipientName'])assert.deepEqual(after[key],before[key],key);
+ assert.equal(after.reviewReady,false);assert.equal(lab.f.prints(),0);
+ assert.equal(Object.keys(lab.f.read().orders).length,0);
+});
