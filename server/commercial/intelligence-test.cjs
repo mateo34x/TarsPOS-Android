@@ -228,3 +228,10 @@ test('Transactional output renders only the verified tool result',async()=>{
   .sendMessage(jid,{text:'El pedido sigue abierto.'});
  assert.deepEqual(out,['El pedido sigue abierto.']);
 });
+
+test('Commercial speech: explicit withdrawals and hypothetical actions never authorize mutation',()=>{
+ const {commercialSpeech}=require('./intelligence');
+ for(const verb of ['cancelar','anular','cambiar','reagendar','reiniciar'])for(const prefix of ['No quiero','No necesito','No quisiera','No debes','No vayas a','No puedes'])assert.equal(commercialSpeech(prefix+' '+verb+' mi solicitud'),'withdrawal',prefix+' '+verb);
+ for(const verb of ['cancelar','anular','cambiar','reagendar'])for(const prefix of ['¿Puedo','¿Podría','¿Cómo'])assert.equal(commercialSpeech(prefix+' '+verb+' mi solicitud?'),'inquiry');
+ for(const phrase of ['Quiero cancelar mi cita','Necesito cambiar mi pedido','Cancela mi cita'])assert.equal(commercialSpeech(phrase),'statement');
+});
