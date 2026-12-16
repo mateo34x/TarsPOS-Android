@@ -70,7 +70,7 @@ struct PetAgendaView: View {
                 VStack(alignment:.leading,spacing:4){Text("Agenda").font(.system(size:30,weight:.bold));Text(pos.mode=="test" ? "Modo de pruebas":"Modo real").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if !pos.connected && shown.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta el servidor TARS PET desde Ajustes.")}
                 else{
-                    HStack{Button{initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label("Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
+                    HStack{Button{initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label(shown.num("attentionCount")>0 ? "Inbox · "+String(shown.num("attentionCount")):"Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
                     if !pos.connected{Text("Sin conexión · últimos datos guardados").font(.caption).foregroundStyle(.orange)}
                     Button{showBotInfo=true}label:{Label("Información del bot",systemImage:"info.circle")}.font(.subheadline.weight(.semibold))
                     monthCalendar
