@@ -160,13 +160,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(body.action==='inbox'){
    const q=manage.norm(body.query);
-   const rows=Object.entries(db.inbox).map(([jid,c])=>{const owner=Object.values(db.owners).find(o=>o.jid===jid);const appointments=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).map(publicRow);return {id:jid,name:owner?.name||jid.split('@')[0],phone:owner?.phone||'',ownerUid:owner?.uid||'',needsAttention:c.needsAttention===true,attentionReason:c.attentionReason||'',updated:c.updated,unread:c.unread||0,manual:c.manual===true,stage:db.drafts[jid]?.stage||'',last:c.messages.at(-1)||null,appointments};}).filter(c=>!q||manage.norm([c.id,c.ownerUid,c.name,c.phone,c.last?.text,...c.appointments.map(a=>a.pet)].join(' ')).includes(q)).sort((a,b)=>b.updated-a.updated);
+   const rows=Object.entries(db.inbox).map(([jid,c])=>{const owner=Object.values(db.owners).find(o=>o.jid===jid);const appointments=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a)).map(publicRow),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid).map(p=>p.name):[];return {id:jid,name:owner?.name||jid.split('@')[0],phone:owner?.phone||'',ownerUid:owner?.uid||'',needsAttention:c.needsAttention===true,attentionReason:c.attentionReason||'',updated:c.updated,unread:c.unread||0,manual:c.manual===true,stage:db.drafts[jid]?.stage||'',last:c.messages.at(-1)||null,appointments,pets};}).filter(c=>!q||manage.norm([c.id,c.ownerUid,c.name,c.phone,c.last?.text,...c.pets,...c.appointments.map(a=>a.pet)].join(' ')).includes(q)).sort((a,b)=>b.updated-a.updated);
    return {conversations:rows.slice(0,100)};
   }
   if(body.action==='inboxThread'){
    const c=db.inbox[body.id];if(!c)throw Error('Conversación no encontrada');
-   const o=Object.values(db.owners).find(x=>x.jid===body.id),session=db.drafts[body.id];
-   return {messages:c.messages,manual:c.manual===true,needsAttention:c.needsAttention===true,attentionReason:c.attentionReason||'',stage:session?.stage||'',session:session?{stage:session.stage,pet:session.pet||'',service:session.service?.name||'',date:session.date||'',hour:session.hour||'',observations:session.observations||'',count:session.count||1,updated:session.updated}:null,owner:o?{uid:o.uid,name:o.name,phone:o.phone}:null,pets:o?Object.values(db.pets).filter(p=>p.ownerUid===o.uid):[],appointments:Object.values(db.appointments).filter(a=>a.jid===body.id).sort((a,b)=>b.updated-a.updated).slice(0,30).map(publicRow)};
+   const o=Object.values(db.owners).find(x=>x.jid===body.id),session=db.drafts[body.id]||c.lastSession;
+   return {messages:c.messages,manual:c.manual===true,needsAttention:c.needsAttention===true,attentionReason:c.attentionReason||'',stage:session?.stage||'',session:session?{stage:session.stage,pet:session.pet||'',service:session.service?.name||'',date:session.date||'',hour:session.hour||'',observations:session.observations||'',count:session.count||1,updated:session.updated,members:(session.members||[]).map(p=>({pet:p.pet,breed:p.breed,service:p.service?.name||'',observations:p.observations||''}))}:null,owner:o?{uid:o.uid,name:o.name,phone:o.phone}:null,pets:o?Object.values(db.pets).filter(p=>p.ownerUid===o.uid):[],appointments:Object.values(db.appointments).filter(a=>a.jid===body.id).sort((a,b)=>b.updated-a.updated).slice(0,30).map(publicRow)};
   }
   if(body.action==='inboxRead'||body.action==='inboxMode'){
    const c=db.inbox[body.id];if(!c)throw Error('Conversación no encontrada');
@@ -269,7 +269,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!jidRE.test(jid||''))return;
   const c=db.inbox[jid]??={messages:[],unread:0,manual:false,updated:now()};
   c.messages.push({id:crypto.randomUUID(),direction,text:String(text??'').slice(0,2000),at:now()});
-  c.messages=c.messages.slice(-60);c.updated=now();if(direction==='in')c.unread=Math.min(999,c.unread+1);
+  c.messages=c.messages.slice(-60);c.updated=now();const d=db.drafts[jid];if(d)c.lastSession=structuredClone(d);if(direction==='in')c.unread=Math.min(999,c.unread+1);
   const ids=Object.keys(db.inbox);if(ids.length>500){ids.sort((a,b)=>db.inbox[b].updated-db.inbox[a].updated);for(const k of ids.slice(500))delete db.inbox[k];}
  }
  async function handoff(sock,jid,reason){write(()=>{const c=db.inbox[jid];c.needsAttention=true;c.attentionReason=reason;c.manual=true;});await send(sock,jid,'Un encargado te brindará atención personalizada. Por favor espera un momento 🐾.');}
@@ -318,7 +318,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
   const priceService=db.settings.services.filter(x=>natural.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
-  if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&!draft(jid)){
+  if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&(!draft(jid)||!['intake','observations'].includes(draft(jid).stage))){
    const candidates=info.ranges.filter(x=>(!priceService||x.service===priceService.name)&&(' '+natural+' ').includes(' '+manage.norm(x.breed)+' '));
    const best=candidates.reduce((n,x)=>Math.max(n,manage.norm(x.breed).length),0),ranges=candidates.filter(x=>manage.norm(x.breed).length===best).slice(0,4);
    const money=n=>'$ '+String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
@@ -326,7 +326,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(/\b(asesor|encargad[oa]|persona real|atencion personalizada|hablar con alguien)\b/.test(natural)){await handoff(sock,jid,'Cliente solicita atención humana');return true;}
   let answer=null;
-  if(/\b(donde|ubicacion|direccion|ubicados|ubicadas)\b/.test(natural)){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
+  if(/\b(donde estan|donde quedan|donde quedan ubicados|donde se ubican|ubicacion|direccion|ubicados|ubicadas|donde queda)\b/.test(natural)&&!['intake','observations'].includes(draft(jid)?.stage)){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
   else if(/\b(incluye|incluido|incluyen)\b/.test(natural)&&/\b(bano|banito)\b/.test(natural)){if(info.bath)answer=info.bath;else{await handoff(sock,jid,'Consulta sobre baño');return true;}}
   else if(/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural))answer='El servicio suele tardar entre 1 y 2 horas, según el comportamiento y las condiciones de la mascota. Te avisaremos en cuanto esté lista.';
   else if(/\b(productos|champu|shampoo)\b/.test(natural)&&/\b(utilizan|usan|utiliza|usan|aplican)\b/.test(natural)){if(info.products)answer=info.products;else{await handoff(sock,jid,'Consulta sobre productos utilizados');return true;}}
@@ -440,7 +440,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      if(/^[1-6]$/.test(text)){d.count=Number(text);d.members=[];reply=startMember();break;}
      // Allow an existing client using the older complete text format to continue.
      if(!parseIntake(body).missing.length){d.count=1;d.members=[];Object.assign(d,parseIntake(body).data);next('photo');reply=prompt.photo;break;}
-     reply='¿Para cuántas mascotas? Responde del 1 al 6.';break;
+     if(!/^\d+$/.test(text)){await handoff(sock,jid,'Solicitud que no coincide con cantidad de mascotas');return true;}reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
     }
     case 'returnPet':{
      if(text==='0'){next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
