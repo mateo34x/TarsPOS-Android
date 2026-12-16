@@ -2,7 +2,12 @@ import UIKit
 import SwiftUI
 import Security
 
-struct AIUsage:Codable{let date:String;let attempts:Int;let measured:Int;let input:Int;let output:Int;let total:Int;let unmeasured:Int;let failed:Int;let unassigned:Int}
+struct AIDiagnostics:Codable{let counts:[String:Int];let averageMs:Int?;let p95UpperMs:Int?}
+struct AIUsage:Codable{let date:String;let attempts:Int;let measured:Int;let input:Int;let output:Int;let total:Int;let unmeasured:Int;let failed:Int;let unassigned:Int;let diagnostics:AIDiagnostics?}
+private func diagnosticLabel(_ key:String)->String{
+ let labels=["provider_http":"Errores HTTP","provider_timeout":"Tiempo agotado","provider_error":"Fallos del proveedor","invalid_plan":"Respuestas inválidas","tool_rejected":"Herramientas rechazadas","tool_error":"Fallos de herramientas","context_missing":"Contexto insuficiente","manual":"Mensajes en modo manual","disabled":"IA desactivada","limited":"Consultas limitadas","unanswered":"Sin respuesta automática"]
+ return labels[key] ?? key
+}
 struct AIHealth:Codable{let configured:Bool;let enabled:Bool;let verified:Bool;let model:String;let used:Int;let limit:Int;let metrics:AIUsage}
 struct Health: Codable { let intelligence:AIHealth?; let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
 struct RemoteDiagnostic: Codable { let stage:String; let kind:String; let status:Int?; let codes:[Int]; let message:String; let at:Double }
@@ -509,8 +514,17 @@ struct Detail:View {
        Text(ai.metrics.total.formatted()).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().foregroundStyle(Brand.accent)
        Text("Tokens medidos · "+ai.metrics.date+" UTC").font(.caption).foregroundStyle(.secondary)
        statusRow("Entrada",ai.metrics.input.formatted());statusRow("Salida",ai.metrics.output.formatted());statusRow("Consultas del negocio",String(ai.metrics.attempts));statusRow("Sin medición",String(ai.metrics.unmeasured));statusRow("Fallidas",String(ai.metrics.failed))
+       statusRow("Exitosas",max(0,ai.metrics.attempts-ai.metrics.failed).formatted())
+       statusRow("Consultas disponibles",max(0,ai.limit-ai.used).formatted())
+       if let d=ai.metrics.diagnostics{
+        if let average=d.averageMs{statusRow("Latencia promedio",average.formatted()+" ms")}
+        if let p95=d.p95UpperMs{statusRow("p95 (límite del intervalo)","≤ "+p95.formatted()+" ms")}
+        ForEach(["provider_http","provider_timeout","provider_error","invalid_plan","tool_rejected","tool_error","context_missing","manual","disabled","limited","unanswered"],id:\.self){ key in
+         if let count=d.counts[key]{statusRow(diagnosticLabel(key),count.formatted())}
+        }
+       }
        ProgressView(value:Double(ai.used),total:Double(max(1,ai.limit))).tint(Brand.accent)
-       Text("Presupuesto compartido del Android: \(ai.used)/\(ai.limit) consultas. No es el saldo de Cloudflare.").font(.caption).foregroundStyle(.secondary)
+       Text("Presupuesto compartido del Android: \(ai.used)/\(ai.limit) consultas. Las neuronas consumidas se consultan en Cloudflare.").font(.caption).foregroundStyle(.secondary)
        if ai.metrics.unassigned>0{Text("Hay consultas anteriores sin atribución por producto.").font(.caption).foregroundStyle(.orange)}
        if !m.snapshotFresh || !b.online || b.isPaused || ai.metrics.date != utcUsageDay(){Text("Datos anteriores; no se confirma consumo actual.").font(.caption).foregroundStyle(.orange)}
        if let at=b.healthAt{Text("Último reporte: ")+Text(Date(timeIntervalSince1970:at/1000),style:.relative)}
