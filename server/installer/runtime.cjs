@@ -128,7 +128,7 @@ async function connect(){
   setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();
   await connect();return;
  }
- commercial=createPOS({downloadProof:proof});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
+ commercial=createPOS({downloadProof:proof,agentOnly:true});server=start({commercial,getSocket,root,host:'127.0.0.1',port:8768,sessionHealth:()=>health.snapshot()});
  server.on('error',()=>flushExit(73,'Puerto ocupado; no se inicia otra instancia.'));
  server.on('listening',()=>console.log('API interna 127.0.0.1:8768'));
  if(fs.existsSync(path.join(process.env.HOME,'TarsPOS','printer_dynamic')))startUsbMonitor(()=>commercial.printerMode()==='automatic');
