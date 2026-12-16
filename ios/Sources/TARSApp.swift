@@ -293,6 +293,16 @@ struct OrderDetail:View {
             else {
                 OrderRow(order:order)
                 Section("Productos"){ForEach(order.rows("items").indices,id:\.self){i in let item=order.rows("items")[i];Text("\(item.num("qty")) × \(item.str("name"))")};LabeledContent("Domicilio",value:money(order.num("deliveryFee")));Text(order.str("address"));Text(order.str("phone"));Text(order.str("payment"))}
+                Section("Historial de impresión"){
+                    if order.str("printStatus") == "uncertain"{Text("Revisa el papel antes de reimprimir.").foregroundStyle(.orange)}
+                    let entries=order.rows("printHistory")
+                    if entries.isEmpty{Text("Sin registros disponibles").foregroundStyle(.secondary)}
+                    ForEach(Array(entries.indices.reversed()),id:\.self){i in
+                        let h=entries[i]
+                        let labels=["sending":"Enviando","sent":"Enviada","uncertain":"No confirmada","manual":"Manual","disabled":"Desactivada"]
+                        VStack(alignment:.leading){Text(labels[h.str("state")] ?? h.str("state"));Text(Date(timeIntervalSince1970:Double(h.num("at"))/1000),style:.date);Text(Date(timeIntervalSince1970:Double(h.num("at"))/1000),style:.time);Text(h.str("reason")).foregroundStyle(.secondary)}
+                    }
+                }
                 if let c=chat{NavigationLink("Abrir conversación"){Chat(id:c.str("id"))}}
                 if order.flag("hasProof")||order.flag("hasPhoto"){Button("Ver comprobante"){proof=true}}
                 if order.str("stage")=="confirmed"{OrderActions(order:order)}
