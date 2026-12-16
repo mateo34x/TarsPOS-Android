@@ -215,6 +215,10 @@ for(const [label,expected,failure] of [
   time+=16*60*1000;
   assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});
   assert.equal(hits,2);
+  const usage=path.join(dir,'usage','2026-12-16');
+  fs.writeFileSync(path.join(usage,'100.call'),JSON.stringify({kind:'pos'}));
+  const final=i.status('pos').metrics;
+  assert.deepEqual([final.attempts,final.succeeded,final.failed],[3,1,1]);
  });
 }
 test('Transactional output renders only the verified tool result',async()=>{

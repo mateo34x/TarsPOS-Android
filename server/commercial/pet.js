@@ -973,12 +973,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
       d.pendingCorrection=extracted;next('correctionPet');
       await send(sock,jid,'¿Para cuál mascota deseas corregir esos datos? '+d.members.map(x=>x.pet).join(' · '));return true;
      }
-     d.editMemberIndex??=0;Object.assign(d,d.members[d.editMemberIndex]);Object.assign(d,patch);
+     d.editMemberIndex??=0;Object.assign(d,d.members[d.editMemberIndex]);
     }
     for(const k of ['owner','phone'])if(patch[k]||clear.includes(k)){
      for(const x of d.members)if(patch[k])x[k]=patch[k];else delete x[k];
     }
-    if(replacement||patch.pet&&d.pet&&manage.norm(patch.pet)!==manage.norm(d.pet)){
+    if(replacement&&!patch.pet||patch.pet&&manage.norm(patch.pet)!==manage.norm(d.pet)){
      for(const k of ['petUid','pet','breed','size','species','sex','photo','photoDigest','observations','petChoices','agentAwait'])delete d[k];
      d.newPetSelected=true;
     }
