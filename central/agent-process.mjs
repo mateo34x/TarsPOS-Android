@@ -16,10 +16,10 @@ function identity(){
 try{
  switch(process.argv[2]){
  case 'journal':journal();break;
- case 'current':{const r=identity();if(r.version!=='0.0.7')throw Error('Versión anterior');process.kill(r.pid,0);break;}
+ case 'current':{const r=identity();if(r.version!=='0.0.8')throw Error('Versión anterior');process.kill(r.pid,0);break;}
  case 'orphan':{
   journal();const r=identity();
-  if(!['0.0.5','0.0.6','0.0.7'].includes(r.version))throw Error('Versión no reconocida');
+  if(!['0.0.5','0.0.6','0.0.7','0.0.8'].includes(r.version))throw Error('Versión no reconocida');
   const status=fs.readFileSync('/proc/'+r.pid+'/status','utf8');
   if(!/^PPid:\s+1\s*$/m.test(status))throw Error('Proceso no huérfano');
   journal();if(identity().pid!==r.pid)throw Error('Proceso cambió');
