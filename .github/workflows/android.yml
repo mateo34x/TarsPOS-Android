@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016, pet-bot-v017]
+    branches: [pet-v001, pet-management-v008, pet-delivery-v015, pet-ui-v016, pet-bot-v017, pet-intelligence-v018]
   workflow_dispatch:
 jobs:
   apk:
@@ -13,7 +13,8 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix server && npm test --prefix server
       - run: |
-          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs
+          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          bash -n server/installer/intelligence-setup.sh
           node --test pet/remote-gate-test.mjs
           node --test server/qa/installer-resume-test.cjs
           bash -n pet/install.sh
