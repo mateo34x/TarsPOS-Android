@@ -105,7 +105,7 @@ struct PetManagementView: View {
             .navigationTitle(cashier ? "Caja":"Clientes")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
-                ToolbarItem(placement:.primaryAction){if cashier{Button("Actualizar"){Task{await load()}}.disabled(busy)}else{Button{begin("saveOwner")}label:{Image(systemName:"person.badge.plus").font(.title3)}.accessibilityLabel("Nuevo cliente")}}
+                ToolbarItem(placement:.primaryAction){if cashier{Button{incomeExpanded=true;showIncome=true}label:{Image(systemName:"chart.bar")}.accessibilityLabel("Ingresos y estadísticas");Button("Actualizar"){Task{await load()}}.disabled(busy)}else{Button{begin("saveOwner")}label:{Image(systemName:"person.badge.plus").font(.title3)}.accessibilityLabel("Nuevo cliente")}}
             }
             .task(id:connectionScope){clientPhotos.removeAll();await pollManagement()}
             .task(id:query+"|"+String(page)){guard !cashier else{return};try? await Task.sleep(nanoseconds:300_000_000);guard !Task.isCancelled else{return};await load()}
@@ -151,7 +151,6 @@ struct PetManagementView: View {
     @ViewBuilder private var cashSections:some View {
         let current=data.obj("current")
         saleHero
-        Button{showIncome=true}label:{Label("Ingresos y estadísticas",systemImage:"chart.bar")}
         if pendingSale{
             Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text(pos.recoveryError.isEmpty ? "Reintenta la solicitud original con el mismo servidor y modo para no duplicar ventas.":pos.recoveryError).font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy || !pos.canResumeSale)}}
         }else{
@@ -175,7 +174,6 @@ struct PetManagementView: View {
                 }.buttonStyle(.plain)}
             }
             Button("Vaciar selección"){cart=[:];selectedService=[:]}
-            HStack(spacing:7){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","wallet.pass","mixed")}.disabled(pendingSale)
             paymentPanel
             Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
         }
@@ -207,7 +205,7 @@ struct PetManagementView: View {
         VStack(alignment:.leading,spacing:10){
             Text("Total de la venta").font(.subheadline.weight(.semibold)).foregroundStyle(TarsTheme.muted)
             HStack(alignment:.lastTextBaseline){Text(cop(total)).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1);Spacer(minLength:6);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption).foregroundStyle(TarsTheme.muted)}
-
+            HStack(spacing:7){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","wallet.pass","mixed")}.disabled(pendingSale)
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:22))
     }
     private var dailyIncome:some View{
@@ -323,6 +321,7 @@ struct PetManagementView: View {
                 Spacer(minLength:0)
                 Menu{Button("Ver historial"){Task{await getHistory(p)}};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Image(systemName:"ellipsis.circle").font(.system(size:26)).frame(width:44,height:44)}.accessibilityLabel("Acciones")
             }
+            Button{begin("walkIn",p)}label:{Label("Atención inmediata",systemImage:"pawprint")}.buttonStyle(.bordered)
             Button{begin("manualAppointment",p)}label:{Label("Agendar cita",systemImage:"calendar.badge.plus").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:Capsule())}.buttonStyle(.plain)
             if due{Button{reminderPet=p;showReminder=true}label:{Label("Recordar por WhatsApp",systemImage:"paperplane")}.buttonStyle(.bordered)}
         }}.task(id:connectionScope+digest){if !digest.isEmpty && clientPhotos[digest]==nil{await fetchClientPhoto(p,digest)}}
@@ -348,7 +347,7 @@ struct PetManagementView: View {
                 if edit=="saveProduct"{TextField("Nombre del producto",text:$name);TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Stock",text:$stock).keyboardType(.numberPad);Toggle("Disponible para venta",isOn:$productActive)}
                 if edit=="saveOwner"{TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);TextField("Notas",text:$notes)}
                 if edit=="savePet"{TextField("Nombre mascota",text:$name);Picker("Especie",selection:$species){Text("Perro").tag("dog");Text("Gato").tag("cat");Text("Sin indicar").tag("unknown")};TextField("Raza",text:$breed);TextField("Tamaño",text:$size);TextField("Notas",text:$notes);TextField("Alergias",text:$allergies);TextField("Frecuencia en días",text:$days).keyboardType(.numberPad)}
-                if edit=="recordService" || edit=="manualAppointment"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}}.onChange(of:service){_ in manualSlots=[];manualHour=""};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
+                if edit=="recordService" || edit=="manualAppointment" || edit=="walkIn"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}}.onChange(of:service){_ in manualSlots=[];manualHour=""};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
                 if edit=="manualAppointment"{
                     DatePicker("Fecha",selection:$manualDate,in:Date()...,displayedComponents:.date).onChange(of:manualDate){_ in manualSlots=[];manualHour=""}
                     Button("Consultar cupos"){Task{await findManualSlots()}}
@@ -407,7 +406,7 @@ struct PetManagementView: View {
         case "saveProduct":payload["name"]=name;payload["price"]=Int(amount) ?? -1;payload["stock"]=Int(stock) ?? -1;payload["active"]=productActive;if !target.isEmpty{payload["productId"]=target.str("id");payload["revision"]=target.num("revision")}
         case "saveOwner":payload["name"]=name;payload["phone"]=phone;payload["notes"]=notes;if !target.isEmpty{payload["ownerUid"]=target.str("uid")}
         case "savePet":payload["ownerUid"]=ownerID;payload["name"]=name;payload["breed"]=breed;payload["size"]=size;payload["species"]=species;payload["notes"]=notes;payload["allergies"]=allergies;payload["intervalDays"]=Int(days) ?? -1;if !target.isEmpty{payload["petUid"]=target.str("uid")}
-        case "recordService","manualAppointment":payload["petUid"]=target.str("uid");payload["requestId"]=requestID;payload["service"]=service;payload["price"]=Int(amount) ?? -1;payload["observations"]=notes;if edit=="manualAppointment"{payload["date"]=manualDateKey;payload["hour"]=manualHour}
+        case "recordService","manualAppointment","walkIn":payload["petUid"]=target.str("uid");payload["requestId"]=requestID;payload["service"]=service;payload["price"]=Int(amount) ?? -1;payload["observations"]=notes;if edit=="manualAppointment"{payload["date"]=manualDateKey;payload["hour"]=manualHour}
         case "openCash":payload["opening"]=Int(amount) ?? -1
         case "closeCash":payload["shiftId"]=target.str("id");payload["counted"]=Int(amount) ?? -1
         case "checkout":payload["id"]=target.str("id");payload["cash"]=Int(amount) ?? -1;payload["transfer"]=Int(transfer) ?? -1;payload["transferConfirmed"]=confirmed
