@@ -6,6 +6,18 @@ const money=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 function amount(v){if(!money(v))throw Error('Valor COP inválido');return v;}
 function phone(v){let p=String(v??'').replace(/[\s()+-]/g,'');if(/^3\d{9}$/.test(p))p='57'+p;return /^[1-9]\d{7,14}$/.test(p)?p:'';}
 const actions=new Set(['management','saveOwner','savePet','petHistory','recordService','openCash','checkout','closeCash','saveProduct','productSale','saleProof','petFinalPhoto','finishDelivery']);
+// PET runs with a single writer under the runtime flock. Android SELinux may
+// reject hard links even inside Termux private storage. Publish using same-dir rename.
+function storePrivatePhoto(dir,digest,bytes){
+ const file=path.join(dir,digest+'.jpg');
+ const verify=()=>{if(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==digest)throw Error('Archivo de foto existente no coincide; conserva tus datos y contacta soporte');};
+ try{verify();return;}catch(e){if(e.code!=='ENOENT')throw e;}
+ const tmp=path.join(dir,'.tmp-'+crypto.randomUUID());let fd;
+ try{
+  fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
+  fs.renameSync(tmp,file);verify();
+ }finally{if(fd!==undefined)try{fs.closeSync(fd);}catch{}try{fs.unlinkSync(tmp);}catch{}}
+}
 function management(db,write,now,today,shift,publicRow,body,proofs){
  const cash=db.cash;db.products??={};
  const finalDir=proofs&&path.join(path.dirname(proofs),'delivery-photos');
@@ -14,8 +26,7 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
   const bytes=Buffer.from(value,'base64');
   if(bytes.length<4||bytes.length>180000||bytes.toString('base64')!==value||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('Foto final JPEG inválida');
   const digest=crypto.createHash('sha256').update(bytes).digest('hex');
-  fs.mkdirSync(finalDir,{recursive:true,mode:0o700});const file=path.join(finalDir,digest+'.jpg');
-  const tmp=path.join(finalDir,'.tmp-'+crypto.randomUUID());try{fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});try{fs.linkSync(tmp,file);}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==digest)throw e;}}finally{try{fs.unlinkSync(tmp);}catch{}}
+  fs.mkdirSync(finalDir,{recursive:true,mode:0o700});storePrivatePhoto(finalDir,digest,bytes);
   return digest;
  }
  function deliver(a,digest){
@@ -131,7 +142,7 @@ function management(db,write,now,today,shift,publicRow,body,proofs){
   const items=ids.map(id=>{const p=db.products[id],q=qty[id],row=input.find(x=>x.id===id);if(!p||!p.active||p.stock<q)throw Error('Producto no disponible o stock insuficiente');if(row.price!==p.price)throw Error('El precio cambió. Actualiza el carrito.');return {id,name:p.name,price:p.price,quantity:q,total:p.price*q};});
   const total=amount((a?.price??0)+items.reduce((n,x)=>n+x.total,0));if(c+t!==total)throw Error('Efectivo y transferencia deben sumar el total');
   const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items,proofDigest};
-  if(bytes){const file=path.join(proofs,proofDigest+'.jpg'),tmp=path.join(proofs,'.tmp-'+crypto.randomUUID());try{fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});try{fs.linkSync(tmp,file);}catch(e){if(e.code!=='EEXIST'||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==proofDigest)throw e;}}finally{try{fs.unlinkSync(tmp);}catch{}}}
+  if(bytes)storePrivatePhoto(proofs,proofDigest,bytes);
   write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;if(delivery)deliver(a,finalDigest);});return {message:delivery?'Cobro y entrega registrados':'Venta registrada',sale};
  }
  case 'closeCash':{
