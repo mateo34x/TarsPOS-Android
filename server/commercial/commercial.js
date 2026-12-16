@@ -996,7 +996,7 @@ const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sam
 let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
 let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;let turnPlan=null;
 const router=createTurnRouter(intelligence,'pos',{scope:active?.chat||chat,stage:active?.stage||'idle',media:mediaKind(msgContent(m)||{}),test:own||admin||!!active?.test});
-async function askAI(){turnPlan=await router.ask(body);if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
+async function askAI(control=false){turnPlan=await router.ask(body,{control});if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
 try{
 const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){if(!test){const draft=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));save();return draft;}let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
@@ -1072,13 +1072,13 @@ if(!own&&!service().open){
 }
 // Intercept unresolved questions before a data-entry stage can mistake them
 // for a recipient name, address or other transaction data.
-if(!own&&active&&typeof body==='string'&&!/[\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(phrase(body)))&&
+if(!own&&active&&typeof body==='string'&&!/[\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|cuando|me puedes|me podrias|quisiera saber|quiero saber|necesito saber|quiero consultar|quisiera consultar|necesito ayuda|no entiendo)\b/.test(phrase(body)))&&
  ![menuIntent,statusIntent,humanIntent,greeting,thanks,cancelIntent,changeOrderIntent,locationChangeIntent,newOrderIntent,additionalOrderIntent].some(fn=>fn(p))){
  const parsed=analyzeOrder(body,PRODUCTS);
  if(!Object.keys(parsed.values).length&&!parsed.invalid.length){
   if(/\b(?:cuanto (?:cuesta|vale)|precio de)\b/.test(p))p='menu';
   else{
-   const plan=await askAI();
+   const plan=await askAI(true);
    if(plan?.intent==='MENU')p='menu';
    else if(plan?.intent==='STATUS')p='estado de mi pedido';
    else if(plan?.intent==='HUMAN')p='hablar con alguien';
@@ -1152,6 +1152,15 @@ if(!own&&ongoing.length&&(!active||emptyDraft)){
    return true;
  }
  if(!additional){
+   // A registered order does not make every new message a status query.
+   if(!greeting(p)&&!menuIntent(p)&&!statusIntent(p)){
+    const plan=await askAI(true);
+    if(plan?.intent==='MENU'){await draftFlow.sendMenu(s,chat);return true;}
+    if(plan?.intent==='HUMAN'){await changeHuman(s,latest,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
+    if(plan?.intent==='THANKS'){await reply('¡Con mucho gusto! 😊');return true;}
+    if(plan?.intent==='ORDER'){await reply('Tienes un pedido activo. ¿Quieres realizar otro pedido adicional? Escribe «Quiero otro pedido» para confirmarlo.');return true;}
+    if(plan?.intent!=='STATUS'){router.clarify();await reply('Tu pedido sigue activo. ¿Qué necesitas consultar: el menú, el estado, realizar otro pedido o hablar con un encargado?');return true;}
+   }
    await reply(statusText()+'\nSi deseas otro pedido, escribe «Quiero otro pedido». Si deseas cambiar tu orden, escribe «Quiero modificar mi pedido».');return true;
  }
  // Reuse an existing empty draft rather than creating another; never alter the confirmed order.
