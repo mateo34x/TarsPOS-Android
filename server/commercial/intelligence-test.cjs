@@ -200,3 +200,23 @@ test('private form allows only filtered conversational interruptions to reach AI
  assert.equal(await r2.ask('Nombre: Ana Fernanda\nTeléfono: 3001234567',{control:true}),null);
  assert.equal(seen.length,1);
 });
+
+test('AI dialogue agent uses context, protects private data and validates tool result templates',async()=>{
+ const {agentProjection,validAgentPlan,agentSocket}=require('./intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-agent-'));let answer={action:'REPEAT_SERVICE',message:'Voy a revisar su servicio anterior.\n{{RESULT}}'},hits=0,payload;
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async(_,opts)=>{hits++;payload=JSON.parse(opts.body);return {ok:true,json:async()=>({choices:[{message:{content:'\x60\x60\x60json\n'+JSON.stringify(answer)+'\n\x60\x60\x60'}}]})};}});
+  const plan=await ai.agentTurn('pet','Lo de siempre para Molly 3001234567',{scope:'573001234567@lid',stage:'returnService',context:{previousService:true,knownPet:true,isRepeat:true,raw:'PRIVATE'}});
+  assert.deepEqual(plan,answer);assert.match(payload.messages[1].content,/siempre/);assert.ok(!/Molly|3001234567|PRIVATE|573001234567/i.test(JSON.stringify(payload)));
+  await ai.agentTurn('pet','Lo de siempre para Molly 3001234567',{scope:'573001234567@lid',stage:'returnService',context:{previousService:true,knownPet:true,isRepeat:true}});assert.equal(hits,2);
+  assert.ok(!agentProjection('pet','Nombre: Ana Fernanda\nTeléfono: 3001234567',{stage:'intake'}).includes('Fernanda'));
+  const out=[],sock={sendMessage:async(jid,m)=>out.push(m.text)};
+  await agentSocket(sock,['12345@lid'],plan).sendMessage('12345@lid',{text:'Baño y corte · precio pendiente de valoración.'});
+  assert.equal(out[0],'Voy a revisar su servicio anterior.\nBaño y corte · precio pendiente de valoración.');
+  answer={action:'BOOK',message:'Cita confirmada. {{RESULT}}'};assert.equal(await ai.agentTurn('pet','agendar'),null);
+  answer={action:'BOOK',message:'{{RESULT}} {{RESULT}}'};assert.equal(await ai.agentTurn('pet','agendar'),null);
+  assert.equal(validAgentPlan('pet',{action:'REPEAT_SERVICE',message:'{{RESULT}}'}),true);
+  assert.equal(validAgentPlan('pos',{action:'REPEAT_SERVICE',message:'{{RESULT}}'}),false);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
