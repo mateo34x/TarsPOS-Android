@@ -3,7 +3,17 @@ import {remoteView} from './provision.mjs';
 export const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)^b.charCodeAt(i)),0)===0;
 const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
-const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
+// AI metrics only: strict whitelist, bounded counters, no provider keys or customer data.
+const intelligence=x=>{
+ if(!x||typeof x!=='object'||!x.metrics||!/^\d{4}-\d{2}-\d{2}$/.test(x.metrics.date||''))return undefined;
+ const m=x.metrics,integer=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max?n:0;
+ const attempts=integer(m.attempts,80),measured=integer(m.measured,attempts);
+ return {configured:x.configured===true,enabled:x.enabled===true,verified:x.verified===true,
+  model:x.model==='@cf/google/gemma-4-26b-a4b-it'?x.model:'unknown',
+  used:integer(x.used,80),limit:80,
+  metrics:{date:m.date,attempts,measured,input:integer(m.input,800000000),output:integer(m.output,800000000),total:integer(m.total,800000000),unmeasured:attempts-measured,failed:integer(m.failed,attempts),unassigned:integer(m.unassigned,80)}};
+};
+const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,intelligence:intelligence(x.intelligence),version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
 export function controlInterval(count){return count<=4?10:count<=8?20:count<=12?30:count<=24?60:120;}
