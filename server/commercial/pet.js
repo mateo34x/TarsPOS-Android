@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
-const {createIntelligence,conversationSocket,prepareReply,mediaKind,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,prepareReply,mediaKind}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const booking=require('./pet-booking');
 const DAY=86400000,MIN=60000,ZONE='America/Bogota';
@@ -348,27 +348,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual)return true;
   const media=m.message?.ephemeralMessage?.message||m.message||{};
-  let turnPlan=null;
-  if(!classified&&!testMode&&intelligence.enabled?.()&&!/\b(asesor|encargad[oa]|persona real|atencion personalizada|hablar con alguien)\b/.test(natural)){
-   const kind=mediaKind(media);
-   turnPlan=await intelligence.planTurn('pet',body,{scope:jid,stage:draft(jid)?.stage||'idle',media:kind});
-   if(!turnPlan){
-    if(kind==='image'&&draft(jid)?.stage==='photo')turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; guardaremos la foto con el sistema de citas.'};
-    else{await send(sock,jid,UNAVAILABLE+' Escribe «ENCARGADO» si necesitas ayuda.');return true;}
-   }
-   const compose=intelligence.composeReply&&!turnPlan.opening.startsWith('El asistente inteligente no está disponible')?(type,choices)=>intelligence.composeReply('pet',turnPlan,draft(jid)?.stage||'idle',type,choices,{scope:jid}):null;
-   sock=conversationSocket(sock,[jid],turnPlan,compose);
-  }
+  const router=createTurnRouter(intelligence,'pet',{scope:jid,stage:draft(jid)?.stage||'idle',media:mediaKind(media),test:testMode||classified});
+  let appliedPlan=null;
+  const aiPlan=async(raw=body)=>{const plan=await router.ask(raw);if(plan&&!appliedPlan){sock=conversationSocket(sock,[jid],plan);appliedPlan=plan;}return plan;};
+  try{
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
   // Read-only questions must not overwrite an active appointment draft.
-  const questionLike=typeof body==='string'&&!/[\d\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(natural));
-  if(turnPlan&&draft(jid)&&questionLike&&mediaKind(media)==='text'){
-   const queries={LOCATION:'¿Dónde están ubicados?',BATH:'¿Qué incluye el baño?',DURATION:'¿Cuánto demora el servicio?',PRODUCTS:'¿Qué productos utilizan?',CATALOG:'¿Ustedes venden productos?',STATUS:'¿Cómo está mi mascota?'};
-   if(queries[turnPlan.intent])return handleInner(m,sock,queries[turnPlan.intent],true);
-  }
+  const questionLike=typeof body==='string'&&!/[\n@]/.test(body)&&(/[¿?]/.test(body)||/^(?:que|cual|cuanto|como|donde|me puedes|me podrias)\b/.test(natural));
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
   const priceService=db.settings.services.filter(x=>natural.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
-  if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&(!draft(jid)||!['intake','observations'].includes(draft(jid).stage))){
+  if(priceQuestion&&!/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural)&&(!draft(jid)||questionLike||!['intake','observations'].includes(draft(jid).stage))){
    const candidates=info.ranges.filter(x=>(!priceService||x.service===priceService.name)&&(' '+natural+' ').includes(' '+manage.norm(x.breed)+' '));
    const best=candidates.reduce((n,x)=>Math.max(n,manage.norm(x.breed).length),0),ranges=candidates.filter(x=>manage.norm(x.breed).length===best).slice(0,4);
    const money=n=>'$ '+String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
@@ -376,7 +365,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   if(/\b(asesor|encargad[oa]|persona real|atencion personalizada|hablar con alguien)\b/.test(natural)){await handoff(sock,jid,'Cliente solicita atención humana');return true;}
   let answer=null;
-  if(/\b(donde estan|donde quedan|donde quedan ubicados|donde se ubican|ubicacion|direccion|ubicados|ubicadas|donde queda)\b/.test(natural)&&(!['intake','observations'].includes(draft(jid)?.stage)||(classified&&questionLike))){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
+  if(/\b(donde estan|donde quedan|donde quedan ubicados|donde se ubican|ubicacion|direccion|ubicados|ubicadas|donde queda)\b/.test(natural)&&(!['intake','observations'].includes(draft(jid)?.stage)||questionLike)){if(info.address&&info.maps)answer=info.address+'\n'+info.maps;else{await handoff(sock,jid,'Consulta de ubicación sin configurar');return true;}}
   else if(/\b(incluye|incluido|incluyen)\b/.test(natural)&&/\b(bano|banito)\b/.test(natural)){if(info.bath)answer=info.bath;else{await handoff(sock,jid,'Consulta sobre baño');return true;}}
   else if(/\b(demora|demoran|tarda|tardan|duracion|cuanto tiempo)\b/.test(natural))answer='El servicio suele tardar entre 1 y 2 horas, según el comportamiento y las condiciones de la mascota. Te avisaremos en cuanto esté lista.';
   else if(/\b(productos|champu|shampoo)\b/.test(natural)&&/\b(utilizan|usan|utiliza|usan|aplican)\b/.test(natural)){if(info.products)answer=info.products;else{await handoff(sock,jid,'Consulta sobre productos utilizados');return true;}}
@@ -384,7 +373,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
    answer=products.length?'Nuestro catálogo disponible:\n'+products.map(p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP').join('\n')+'\nUn encargado puede ayudarte a comprar.':null;
    if(!answer){await handoff(sock,jid,'Consulta de compra sin catálogo disponible');return true;}
-  }else if((!draft(jid)||(classified&&questionLike))&&/\b(list[oa]|recoger|como esta|como va)\b/.test(natural)&&/\b(perr[oa]|gat[oa]|mascota|peludit[oa])\b/.test(natural)){
+  }else if((!draft(jid)||questionLike)&&/\b(list[oa]|recoger|como esta|como va)\b/.test(natural)&&/\b(perr[oa]|gat[oa]|mascota|peludit[oa])\b/.test(natural)){
    const latest=Object.values(db.appointments).filter(a=>a.jid===jid).sort((a,b)=>(b.updated??0)-(a.updated??0));
    const byPet=new Map();for(const a of latest)if(!byPet.has(a.petUid||a.pet))byPet.set(a.petUid||a.pet,a);
    const relevant=[...byPet.values()].filter(a=>['in_service','completed','delivered','confirmed'].includes(a.status));
@@ -398,7 +387,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   let naturalBooking=plain?booking.parseBooking(body,today(now())):null,attemptedProjection=false;
   if(plain&&!naturalBooking&&!draft(jid)){
    const projected=booking.intentProjection(body,today(now()));
-   if(projected){attemptedProjection=true;const intent=turnPlan?.intent??await intelligence.classify('pet',projected,{test:testMode,scope:jid});if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
+   if(projected){attemptedProjection=true;const intent=(await aiPlan(projected))?.intent;if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
   }
   if(plain&&natural==='nueva solicitud'&&draft(jid)?.pendingPlan){
    naturalBooking=draft(jid).pendingPlan;write(()=>{delete db.drafts[jid];});
@@ -491,18 +480,29 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    // Media re-delivery with a different WhatsApp message ID must not advance a later step.
    return true;
   }else if(upper==='AGENDAR'||!draft(jid)){
-   if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
+   if(upper==='AGENDAR'||/^(hola(?: buenas(?: tardes| noches)?| buenos dias)?|buen[oa]s|buenos dias|buen dia|que mas|holi|buenas tardes|buenas noches)$/.test(natural)||/^(?:puedo|podria|me puedes|me podrias|quiero|quisiera|necesito) (?:agendar|reservar|sacar|programar|solicitar)(?: una? (?:cita|turno))?(?: por favor)?$/.test(natural)||/^(?:tienen|hay) (?:citas|turnos|cupos)(?: disponibles)?$/.test(natural)||(!questionLike&&!/\b(no quiero|no necesito|no puedo|cancelar|reagendar|reprogramar|anular)\b/.test(natural)&&/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural))){
     write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
    }else {
-    if(!classified&&!attemptedProjection&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=turnPlan?.intent??await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
-    if(turnPlan){
-     if(turnPlan.intent==='THANKS'){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
-     if(turnPlan.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
-     await send(sock,jid,'¿Quieres solicitar una cita, consultar nuestros servicios, conocer precios de referencia o revisar el estado de tu mascota? 🐾');return true;
-    }
+    const plan=!classified?await aiPlan():null;
+    const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[plan?.intent];
+    if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);
+    if(plan?.intent==='THANKS'){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
+    if(plan?.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
+    router.clarify();
+    if(intelligence.enabled?.()&&!testMode){await send(sock,jid,'¿Quieres solicitar una cita, consultar nuestros servicios, conocer precios de referencia o revisar el estado de tu mascota? Si necesitas ayuda personalizada, escribe ENCARGADO. 🐾');return true;}
     await handoff(sock,jid,'Mensaje no reconocido');return true;}
-  }else{
-   const d=structuredClone(draft(jid)),next=(stage)=>{delete d.pendingPlan;d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
+   }else{
+    // Do not save an unresolved question as customer data.
+    const stage=draft(jid).stage;
+    const expectedQuestion=(['date','splitDate'].includes(stage)&&!!dates(text))||(['hour','splitHour'].includes(stage)&&!!booking.hourAnswer(text))||(['service','returnService'].includes(stage)&&!!serviceAt(manage.serviceIndex(text,db.settings.services)));
+    if(!classified&&questionLike&&!expectedQuestion){
+     const plan=await aiPlan();
+     const queries={LOCATION:'¿Dónde están ubicados?',BATH:'¿Qué incluye el baño?',DURATION:'¿Cuánto demora el servicio?',PRODUCTS:'¿Qué productos utilizan?',CATALOG:'¿Ustedes venden productos?',STATUS:'¿Cómo está mi mascota?'};
+     if(queries[plan?.intent])return handleInner(m,sock,queries[plan.intent],true);
+     if(plan?.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
+     router.clarify();await send(sock,jid,'No quiero confundir tu pregunta con los datos de tu cita. ¿Puedes aclararme qué quieres consultar? Tu solicitud sigue abierta. Escribe ENCARGADO si prefieres atención personalizada.');return true;
+    }
+    const d=structuredClone(draft(jid)),next=(stage)=>{delete d.pendingPlan;d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
    function startMember(){
     const owner=Object.values(db.owners).find(x=>x.jid===jid),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&!d.members.some(x=>x.petUid===p.uid)):[];
     const n=d.members.length+1;
@@ -543,7 +543,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      if(/^[1-6]$/.test(text)||/^(una?|uno|dos|tres|cuatro|cinco|seis)$/.test(natural)){d.count=/^[1-6]$/.test(text)?Number(text):({un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6})[natural];d.members=[];reply=startMember();break;}
      // Allow an existing client using the older complete text format to continue.
      if(!parseIntake(body).missing.length){d.count=1;d.members=[];Object.assign(d,parseIntake(body).data);next('photo');reply=prompt.photo;break;}
-     if(!/^\d+$/.test(text)&&!turnPlan){await handoff(sock,jid,'Solicitud que no coincide con cantidad de mascotas');return true;}reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
+     if(!/^\d+$/.test(text))router.clarify();reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
     }
     case 'returnPet':{
      if(text==='0'){next('intake');reply=intakeForm().replace('Nombre del cliente:\nTeléfono:\n','');break;}
@@ -598,6 +598,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    }
   }
   await send(sock,jid,prefix+reply);return true;
+  }finally{router.finish();}
  }
  function handle(m,sock,body){const task=chain.then(()=>handleInner(m,sock,body));chain=task.catch(()=>{});return task;}
  async function tick(sock,getSocket=()=>sock){
