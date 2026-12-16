@@ -508,12 +508,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    await send(sock,jid,'Entendido, la solicitud será para otra mascota. '+(fresh.breed?'Anoté la raza '+fresh.breed+'. ':'')+intakeQuestion(fresh.agentAwait));
    return true;
   }
-  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){await send(sock,jid,(plan.action==='GREETING'?messages().welcome:plan.message)+(d&&plan.action==='GREETING'?'\n'+resumeText(d):''));return true;}
+  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){const business=clean(businessProfile()?.name,100);
+   const welcome=messages().welcome;
+   await send(sock,jid,(plan.action==='GREETING'?(business&&!manage.norm(welcome).includes(manage.norm(business))?welcome+' Te damos la bienvenida a '+business+'.':welcome):plan.message)+(d&&plan.action==='GREETING'?'\n'+resumeText(d):''));return true;}
   const out=agentSocket(sock,[jid],plan);
   const run=(value,action='DATA',intro='')=>handleInner(m,out,value,true,intro,action);
   const respond=async value=>{await send(out,jid,value);return true;};
   const hasPatch=Object.keys(extracted.patch).length||extracted.clear.length||extracted.replacement;
-  const scheduleChange=Object.keys(extracted.schedule).length||extracted.ambiguousHour;
+  const scheduleChange=Object.keys(extracted.schedule).length||!!extracted.ambiguousHour;
   if(!db.rescheduleDrafts[jid]&&['DATA','BOOK'].includes(plan.action)&&!cancelCue&&!restartCue&&!repeat&&
      (hasPatch||d&&(extracted.correction||d.stage==='confirm')&&(scheduleChange||extracted.count))){
    if(!d&&(!extracted.patch.service&&!extracted.patch.pet&&plan.action!=='BOOK'))return respond('¿Quieres usar esos datos para una cita nueva?');
@@ -524,6 +526,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(faq[plan.action]&&!['PRICE','DURATION'].includes(plan.action))return run(plan.action==='PRICE'&&/\b(?:precio|cuesta|valor|vale|cuanto)\b/.test(n)?text:faq[plan.action],'QUERY');
   if(plan.action==='HUMAN'){await handoff(out,jid,'Cliente solicita atención humana mediante Intelligence');return true;}
   if(plan.action==='RESUME')return respond(resumeText(d));
+  if(plan.action==='HISTORY'){
+   if(!/\b(?:historial|visitas|servicios anteriores|ultimas citas|ultima visita)\b/.test(n))return respond('¿De cuál mascota deseas consultar el historial?');
+   const history=Object.values(db.appointments).filter(a=>a.jid===jid&&['completed','delivered'].includes(a.status))
+    .sort((a,b)=>b.start-a.start);
+   const named=pets.filter(p=>(' '+n+' ').includes(' '+manage.norm(p.name)+' '));
+   if(!named.length&&/\bhistorial de (?!mi mascota\b|mis mascotas\b|servicios\b|citas\b)/.test(n))return respond('No encontré una mascota con ese nombre en tu cuenta.');
+   const requested=appointmentMatches(history,text);
+   const filtered=requested.filter(a=>(!d?.petUid||named.length||a.petUid===d.petUid)&&(!named.length||named.some(p=>a.petUid===p.uid)));
+   return respond(filtered.length?filtered.slice(0,10).map(a=>appointmentDetails(a)+' · '+statusLabel[a.status]).join('\n'):'No encontré servicios anteriores que coincidan en tu cuenta.');
+  }
   if(plan.action==='DURATION')return respond(db.settings.services.map(s=>s.name+' · '+s.minutes+' min').join('\n'));
   if(plan.action==='PRICE'){
    const entries=db.priceCatalog.filter(x=>(!serviceAt(service)||x.service===serviceAt(service).name)&&
@@ -547,6 +559,18 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    return run('AGENDAR','BOOK');
   }
   if(plan.action==='REPEAT_SERVICE'){
+   if(!repeat)return respond('¿Deseas repetir un servicio anterior? '+resumeText(d));
+   if(!d){
+    const named=pets.filter(p=>(' '+n+' ').includes(' '+manage.norm(p.name)+' '));
+    const explicitPet=/\bpara (?!mi mascota\b|mi perro\b|mi perra\b|mi gato\b|mi gata\b)/.test(n);
+    const candidates=named.length||explicitPet?named:pets,pet=candidates.length===1?candidates[0]:null;
+    if(!pet)return respond(candidates.length?'¿Para cuál mascota? '+candidates.map(p=>p.name).join(' · '):'Primero necesito identificar tu mascota para consultar el servicio anterior.');
+    const previous=lastService(jid,{petUid:pet.uid});
+    if(!previous||previous.index<0)return respond('No hay un servicio anterior disponible en el catálogo para '+pet.name+'.');
+    write(()=>{db.drafts[jid]={stage:'returnService',count:1,members:[],petUid:pet.uid,pet:pet.name,breed:pet.breed,
+     size:pet.size,species:pet.species,sex:pet.sex,owner:own.name,phone:own.phone,updated:now()};});
+    return run(String(previous.index+1),'DATA','Encontré el último servicio realizado para '+pet.name+': '+previous.last.service+'.\n');
+   }
    if(!d?.petUid||!['returnService','service'].includes(stage))return respond('Primero necesito saber a cuál de tus mascotas te refieres. '+resumeText(d));
    if(!last||last.index<0)return respond('No encuentro un servicio anterior realizado que siga en el catálogo para '+d.pet+'. '+resumeText(d));
    return run(String(last.index+1),'DATA','El último servicio realizado para '+d.pet+' fue '+last.last.service+'. Lo anoté para esta nueva solicitud.\n');
@@ -849,6 +873,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      d.date=d.plan.date;d.hour=d.plan.hour;
      if(d.date&&available(d.date,bookingMinutes(d)).length){
       const slots=available(d.date,bookingMinutes(d));
+      if(!d.hour&&Array.isArray(d.plan.hourChoices)){
+       const valid=d.plan.hourChoices.filter(h=>slots.includes(h));
+       if(valid.length===1)d.hour=valid[0];
+      }
       if(d.hour&&slots.includes(d.hour)){next('confirm');return bookingSummary(d);}
       next('hour');return 'Disponibilidad '+d.date+':\n'+slots.join(' · ')+'\n'+prompt.hour;
      }
@@ -895,7 +923,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     }
     d.count=count||previousCount;
     d.plan={...(d.plan||{}),date:d.date||d.plan?.date,hour:d.hour||d.plan?.hour,...schedule};
-    if(ambiguousHour&&d.plan.hour&&!schedule.hour)delete d.plan.hour;
+    if(ambiguousHour&&!schedule.hour){
+     delete d.plan.hour;
+     d.plan.hourChoices=ambiguousHour;
+    }else if(schedule.hour)delete d.plan.hourChoices;
     if(separate){d.plan.separate=true;d.plan.requests=requests;}
     else if(d.separate&&d.requests)d.plan.requests=structuredClone(d.requests);
     delete d.date;delete d.hour;

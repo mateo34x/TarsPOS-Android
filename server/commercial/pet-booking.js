@@ -70,4 +70,13 @@ function intentProjection(raw,today){
  if(kept.length<2)return '';
  return kept.join(' ')+' fecha u horario indicado';
 }
-module.exports={parseBooking,dateAnswer,hourAnswer,intentProjection};
+function hourChoices(raw){
+ const candidates=times(raw);
+ if(candidates.length!==1||candidates[0].hour)return [];
+ const h=candidates[0].raw.match(/^a las? (\d{1,2}|[a-z]+)(?: |$)/)?.[1];
+ const hour=number(h);
+ if(!Number.isInteger(hour)||hour<1||hour>12)return [];
+ const min=/y media/.test(candidates[0].raw)?'30':/y cuarto/.test(candidates[0].raw)?'15':'00';
+ return [hour%12,hour%12+12].map(v=>String(v).padStart(2,'0')+':'+min);
+}
+module.exports={parseBooking,dateAnswer,hourAnswer,hourChoices,intentProjection};

@@ -539,7 +539,7 @@ test('PET structured booking survives restart and corrections invalidate the rev
  p=make();
  await msg('3001234567');assert.equal(draft().stage,'photo');
  await msg('',true);await msg('Corte de tijera');assert.equal(draft().stage,'confirm');
- await msg('Es hembra, no macho; solo quiero baño, sin corte; mejor el viernes a las 4 de la tarde');
+ await msg('Es hembra, no macho; solo quiero baño, sin corte; mejor el viernes a las 4');
  assert.equal(draft().stage,'confirm');assert.equal(draft().date,'2026-12-18');
  assert.equal(draft().hour,'16:00');assert.match(sent.at(-1),/Toby · Baño/);
  assert.equal(p.list('2026-12-18').appointments.length,0);
@@ -614,4 +614,27 @@ test('PET manual sex integration and configured capacity also apply to legacy re
  assert.ok(!p.available(base.date,60).includes('10:00'));
  assert.ok(!p.available(base.date,60).includes('11:30'));
  assert.equal(p.admin({action:'petHistory',petUid:a}).pet.sex,'F');
+});
+
+test('PET authorized history and direct service repeat use the owner’s real records',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-history-')),jid='573001234567@s.whatsapp.net',other='573001234568@s.whatsapp.net';
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const sent=[];let n=0;
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,
+  intelligence:{enabled:()=>true,agentTurn:async(_,raw)=>({action:/historial/i.test(raw)?'HISTORY':'REPEAT_SERVICE',message:'{{RESULT}}'})},
+  sendMessage:async(_,j,text)=>sent.push(text)});
+ let p=make();p.admin({action:'enabled',enabled:true});
+ const {ownerUid}=p.admin({action:'saveOwner',name:'Mateo',phone:'3001234567'});
+ const {petUid}=p.admin({action:'savePet',ownerUid,name:'Molly',breed:'Cocker',species:'dog',size:'Mediano',sex:'F'});
+ const file=path.join(dir,'agenda.json');const db=JSON.parse(fs.readFileSync(file));db.owners[ownerUid].jid=jid;
+ const start=instant('2026-12-15','09:00');
+ db.appointments['PET-AAAAAAAA']={id:'PET-AAAAAAAA',jid,pet:'Molly',petUid,ownerUid,date:'2026-12-15',start,end:start+90*60000,minutes:90,service:'Baño y corte',status:'delivered'};
+ db.appointments['PET-BBBBBBBB']={...db.appointments['PET-AAAAAAAA'],id:'PET-BBBBBBBB',jid:other,pet:'Nina',petUid:'other'};
+ fs.writeFileSync(file,JSON.stringify(db));p=make();
+ const msg=(body)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{}},{},body);
+ await msg('Ver mi historial');assert.match(sent.at(-1),/Molly · Baño y corte/);assert.doesNotMatch(sent.at(-1),/Nina|BBBBBBBB/);
+ await msg('Quiero repetir el último servicio');assert.match(sent.at(-1),/Molly: Baño y corte/);
+ const draft=JSON.parse(fs.readFileSync(file)).drafts[jid];
+ assert.equal(draft.members[0].petUid,petUid);assert.equal(draft.members[0].sex,'F');
+ assert.equal(Object.keys(JSON.parse(fs.readFileSync(file)).appointments).length,2);
 });

@@ -1,7 +1,7 @@
 'use strict';
 
 const {norm,phone}=require('./pet-management');
-const {dateAnswer,hourAnswer,parseBooking}=require('./pet-booking');
+const {dateAnswer,hourAnswer,hourChoices,parseBooking}=require('./pet-booking');
 const words=s=>norm(s).match(/[a-z0-9]+/g)||[];
 const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
 const includes=(tokens,phrase)=>tokens.some((_,i)=>same(tokens.slice(i,i+phrase.length),phrase));
@@ -77,7 +77,7 @@ function extractIntake(raw,services,today){
  else{
   if(date)result.schedule.date=date;
   if(hour)result.schedule.hour=hour;
-  else if(/\ba las? (?:\d{1,2}|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/.test(n))result.ambiguousHour=true;
+  else{const options=hourChoices(corrected);if(options.length)result.ambiguousHour=options;}
  }
  result.correction=result.replacement||result.clear.length>0||/\b(?:mejor|correct[oa]|corrige|cambia|equivoque|solo quiero|no es|es para otr[oa]|registrar otra mascota)\b/.test(n)||/[,;]\s*no\b/i.test(source);
  return result;
