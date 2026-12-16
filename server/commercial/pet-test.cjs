@@ -334,3 +334,49 @@ test('PET client pagination: newest first, ten per page, search across all clien
   assert.equal(page(1000).offset,20);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET 0.0.17: price range by breed, FAQs, voice notes and personalized attention',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-bot-faq-'));const now=()=>instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net',sent=[];let n=0;
+ try{
+  const p=createPet({dir,now,sendMessage:async(_,j,t)=>sent.push({j,t})}),a=b=>p.admin(b);
+  a({action:'enabled',enabled:true});
+  a({action:'setBotInfo',info:{address:'Calle de prueba 1',maps:'https://maps.google.com/?q=prueba',bath:'Baño, secado y cepillado',products:'Champú para mascotas',ranges:[{breed:'Cocker',service:'Baño',min:35000,max:50000}]}});
+  a({action:'saveProduct',name:'Champú',price:20000,stock:2});
+  const msg=(body,message={})=>p.handle({key:{remoteJid:jid,id:String(++n)},message},{},body);
+  await msg('¿Qué cuesta un baño para un Cocker?');assert.match(sent.at(-1).t,/35\.000.*50\.000/);assert.match(sent.at(-1).t,/condición del pelo/);
+  await msg('¿Dónde están ubicados?');assert.match(sent.at(-1).t,/Calle de prueba 1/);assert.match(sent.at(-1).t,/https:\/\/maps.google.com/);
+  await msg('¿Qué incluye el baño?');assert.match(sent.at(-1).t,/secado y cepillado/);
+  await msg('¿Cuánto demora el servicio?');assert.match(sent.at(-1).t,/1 y 2 horas/);
+  await msg('¿Qué productos utilizan?');assert.match(sent.at(-1).t,/Champú para mascotas/);
+  await msg('¿Puedo comprar un champú?');assert.match(sent.at(-1).t,/20\.000/);
+  await msg('Tengo una consulta especial');assert.match(sent.at(-1).t,/atención personalizada/);assert.equal(a({action:'inbox'}).conversations[0].needsAttention,true);
+  let count=sent.length;await msg('hola');assert.equal(sent.length,count);
+  a({action:'inboxMode',id:jid,manual:false});await msg('',{audioMessage:{}});assert.match(sent.at(-1).t,/encargado/);
+  assert.match(a({action:'inboxThread',id:jid}).attentionReason,/Nota de voz/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('PET 0.0.17: group of three reserves 9:00–13:30; existing profile reuses identity',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-group-'));const now=()=>instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net',sent=[];let n=0;
+ try{
+  const p=createPet({dir,now,downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,j,t)=>sent.push(t)}),a=b=>p.admin(b);
+  a({action:'enabled',enabled:true});
+  const msg=(body,image=false)=>p.handle({key:{remoteJid:jid,id:String(++n)},message:image?{imageMessage:{}}:{}},{},body);
+  await msg('AGENDAR');assert.match(sent.at(-1),/cuántas mascotas/);await msg('3');
+  for(let i=0;i<3;i++){
+   const form=(i===0?'Nombre del cliente: Ana\nTeléfono: 3001234567\n':'')+'Nombre de la mascota: Perro '+i+'\nRaza: Cocker\nEspecie: perro\nTamaño: mediano\nServicio: 1';
+   await msg(form);assert.match(sent.at(-1),/foto actual/);await msg('',true);await msg('Sin problemas de piel');
+  }
+  await msg('HOY');await msg('09:00');await msg('SI');
+  const rows=p.list('2026-12-15').appointments;
+  assert.equal(rows.length,3);assert.equal(new Set(rows.map(x=>x.ownerUid)).size,1);assert.equal(new Set(rows.map(x=>x.groupId)).size,1);
+  assert.ok(rows.every(x=>x.hour==='09:00'&&x.groupEnd===instant('2026-12-15','13:30')));
+  assert.ok(!p.available('2026-12-15',90).includes('12:00'));assert.ok(p.available('2026-12-15',90).includes('13:30'));
+  for(const row of rows){a({action:'quote',id:row.id,price:45000,minutes:90});await msg('ACEPTAR '+row.id);}
+  assert.ok(p.list('2026-12-15').appointments.every(x=>x.status==='confirmed'));
+  a({action:'state',id:rows[0].id,status:'in_service'});a({action:'state',id:rows[0].id,status:'completed'});
+  await msg('¿Ya está listo mi perro?');assert.match(sent.at(-1),/Lista para recoger/);
+  await msg('AGENDAR');await msg('1');assert.match(sent.at(-1),/selecciona una mascota registrada/);await msg('1');await msg('1');assert.match(sent.at(-1),/cupos/);await msg('MAÑANA');await msg('09:00');await msg('SI');
+  const later=p.list('2026-12-16').appointments;assert.equal(later.length,1);assert.equal(later[0].ownerUid,rows[0].ownerUid);assert.ok(rows.some(x=>x.petUid===later[0].petUid));
+  const thread=a({action:'inboxThread',id:jid});assert.equal(thread.pets.length,3);assert.equal(thread.owner.uid,rows[0].ownerUid);assert.ok(thread.session);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
