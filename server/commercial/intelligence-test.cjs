@@ -43,3 +43,17 @@ test('app setup verifies before changing credentials; measured and unmeasured ca
   assert.equal(JSON.parse(fs.readFileSync(path.join(home,'.tars-intelligence','config.json'))).token,credentials.token);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('expanded daily capacity and rolling per-chat window',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-chat-limit-'));let hits=0,time=Date.UTC(2026,11,15,12);
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,now:()=>time,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:'MENU'}}]})};}});
+  const query=n=>'quisiera conocer las opciones '+String.fromCharCode(97+Math.floor(n/26))+String.fromCharCode(97+n%26);
+  assert.equal(CAP,300);assert.equal(ai.status().limit,300);
+  for(let n=0;n<30;n++)assert.equal(await ai.classify('pos',query(n),{scope:'chat-a'}),'MENU');
+  assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),null);assert.equal(hits,30);
+  assert.equal(await ai.classify('pos',query(31),{scope:'chat-b'}),'MENU');assert.equal(hits,31);
+  time+=600001;assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),'MENU');assert.equal(hits,32);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
