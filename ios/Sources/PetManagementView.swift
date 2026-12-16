@@ -9,6 +9,11 @@ struct PetManagementView: View {
     init(cashier:Bool, initialService:JSON=[:]){self.cashier=cashier;let paid = !(initialService["payment"] as? JSON ?? [:]).isEmpty;_selectedService=State(initialValue:paid ? [:]:initialService);_paidDelivery=State(initialValue:paid ? initialService:[:])}
     @State private var data: JSON = [:]
     @State private var query = ""
+    @State private var page=0
+    @State private var searchGeneration=UUID()
+    @State private var shiftExpanded=false
+    @State private var incomeExpanded=true
+    @State private var movementsExpanded=false
     @State private var error = ""
     @State private var busy = false
     @State private var edit = ""
@@ -63,7 +68,7 @@ struct PetManagementView: View {
     private var transferred:Int{payment=="transfer" ? total:payment=="mixed" ? (Int(bank) ?? 0):0}
     private var cashDue:Int{max(0,total-transferred)}
     private var validSale:Bool{!busy && !pendingSale && !data.obj("current").isEmpty && (total>0 || !selectedService.isEmpty) && transferred>=0 && transferred<=total && (payment != "mixed" || (transferred>0 && transferred<total)) && (payment=="transfer" || (Int(tender) ?? 0)>=cashDue) && (transferred==0 || (data.obj("capabilities").flag("paymentProof") && bankVerified && proof != nil)) && (selectedService.isEmpty || (data.obj("capabilities").flag("deliveryPhoto") && deliveryPhoto != nil))}
-    private func cop(_ n:Int)->String { "$ "+n.formatted(.number.locale(Locale(identifier:"es_CO"))) }
+    private func cop(_ n:Int)->String { "$ "+String(n).replacingOccurrences(of:"(?<=\\d)(?=(\\d{3})+$)",with:".",options:.regularExpression) }
     private func date(_ n:Int)->String {
         guard n>0 else{return "Sin visita registrada"}
         let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.timeZone=TimeZone(identifier:"America/Bogota");f.dateFormat="dd/MM/yyyy"
@@ -98,9 +103,11 @@ struct PetManagementView: View {
             .navigationTitle(cashier ? "Caja":"Clientes")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}}
-                ToolbarItem(placement:.primaryAction){Button("Actualizar"){Task{await load()}}.disabled(busy)}
+                ToolbarItem(placement:.primaryAction){if cashier{Button("Actualizar"){Task{await load()}}.disabled(busy)}else{Button{begin("saveOwner")}label:{Image(systemName:"person.badge.plus").font(.title3)}.accessibilityLabel("Nuevo cliente")}}
             }
             .task(id:connectionScope){clientPhotos.removeAll();await pollManagement()}
+            .task(id:query+"|"+String(page)){guard !cashier else{return};try? await Task.sleep(nanoseconds:300_000_000);guard !Task.isCancelled else{return};await load()}
+            .onChange(of:query){_ in page=0}
             .task(id:pickedProof){await importProof()}
             .onChange(of:total){_ in bankVerified=false;proof=nil;pickedProof=nil}
             .onChange(of:selectedService.str("id")){_ in deliveryPhoto=nil;paidDelivery=[:]}
@@ -141,11 +148,12 @@ struct PetManagementView: View {
     }
     @ViewBuilder private var cashSections:some View {
         let current=data.obj("current")
+        saleHero
         dailyIncome
         Panel{VStack(alignment:.leading,spacing:10){
-            Text(current.isEmpty ? "Caja cerrada":"Caja abierta").font(.headline)
+            Button{withAnimation(.easeInOut(duration:0.2)){shiftExpanded.toggle()}}label:{HStack{VStack(alignment:.leading,spacing:4){Label(current.isEmpty ? "Caja cerrada":"Caja abierta",systemImage:current.isEmpty ? "lock":"lock.open").font(.headline);if !current.isEmpty && !shiftExpanded{Text("Ventas del turno · "+cop(current.num("total"))).font(.caption).foregroundStyle(TarsTheme.muted)}};Spacer();Image(systemName:shiftExpanded ? "chevron.up":"chevron.down")}}.buttonStyle(.plain)
             if current.isEmpty{Button("Abrir caja"){begin("openCash")}.buttonStyle(.borderedProminent)}
-            else{
+            else if shiftExpanded{
                 LabeledContent("Ventas del turno",value:cop(current.num("total")))
                 LabeledContent("Base inicial",value:cop(current.num("opening")))
                 LabeledContent("Efectivo",value:cop(current.num("cash")))
@@ -157,8 +165,6 @@ struct PetManagementView: View {
         if pendingSale{
             Panel{VStack(alignment:.leading,spacing:10){Text("Venta pendiente de confirmar").foregroundStyle(.orange).font(.headline);Text(pos.recoveryError.isEmpty ? "Reintenta la solicitud original con el mismo servidor y modo para no duplicar ventas.":pos.recoveryError).font(.caption);Button("Reintentar venta original"){Task{await submitPending()}}.disabled(busy || !pos.canResumeSale)}}
         }else{
-            VStack(alignment:.leading,spacing:6){Text("Total de la venta").font(.subheadline.bold());Text(cop(total)).font(.system(size:42,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption)}
-                .frame(maxWidth:.infinity,alignment:.leading).padding(20).foregroundStyle(TarsTheme.ink).background(LinearGradient(colors:[Color(red:0.89,green:0.85,blue:0.99),TarsTheme.accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24))
             Text("Servicios pendientes (\(data.num("dueCount")))").font(.title2.bold())
             if !selectedService.isEmpty{Button("Quitar "+selectedService.str("pet")+" del carrito"){selectedService=[:];deliveryPhoto=nil}}
             ForEach(Array(data.rows("due").enumerated()),id:\.offset){entry in
@@ -179,15 +185,14 @@ struct PetManagementView: View {
                 }.buttonStyle(.plain)}
             }
             Button("Vaciar selección"){cart=[:];selectedService=[:]}
-            Text("Método de pago").font(.title2.bold())
-            HStack(spacing:8){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","banknote.fill","mixed")}
             paymentPanel
             Button{showPay=true}label:{HStack{Image(systemName:"checkmark.circle.fill");Text("Registrar venta");Spacer();Text(cop(total))}.font(.headline).padding(15).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:RoundedRectangle(cornerRadius:16))}.buttonStyle(.plain).disabled(!validSale).opacity(validSale ? 1:0.45)
         }
-        Text("Movimientos del turno").font(.title2.bold())
-        ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
+        Button{withAnimation(.easeInOut(duration:0.2)){movementsExpanded.toggle()}}label:{HStack{Text("Movimientos del turno").font(.headline);Spacer();Text(String(current.num("count"))).foregroundStyle(TarsTheme.muted);Image(systemName:movementsExpanded ? "chevron.up":"chevron.down")}}.buttonStyle(.plain)
+        if movementsExpanded{ForEach(Array(current.rows("sales").enumerated()),id:\.offset){entry in
             let a=entry.element
             Panel{VStack(alignment:.leading,spacing:6){Text(a.str("service")+" · "+a.str("pet")).font(.headline);Text(cop(a.num("total")));Text("Efectivo "+cop(a.num("cash"))+" · Transferencia "+cop(a.num("transfer"))).font(.caption);if !a.str("proofDigest").isEmpty{Button{Task{await loadProof(a.str("id"))}}label:{Label("Ver comprobante",systemImage:"doc.viewfinder")}.font(.caption)};ForEach(Array(a.rows("items").enumerated()),id:\.offset){row in Text("\(row.element.num("quantity")) × "+row.element.str("name")).font(.caption)}}}
+        }
         }
         Text("Últimos cierres").font(.headline)
         ForEach(Array(data.rows("shifts").enumerated()),id:\.offset){row in
@@ -195,13 +200,20 @@ struct PetManagementView: View {
             if sh.num("closed")>0{Panel{Text(date(sh.num("closed"))+" · Ventas "+cop(sh.num("total"))+" · Diferencia "+cop(sh.num("difference")))}}
         }
     }
+    private var saleHero:some View{
+        VStack(alignment:.leading,spacing:10){
+            Text("Total de la venta").font(.subheadline.weight(.semibold)).foregroundStyle(TarsTheme.muted)
+            HStack(alignment:.lastTextBaseline){Text(cop(total)).font(.system(size:38,weight:.bold,design:.rounded)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1);Spacer(minLength:6);Text("\(cart.values.reduce(0,+)) productos"+(selectedService.isEmpty ? "":" · 1 servicio")).font(.caption).foregroundStyle(TarsTheme.muted)}
+            HStack(spacing:7){payButton("Efectivo","banknote","cash");payButton("Transferencia","arrow.left.arrow.right","transfer");payButton("Mixto","wallet.pass","mixed")}.disabled(pendingSale)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:22))
+    }
     private var dailyIncome:some View{
         let day=data.obj("daily"),total=day.num("total")
         return Panel{VStack(alignment:.leading,spacing:14){
-            Text("Ingresos del día").font(.subheadline).foregroundStyle(TarsTheme.muted)
+            Button{withAnimation(.easeInOut(duration:0.2)){incomeExpanded.toggle()}}label:{HStack{Text("Ingresos del día").font(.subheadline);Spacer();Image(systemName:incomeExpanded ? "chevron.up":"chevron.down")}.foregroundStyle(TarsTheme.muted)}.buttonStyle(.plain)
             Text(cop(total)).font(.system(size:40,weight:.bold)).monospacedDigit().minimumScaleFactor(0.5).lineLimit(1)
             incomeBreakdown("Método de pago",total,[("Efectivo",day.num("cash"),TarsTheme.accent),("Transferencia",day.num("transfer"),TarsTheme.mint)])
-            Divider()
+            if incomeExpanded{Divider()}
             incomeBreakdown("Origen del ingreso",total,[("Servicios",day.num("services"),Color(red:0.99,green:0.92,blue:0.59)),("Productos",day.num("products"),Color(red:0.58,green:0.76,blue:0.99))])
         }}
     }
@@ -211,10 +223,10 @@ struct PetManagementView: View {
             GeometryReader{geo in HStack(spacing:3){ForEach(entries.indices,id:\.self){i in
                 if entries[i].1>0 && total>0{RoundedRectangle(cornerRadius:4).fill(entries[i].2).frame(width:max(0,(geo.size.width-3)*CGFloat(entries[i].1)/CGFloat(total)))}
             }}.frame(maxWidth:.infinity,alignment:.leading).background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:4))}.frame(height:12)
-            ForEach(entries.indices,id:\.self){i in
+            if incomeExpanded{ForEach(entries.indices,id:\.self){i in
                 HStack{Circle().fill(entries[i].2).frame(width:8,height:8);Text(entries[i].0);Spacer();Text(cop(entries[i].1)).monospacedDigit();Text(total>0 ? String(format:"%.1f%%",Double(entries[i].1)*100/Double(total)):"0%").font(.caption).foregroundStyle(TarsTheme.muted)}
                     .font(.subheadline)
-            }
+            }}else{HStack{ForEach(entries.indices,id:\.self){i in HStack(spacing:5){Circle().fill(entries[i].2).frame(width:7,height:7);Text(entries[i].0).font(.caption)};if i==0{Spacer()}}}}
         }
     }
     @ViewBuilder private var deliveryPanel:some View{
@@ -264,7 +276,7 @@ struct PetManagementView: View {
             }}
     }
     private func payButton(_ title:String,_ icon:String,_ value:String)->some View{
-        Button{if payment != value{payment=value;bankVerified=false;proof=nil;pickedProof=nil}}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.caption.bold()).minimumScaleFactor(0.7)}.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))}.buttonStyle(.plain)
+        Button{if payment != value{payment=value;bankVerified=false;proof=nil;pickedProof=nil}}label:{VStack(spacing:8){Image(systemName:icon).font(.title2);Text(title).font(.caption.bold()).minimumScaleFactor(0.7)}.frame(maxWidth:.infinity).padding(.vertical,10).foregroundStyle(payment==value ? TarsTheme.ink:TarsTheme.muted).background(payment==value ? TarsTheme.accent:TarsTheme.bg,in:RoundedRectangle(cornerRadius:14))}.buttonStyle(.plain)
     }
     private func createSale(){
         guard validSale else{return}
@@ -282,17 +294,17 @@ struct PetManagementView: View {
     }
     @ViewBuilder private var clientSections:some View {
         Panel{VStack(alignment:.leading,spacing:8){
-            TextField("Nombre, teléfono o mascota",text:$query)
-            HStack{Button("Buscar"){Task{await load()}};Spacer();Button("Nuevo cliente"){begin("saveOwner")}}
+            HStack{Image(systemName:"magnifyingglass").foregroundStyle(TarsTheme.muted);TextField("Nombre, teléfono o mascota",text:$query);if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill")}}}.padding(12).background(TarsTheme.bg,in:RoundedRectangle(cornerRadius:14))
             Text("Clientes encontrados: \(data.num("ownerCount"))").font(.caption).foregroundStyle(TarsTheme.muted)
         }}
         ForEach(Array(data.rows("owners").enumerated()),id:\.offset){row in
             let o=row.element
-            HStack{Text(o.str("name")).font(.headline);Spacer();Menu{Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")}}label:{Image(systemName:"ellipsis.circle").font(.title2)}}
+            if o.rows("pets").isEmpty{Panel{HStack{Text(o.str("name"));Spacer();Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")};Button{begin("saveOwner",o)}label:{Image(systemName:"ellipsis.circle")}}}}
             ForEach(Array(o.rows("pets").enumerated()),id:\.offset){item in
                 clientCard(o,item.element)
             }
         }
+        HStack{Button{page=max(0,page-1)}label:{Image(systemName:"chevron.left").frame(width:40,height:40)}.disabled(page==0);Spacer();Text("Página "+String(data.num("offset")/10+1)+" de "+String(max(1,(data.num("ownerCount")+9)/10))).font(.caption);Spacer();Button{page+=1}label:{Image(systemName:"chevron.right").frame(width:40,height:40)}.disabled(!data.flag("hasMore"))}.foregroundStyle(TarsTheme.accent)
     }
     private func relativeVisit(_ at:Int)->String{
         guard at>0 else{return "Sin servicio registrado"}
@@ -306,9 +318,9 @@ struct PetManagementView: View {
                 ZStack{RoundedRectangle(cornerRadius:16).fill(TarsTheme.accent.opacity(0.13));if let photo=clientPhotos[digest]{Image(uiImage:photo).resizable().scaledToFill()}else{Image(systemName:"pawprint.fill").font(.largeTitle).foregroundStyle(TarsTheme.accent)}}.frame(width:98,height:112).clipShape(RoundedRectangle(cornerRadius:16))
                 VStack(alignment:.leading,spacing:6){Text(p.str("name")).font(.title2.bold());Text(p.str("breed")).font(.subheadline).foregroundStyle(TarsTheme.muted);Text(o.str("name")).font(.subheadline);Text(relativeVisit(p.num("lastVisit"))).font(.caption.weight(.semibold)).foregroundStyle(due ? .orange:TarsTheme.mint)}
                 Spacer(minLength:0)
+                Menu{Button("Ver historial"){Task{await getHistory(p)}};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Editar cliente"){begin("saveOwner",o)};Button("Agregar mascota"){ownerID=o.str("uid");begin("savePet")};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Image(systemName:"ellipsis.circle").font(.system(size:26)).frame(width:44,height:44)}.accessibilityLabel("Acciones")
             }
-            HStack{Button{Task{await getHistory(p)}}label:{Label("Historial",systemImage:"clock")};Spacer();Menu{Button("Agendar cita manual"){begin("manualAppointment",p)};Button("Editar mascota"){ownerID=o.str("uid");begin("savePet",p)};Button("Registrar servicio realizado"){begin("recordService",p)}}label:{Label("Acciones",systemImage:"ellipsis.circle")}}.font(.subheadline)
-            Button{begin("manualAppointment",p)}label:{Label("Agendar cita",systemImage:"calendar.badge.plus")}.buttonStyle(.bordered)
+            Button{begin("manualAppointment",p)}label:{Label("Agendar cita",systemImage:"calendar.badge.plus").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(TarsTheme.ink).background(TarsTheme.accent,in:Capsule())}.buttonStyle(.plain)
             if due{Button{reminderPet=p;showReminder=true}label:{Label("Recordar por WhatsApp",systemImage:"paperplane")}.buttonStyle(.bordered)}
         }}.task(id:connectionScope+digest){if !digest.isEmpty && clientPhotos[digest]==nil{await fetchClientPhoto(p,digest)}}
     }
@@ -364,9 +376,17 @@ struct PetManagementView: View {
         do{let result=try await pos.request("pet-agenda",["action":"saleProof","saleId":id]);guard let bytes=Data(base64Encoded:result.str("image")),let image=UIImage(data:bytes) else{throw APIError(message:"Comprobante inválido")};viewingProof=image;showProof=true}catch{self.error=error.localizedDescription}
     }
     private func load(silent:Bool=false)async{
-        guard !busy,!fetching else{return};fetching=true;defer{fetching=false}
-        let context=pos.configurationID,mode=pos.mode,search=query
-        do {let value=try await pos.request("pet-agenda",["action":"management","query":search,"revision":data.str("revision")]);guard !Task.isCancelled,context==pos.configurationID,mode==pos.mode,search==query else{return};if !value.flag("unchanged") && !NSDictionary(dictionary:data).isEqual(to:value){data=value};if !silent{error=""}}catch{if !Task.isCancelled && !silent{self.error=error.localizedDescription}}
+        guard !busy else{return}
+        if cashier && fetching{return}
+        let ticket=UUID();searchGeneration=ticket;fetching=true
+        defer{if searchGeneration==ticket{fetching=false}}
+        let context=pos.configurationID,mode=pos.mode,search=query,requested=page
+        do{
+            let value=try await pos.request("pet-agenda",["action":"management","query":search,"offset":cashier ? 0:requested*10,"limit":cashier ? 100:10,"revision":data.str("revision")])
+            guard !Task.isCancelled,searchGeneration==ticket,context==pos.configurationID,mode==pos.mode,search==query,requested==page else{return}
+            if !value.flag("unchanged"){data=value}
+            if !silent{error=""}
+        }catch{if !Task.isCancelled && searchGeneration==ticket && !silent{self.error=error.localizedDescription}}
     }
     private func getHistory(_ p:JSON)async{
         guard !busy else{return};busy=true;defer{busy=false}
