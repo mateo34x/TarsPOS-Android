@@ -1,7 +1,7 @@
 name: TARS iOS - unsigned IPA
 on:
   push:
-    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102]
+    branches: [installer-v100, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102, pos-intelligence-v108]
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
