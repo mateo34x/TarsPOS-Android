@@ -504,7 +504,8 @@ test('Inactividad no cancela pagos, cotizaciones, pedidos confirmados ni atenci�
  assert.equal(f.messages.length,0);
 });
 
-test('Escalado humano persistente: recordatorio Inbox, chat propio, disculpa y regreso al bot',async t=>{
+test('Escalado humano persistente: recordatorios, disculpa y regreso al bot solo con política habilitada',async t=>{
+
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
  await req('action',{action:'enabled',value:true});
  await pickup(f,pos);
@@ -527,6 +528,16 @@ test('Escalado humano persistente: recordatorio Inbox, chat propio, disculpa y r
  assert.equal(f.messages.slice(baseline).filter(m=>m.jid===owner&&/solicitud de atención humana pendiente/.test(m.text)).length,1);
  current=await advance(301);
  assert.equal(f.messages.slice(baseline).filter(m=>m.jid===customer&&/Disculpa la demora/.test(m.text)).length,1);
+ const savedPolicy=process.env.TARS_INBOX_AUTO_RESUME;
+ delete process.env.TARS_INBOX_AUTO_RESUME;
+ t.after(()=>{
+  if(savedPolicy===undefined)delete process.env.TARS_INBOX_AUTO_RESUME;
+  else process.env.TARS_INBOX_AUTO_RESUME=savedPolicy;
+ });
+ current=await advance(601);
+ assert.equal(current.inboxList(false).length,1);
+ assert.equal(f.messages.slice(baseline).filter(m=>m.jid===customer&&/Lamentamos no haber podido/.test(m.text)).length,0);
+ process.env.TARS_INBOX_AUTO_RESUME='1';
  current=await advance(601);
  assert.equal(current.inboxList(false).length,0);
  assert.equal(f.messages.slice(baseline).filter(m=>m.jid===customer&&/Lamentamos no haber podido/.test(m.text)).length,1);
