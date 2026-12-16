@@ -1004,7 +1004,8 @@ if(!admin&&!own&&intelligence.enabled?.()&&!humanIntent(phrase(body))){
       turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; procesaremos este dato con el sistema de pedidos.'};
     }else{await s.sendMessage(chat,{text:UNAVAILABLE+' Escribe «Hablar con alguien» si necesitas ayuda.'});return true;}
   }
-  s=conversationSocket(s,[chat,active?.chat],turnPlan);
+  const compose=intelligence.composeReply&&['MENU','ORDER','STATUS','HUMAN','UNKNOWN','GREETING','THANKS','CONTINUE'].includes(turnPlan.intent)&&!turnPlan.opening.startsWith('El asistente inteligente no está disponible')?(type,choices)=>intelligence.composeReply('pos',turnPlan,active?.stage||'idle',type,choices,{scope:active?.chat||chat}):null;
+  s=conversationSocket(s,[chat,active?.chat],turnPlan,compose);
 }
 const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);const ownerJid=jidNorm(s.user?.id||s.user?.lid);const notice=async text=>{const dest=db.adminGroup||ownerJid;if(dest)try{await send(dest,text);}catch(e){console.error('[POS aviso]',e.message);}};
 function begin(test){if(!test){const draft=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));save();return draft;}let id=String(db.next++).padStart(4,'0');let o={id,chat,whatsappAlias:inboundAlias(m.key,chat),name:safe(m.pushName||'Cliente'),test,stage:'items',items:[],deliveryFee:0,createdAt:Date.now()};db.orders[id]=o;db.active[chat]=id;save();return o;}
