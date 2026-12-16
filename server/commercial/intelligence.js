@@ -93,8 +93,8 @@ function commercialSpeech(raw){
  const text=String(raw??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
  const cancel=/\b(?:cancel\w*|anul\w*)\b/.test(text);
  const change=/\b(?:cambi\w*|reagend\w*|reprogram\w*|reinici\w*)\b/.test(text);
- if(cancel&&(/\bno\s+(?:(?:quiero|deseo|voy a)\s+)?(?:cancel\w*|anul\w*)\b/.test(text)||/\b(?:pero|aunque)\s+(?:mejor\s+)?no\b/.test(text)))return 'withdrawal';
- if(change&&/^\s*no\s+(?:(?:quiero|deseo|voy a)\s+)?(?:cambi\w*|reagend\w*|reprogram\w*|reinici\w*)\b/.test(text))return 'withdrawal';
+ if(cancel&&(/\bno\s+(?:(?:quiero|deseo|voy a|necesito|quisiera|debes|vayas a|puedes)\s+)?(?:cancel\w*|anul\w*)\b/.test(text)||/\b(?:pero|aunque)\s+(?:mejor\s+)?no\b/.test(text)))return 'withdrawal';
+ if(change&&/^\s*no\s+(?:(?:quiero|deseo|voy a|necesito|quisiera|debes|vayas a|puedes)\s+)?(?:cambi\w*|reagend\w*|reprogram\w*|reinici\w*)\b/.test(text))return 'withdrawal';
  if((cancel||change||/\b(?:no\s+puedo|no\s+podre)\s+(?:ir|asistir)\b/.test(text))&&
    (/[¿?]/.test(text)||/^(?:si\s+(?:no\s+)?(?:puedo|podria|quisiera|quiero)|puedo|podria|como|que pasa|estaba pensando)\b/.test(text)))return 'inquiry';
  return 'statement';
