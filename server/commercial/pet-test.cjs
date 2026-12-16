@@ -433,3 +433,17 @@ test('PET 0.0.20: exact WhatsApp request survives restart, confirms only after i
   assert.match(sent.at(-1),/Aún no es una cita confirmada/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('walk-in starts service, blocks overlap and retries idempotently',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-walkin-'));
+ try{
+ const p=createPet({dir,now:()=>instant('2026-12-16','09:15'),testMode:true});
+ const ownerUid=p.admin({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid;
+ const petUid=p.admin({action:'savePet',ownerUid,name:'Max',size:'Mediano'}).petUid;
+ const req={action:'walkIn',requestId:'walkin-test-000001',petUid,service:'Baño',price:30000};
+ const a=p.admin(req).appointment;assert.equal(a.status,'in_service');
+ assert.equal(p.admin(req).appointment.id,a.id);
+ assert.throws(()=>p.admin({...req,requestId:'walkin-test-000002'}),/capacidad/);
+ assert.equal(p.list('2026-12-16').appointments.length,1);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
