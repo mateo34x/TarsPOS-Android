@@ -9,7 +9,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  let busy=false,cooldown=0;
  function config(){
   try{const file=path.join(root,'config.json'),st=fs.lstatSync(file);if(!st.isFile()||(st.mode&0o077)!==0)return null;const c=JSON.parse(fs.readFileSync(file,'utf8'));
-   if(c.enabled!==true||c.freePlanConfirmed!==true||!/^[a-f0-9]{32}$/i.test(c.account||'')||typeof c.token!=='string'||! /^[A-Za-z0-9_-]{20,200}$/.test(c.token))return null;
+   if(c.freePlanConfirmed!==true||!/^[a-f0-9]{32}$/i.test(c.account||'')||typeof c.token!=='string'||! /^[A-Za-z0-9_-]{20,200}$/.test(c.token))return null;
    return c;
   }catch{return null;}
  }
@@ -26,10 +26,17 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(/[\d@]|https?:|www\.|\b(?:cedula|c[eé]dula|direcci[oó]n|calle|carrera|manzana|barrio|transferencia|comprobante|contrase[nñ]a|tarjeta|cuenta bancaria|me llamo|mi nombre|soy|ubicaci[oó]n exacta)\b/i.test(v))return '';
   const t=v.trim().toLowerCase();return t.length>=8&&t.split(/\s+/).length>=3?t:'';
  }
- function status(){return {configured:!!config(),model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*100,reset:'UTC 00:00',cooldown:now()<cooldown};}
+ function status(){const c=config();return {configured:!!c,enabled:c?.enabled===true,model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*100,reset:'UTC 00:00',cooldown:now()<cooldown};}
+ function setEnabled(enabled){
+  if(typeof enabled!=='boolean')throw Error('Estado de IA inválido');
+  const c=config();if(!c)throw Error('Configura primero el plan gratuito y el token en Termux');
+  const f=path.join(root,'config.json'),tmp=f+'.'+crypto.randomUUID()+'.tmp';
+  try{fs.writeFileSync(tmp,JSON.stringify({...c,enabled}),{mode:0o600,flag:'wx'});fs.renameSync(tmp,f);}finally{try{fs.unlinkSync(tmp)}catch{}}
+  return status();
+ }
  async function classify(kind,raw,{test=false}={}){
   const c=config(),allowed=ALLOWED[kind],safe=sanitize(raw);
-  if(test||!c||!allowed||!safe||now()<cooldown||busy)return null;
+  if(test||c?.enabled!==true||!allowed||!safe||now()<cooldown||busy)return null;
   const key=crypto.createHash('sha256').update(kind+'|'+safe).digest('hex'),old=cache.get(key);
   if(old&&old.until>now())return old.intent;
   try{
@@ -43,6 +50,6 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
   }catch{cooldown=now()+60_000;return null;}finally{busy=false;}
  }
- return {classify,status};
+ return {classify,status,setEnabled};
 }
 module.exports={createIntelligence,MODEL,CAP};
