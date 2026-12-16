@@ -298,3 +298,25 @@ test('PET 0.0.15 Inbox manual handoff, deduplication and queued staff replies',a
   a({action:'inboxMode',id:jid,manual:false});await msg('3','AGENDAR');assert.ok(sent.length>count+1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET Termux hotfix: photo persistence never needs hard links; retry cannot duplicate a sale',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-no-hardlink-')),now=()=>instant('2026-12-15','09:00');
+ const original=fs.linkSync;
+ try{
+  let p=createPet({dir,now}),a=b=>p.admin(b);
+  const ownerUid=a({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid;
+  const petUid=a({action:'savePet',ownerUid,name:'Luna',size:'Mediana'}).petUid;
+  const id=a({action:'recordService',petUid,requestId:'termux-delivery-0001',service:'Baño',price:50000}).id;
+  const shiftId=a({action:'openCash',opening:0}).current.id;
+  const photo=Buffer.from([255,216,255,1,255,217]).toString('base64'),proof=Buffer.from([255,216,255,2,255,217]).toString('base64');
+  const payment={action:'checkout',id,shiftId,cash:20000,transfer:30000,transferConfirmed:true,proofRequired:true,proof,deliver:true,deliveryPhoto:photo};
+  fs.linkSync=()=>{const e=Error('hard link denied');e.code='EACCES';throw e;};
+  const sale=a(payment).sale;assert.equal(a(payment).sale.id,sale.id);
+  assert.equal(a({action:'management'}).daily.total,50000);
+  assert.equal(a({action:'petFinalPhoto',petUid}).image,photo);
+  assert.equal(a({action:'saleProof',saleId:sale.id}).image,proof);
+  p=createPet({dir,now});assert.equal(a(payment).sale.id,sale.id);
+  assert.equal(a({action:'list',date:'2026-12-15'}).appointments[0].status,'delivered');
+  for(const sub of ['delivery-photos','payment-proofs'])assert.ok(fs.readdirSync(path.join(dir,sub)).every(f=>!f.startsWith('.tmp-')));
+ }finally{fs.linkSync=original;fs.rmSync(dir,{recursive:true,force:true});}
+});
