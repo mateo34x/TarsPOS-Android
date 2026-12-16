@@ -659,7 +659,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  async function handleInner(m,sock,body,classified=false,prefix='',agentExecution=''){
   const jid=m.key?.remoteJid;if(m.key?.fromMe||!jidRE.test(jid||''))return false;
   const received=Number(m.messageTimestamp);
-  if(!classified&&received>0&&now()/1000-received>600)return true;
+  if(!classified&&received>0&&(now()/1000-received>600||received-now()/1000>120))return true;
   expire();
   const text=clean(body,500),upper=text.toUpperCase(),natural=manage.norm(text),mid=m.key.id?jid+'|'+m.key.id:'';
   if(!classified&&mid&&db.seen[mid])return true;
