@@ -60,7 +60,7 @@ final class PetManagementPage extends InstallerPage {
         super(a,cashier?"TARS Pet · Caja":"TARS Pet · Clientes",a::closeInstallerPage);
         this.cashier=cashier;this.selectedService=initialService;if(cashier)restorePending();
         query=field("Buscar cliente, teléfono o mascota","",false);
-        if(!cashier){LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"person","Nuevo cliente",()->owner(null)),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));body.addView(PetUI.search(a,query));query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,300);}public void afterTextChanged(android.text.Editable e){}});}else{LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"down","Actualizar caja",this::load),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));}
+        if(!cashier){LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"person","Nuevo cliente",()->owner(null)),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));body.addView(PetUI.search(a,query));query.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){page=0;activity.timer.removeCallbacks(searchTask);activity.timer.postDelayed(searchTask,300);}public void afterTextChanged(android.text.Editable e){}});}else{LinearLayout header=(LinearLayout)screen.getChildAt(0);header.addView(PetUI.iconButton(a,"more","Ingresos y estadísticas",this::showIncome),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));header.addView(PetUI.iconButton(a,"down","Actualizar caja",this::load),new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));}
         body.addView(status);results=a.vertical();body.addView(results);
     }
     private void button(LinearLayout parent,String title,Runnable action){
@@ -103,10 +103,11 @@ final class PetManagementPage extends InstallerPage {
             android.graphics.Bitmap cached=clientPhotos.get(digest);if(cached!=null)image.setImageBitmap(cached);else new Thread(()->{try{JSONObject v=activity.request("pet-agenda",activity.obj("action","petFinalPhoto","petUid",p.optString("uid")),session);byte[] b=android.util.Base64.decode(v.optString("image"),0);android.graphics.Bitmap bm=android.graphics.BitmapFactory.decodeByteArray(b,0,b.length);activity.runOnUiThread(()->{if(active()&&bm!=null){if(clientPhotos.size()>32)clientPhotos.clear();clientPhotos.put(digest,bm);image.setImageBitmap(bm);}});}catch(Exception ignored){}},"pet-client-photo").start();
         }
         LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,activity.dp(44));action.topMargin=activity.dp(12);c.addView(PetUI.action(activity,"Agendar cita","calendar",true,()->manualAppointment(p)),action);
+        button(c,"Atención inmediata",()->walkIn(p));
         if(p.optLong("lastVisit")>0 && System.currentTimeMillis()-p.optLong("lastVisit")>=p.optInt("intervalDays",30)*86400000L)button(c,"Recordar por WhatsApp",()->activity.confirm("Enviar recordatorio","Recomendar una nueva cita para "+p.optString("name"),()->mutate(activity.obj("action","returnReminder","petUid",p.optString("uid"),"requestId",UUID.randomUUID().toString()))));
     }
     private void showIncome(){
-        incomeExpanded=true;ScrollView scroll=new ScrollView(activity);LinearLayout panel=activity.vertical();scroll.addView(panel);dailyCard(panel);new MaterialAlertDialogBuilder(activity).setTitle("Ingresos y estadísticas").setView(scroll).setPositiveButton("Cerrar",null).show();
+        if(snapshot==null)return;incomeExpanded=true;ScrollView scroll=new ScrollView(activity);LinearLayout panel=activity.vertical();scroll.addView(panel);dailyCard(panel);new MaterialAlertDialogBuilder(activity).setTitle("Ingresos y estadísticas").setView(scroll).setPositiveButton("Cerrar",null).show();
     }
     private void dailyCard(LinearLayout parent){
         JSONObject day=snapshot.optJSONObject("daily");if(day==null)return;LinearLayout c=card(parent);long total=day.optLong("total");label(c,"Ingresos del día");c.addView(activity.text(cop(total),35,activity.INK,true));
@@ -122,7 +123,7 @@ final class PetManagementPage extends InstallerPage {
     private LinearLayout card(LinearLayout parent){return PetUI.card(activity,parent);}
     private long total(){long n=selectedService==null?0:selectedService.optLong("price");JSONArray products=rows(snapshot,"products");for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p!=null)n+=p.optLong("price")*quantity(p.optString("id"));}return n;}
     private void renderCash(){
-        saleHero();button(results,"Ingresos y estadísticas",this::showIncome);JSONObject sh=snapshot.optJSONObject("current");        if(pendingSale!=null){LinearLayout recovery=card(results);label(recovery,"Venta pendiente de confirmar. Reintenta la solicitud original para evitar duplicados.");button(recovery,"Reintentar venta original",this::submitPending);renderShift(sh);return;}
+        saleHero();JSONObject sh=snapshot.optJSONObject("current");        if(pendingSale!=null){LinearLayout recovery=card(results);label(recovery,"Venta pendiente de confirmar. Reintenta la solicitud original para evitar duplicados.");button(recovery,"Reintentar venta original",this::submitPending);renderShift(sh);return;}
         label(results,"Servicios pendientes de cobro ("+snapshot.optInt("dueCount")+")");
         if(selectedService!=null)button(results,"Quitar "+selectedService.optString("pet")+" del carrito",()->{selectedService=null;deliveryPhoto="";render();});
         JSONArray due=rows(snapshot,"due");for(int i=0;i<due.length();i++){JSONObject a=due.optJSONObject(i);if(a==null)continue;LinearLayout c=card(results);label(c,a.optString("pet")+" · "+a.optString("service")+" · "+cop(a.optLong("price")));button(c,selectedService!=null&&selectedService.optString("id").equals(a.optString("id"))?"Servicio seleccionado":"Agregar servicio",()->{selectedService=a;deliveryPhoto="";render();});}
@@ -138,7 +139,6 @@ final class PetManagementPage extends InstallerPage {
         }
         if(products.length()==0)label(results,"Añade tu primer producto al catálogo.");
         button(results,"Vaciar selección",()->{cart.clear();selectedService=null;render();});
-        paymentMethods();
         if(sh!=null&&(total()>0||selectedService!=null))button(results,"Registrar venta · "+cop(total()),()->pay(sh));
         renderShift(sh);
     }
@@ -152,9 +152,6 @@ final class PetManagementPage extends InstallerPage {
     }
     private void saleHero(){
         LinearLayout hero=card(results);hero.addView(activity.text("Total de la venta",15,activity.MUTED,true));hero.addView(activity.text(cop(total()),38,activity.INK,true));hero.addView(activity.text(unitCount()+" productos"+(selectedService==null?"":" · 1 servicio"),13,activity.MUTED,false));
-    }
-    private void paymentMethods(){
-        LinearLayout hero=card(results);label(hero,"Método de pago");
         LinearLayout methods=new LinearLayout(activity);LinearLayout.LayoutParams methodsLp=new LinearLayout.LayoutParams(-1,-2);methodsLp.topMargin=activity.dp(12);hero.addView(methods,methodsLp);
         String[] ids={"cash","transfer","mixed"},names={"Efectivo","Transferencia","Mixto"};
         for(int i=0;i<3;i++){String value=ids[i];boolean selected=method.equals(value);LinearLayout tile=activity.vertical();tile.setGravity(android.view.Gravity.CENTER);tile.setBackground(activity.bg(selected?PetUI.ACCENT:PetUI.BG,14));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,activity.dp(76),1);if(i>0)lp.leftMargin=activity.dp(6);methods.addView(tile,lp);tile.addView(PetUI.image(activity,value,selected?activity.DARK:PetUI.MUTED),new LinearLayout.LayoutParams(activity.dp(26),activity.dp(26)));TextView t=activity.text(names[i],11,selected?activity.DARK:PetUI.MUTED,true);t.setSingleLine();t.setGravity(android.view.Gravity.CENTER);tile.addView(t);tile.setContentDescription(names[i]+(selected?", seleccionado":""));tile.setEnabled(pendingSale==null);tile.setOnClickListener(v->{if(pendingSale==null){method=value;render();}});}
@@ -195,6 +192,10 @@ final class PetManagementPage extends InstallerPage {
     private void finishPaid(JSONObject a){
         deliveryPhoto="";LinearLayout l=activity.vertical();deliveryLabel=activity.text("Foto final requerida",14,activity.MUTED,false);l.addView(deliveryLabel);button(l,"Tomar foto final",this::takeDelivery);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(activity).setTitle("Entregar "+a.optString("pet")+" · ya pagada").setView(l).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar",null).create();dialog.show();dialog.getButton(-1).setOnClickListener(v->{if(deliveryPhoto.isEmpty()||processingProof){Toast.makeText(activity,"Toma la foto final",Toast.LENGTH_SHORT).show();return;}dialog.dismiss();mutate(activity.obj("action","finishDelivery","id",a.optString("id"),"deliveryPhoto",deliveryPhoto));deliveryPhoto="";});
+    }
+    private void walkIn(JSONObject p){
+        JSONArray opts=rows(snapshot,"services");ArrayList<String> names=new ArrayList<>();for(int i=0;i<opts.length();i++){JSONObject x=opts.optJSONObject(i);if(x!=null)names.add(x.optString("name"));}if(names.isEmpty())return;
+        new MaterialAlertDialogBuilder(activity).setTitle("Atención inmediata · "+p.optString("name")).setItems(names.toArray(new String[0]),(d,i)->{EditText price=field("Precio acordado COP","",true),notes=field("Observaciones","",false);String req=UUID.randomUUID().toString();form("Iniciar servicio ahora",fields(price,notes),()->{if(val(price).isEmpty())throw new IllegalArgumentException();mutate(activity.obj("action","walkIn","requestId",req,"petUid",p.optString("uid"),"service",names.get(i),"price",number(price),"observations",val(notes)));});}).show();
     }
     private void manualAppointment(JSONObject p){
         JSONArray opts=rows(snapshot,"services");ArrayList<String> names=new ArrayList<>();for(int i=0;i<opts.length();i++){JSONObject x=opts.optJSONObject(i);if(x!=null)names.add(x.optString("name"));}if(names.isEmpty())return;
