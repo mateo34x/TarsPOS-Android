@@ -66,3 +66,7 @@ No se pide teléfono al preparar negocio. Si se elige vincular en Termux, se pid
 
 ### Central 0.0.16 candidate
 Control ligero adaptativo 10/20/30/60/120 s según cantidad de agentes vinculados; no publica telemetría ni toma trabajos. Diagnóstico local cada 2 s, eventos solo cuando cambia, heartbeat normal. iOS refresca cada 3 s en primer plano. Migración flock -F con comprobación de proceso y diario. Objetivo piloto 5–15 s; pruebas físicas, cuotas Workers/Durable Objects y prueba de actualizaciones pendientes. No cambia rutas, certificados, WARP, sesiones ni datos.
+
+
+## Intelligence: actualización de telemetría
+Desplegar esta rama para recibir métricas POS/PET y conservar el límite diario informado por cada agente (300 en las versiones actuales). Verificar el despliegue y la siguiente señal del negocio sin modificar credenciales ni rutas privadas.
