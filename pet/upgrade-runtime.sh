@@ -10,6 +10,12 @@ export SVDIR="$PREFIX/var/service"
 [[ -d "$root" && ! -L "$root" && -f "$root/pet-mode" && -f "$root/.setup-android-key" ]] || { echo 'No se encontró una instalación PET compatible';exit 1; }
 if [[ "${1:-}" != --locked-upgrade ]];then
  flock -n -o -E 73 "$HOME/.tars-pet-setup.lock" flock -n -o -E 73 "$root/.remote.lock" bash "$here/upgrade-runtime.sh" --locked-upgrade || { code=$?;echo "Actualización no completada (código $code). No borres datos." >&2;exit "$code"; }
+ # Refresh telemetry agent after runtime lock is released. Never reset enrollment.
+ if [[ -f "$HOME/.tars-pet-central-agent/config.json" ]];then
+  if ! bash "$here/upgrade-agent.sh";then echo 'Servidor PET actualizado. Agente Central requiere revisión; no se borraron credenciales.' >&2;fi
+ elif [[ ! -e "$SVDIR/tars-pet-central-agent" && ! -L "$SVDIR/tars-pet-central-agent" ]];then
+  if ! bash "$here/upgrade-central.sh";then echo 'Servidor PET actualizado; revisa los archivos de vinculación Central.' >&2;fi
+ fi
  exit 0
 fi
 runtime=tars-pet-runtime
