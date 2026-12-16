@@ -510,6 +510,12 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   assert.equal(p.list('2026-12-16').appointments.length,0);
   down=true;await msg('SI');assert.match(sent.at(-1),/no está disponible/);assert.equal(draft().stage,'confirm');
   down=false;await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
+  await msg('Quiero agendar para 1 cocker hoy a las 3 de la tarde');assert.equal(draft().petUid,petUid);
+  await msg('No es para Molly es para otro perrito');assert.equal(draft().petUid,undefined);assert.equal(draft().pet,undefined);assert.equal(draft().species,'dog');assert.equal(draft().stage,'intake');assert.doesNotMatch(sent.at(-1),/Molly/);
+  await msg('No osea, el servicio que quiero solicitar no es para Molly, es para un nuevo perrito de raza shitzu');assert.equal(draft().breed,'shitzu');assert.equal(draft().agentAwait,'pet');assert.doesNotMatch(sent.at(-1),/Molly/);
+  await msg('Toby');assert.equal(draft().pet,'Toby');assert.equal(draft().breed,'shitzu');
+  assert.equal(JSON.parse(fs.readFileSync(file)).pets[petUid].name,'Molly');
+  await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);
   enabled=false;await msg('Quiero agendar');assert.equal(draft(),undefined);assert.match(sent.at(-1),/no está disponible/);
   assert.equal(JSON.parse(fs.readFileSync(file)).appointments['PET-AAAAAAAA'].status,'delivered');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
