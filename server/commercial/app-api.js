@@ -68,8 +68,8 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         if(!pet)return send(404,{error:'Servidor TARS Pet no disponible'});
         const selected=test?pet.test:pet.real;
         if(req.method!=='POST')return send(405,{error:'Método inválido'});
-        const data=await readBody(req,680000);
-        if(!['checkout','productSale'].includes(data.action)&&Buffer.byteLength(JSON.stringify(data))>16000)return send(413,{error:'Solicitud PET demasiado extensa'});
+        const data=await readBody(req,950000);
+        if(!['checkout','productSale','finishDelivery'].includes(data.action)&&Buffer.byteLength(JSON.stringify(data))>16000)return send(413,{error:'Solicitud PET demasiado extensa'});
         if(!admin(req))return send(401,{error:'Acceso revocado'});
         return send(200,await selected.admin(data));
       }
