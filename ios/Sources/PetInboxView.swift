@@ -23,15 +23,15 @@ struct PetInboxView:View {
             }.padding(16)}.background(TarsTheme.bg.ignoresSafeArea())
             .navigationTitle(selected.isEmpty ? "Inbox":"Conversación")
             .toolbar{ToolbarItem(placement:.cancellationAction){Button(selected.isEmpty ? "Cerrar":"Volver"){if selected.isEmpty{dismiss()}else{selected="";thread=[:];Task{await load()}}}};ToolbarItem(placement:.primaryAction){Button{Task{await load()}}label:{Image(systemName:"arrow.clockwise")}.disabled(busy)}}
-            .task{await load()}
+            .task(id:query){guard selected.isEmpty else{return};try? await Task.sleep(nanoseconds:300_000_000);guard !Task.isCancelled else{return};await load()}
             .refreshable{await load()}
             .confirmationDialog("Enviar respuesta por WhatsApp",isPresented:$confirm){Button("Enviar"){Task{await mutate(["action":"inboxReply","id":selected,"text":reply,"requestId":UUID().uuidString]);reply=""}};Button("Cancelar",role:.cancel){}}
         }
     }
     private var listContent:some View{
         VStack(alignment:.leading,spacing:12){
-            TextField("Buscar dueño, mascota o teléfono",text:$query).textFieldStyle(.roundedBorder).onSubmit{Task{await load()}}
-            Picker("Filtro",selection:$filter){Text("Todas").tag("all");Text("Nuevas").tag("unread");Text("Manual").tag("manual");Text("Citas").tag("booked")}.pickerStyle(.segmented)
+            HStack(spacing:10){Image(systemName:"magnifyingglass").foregroundStyle(TarsTheme.muted);TextField("Dueño, mascota o teléfono",text:$query);if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill")}}}.padding(14).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:16))
+            HStack(spacing:6){inboxChip("Todas","all");inboxChip("Nuevas","unread");inboxChip("Manual","manual");inboxChip("Citas","booked")}
             if visible.isEmpty{Text("No hay conversaciones en este filtro").foregroundStyle(TarsTheme.muted)}
             ForEach(Array(visible.enumerated()),id:\.offset){entry in
                 let c=entry.element
@@ -46,6 +46,7 @@ struct PetInboxView:View {
             }
         }
     }
+    private func inboxChip(_ title:String,_ key:String)->some View{Button{filter=key}label:{Text(title).font(.caption.weight(.semibold)).frame(maxWidth:.infinity,minHeight:38).foregroundStyle(filter==key ? TarsTheme.ink:TarsTheme.muted).background(filter==key ? TarsTheme.accent:TarsTheme.surface,in:Capsule())}.buttonStyle(.plain)}
     private var threadContent:some View{
         VStack(alignment:.leading,spacing:12){
             HStack{Button(thread.flag("manual") ? "Reactivar bot":"Atender manualmente"){Task{await mutate(["action":"inboxMode","id":selected,"manual": !thread.flag("manual")])}};Spacer();Button("Marcar leído"){Task{await mutate(["action":"inboxRead","id":selected])}}}.font(.caption)
@@ -59,8 +60,8 @@ struct PetInboxView:View {
     }
     private func load()async{
         guard !busy else{return};busy=true;defer{busy=false}
-        let id=selected
-        do{let r=try await pos.request("pet-agenda",id.isEmpty ? ["action":"inbox","query":query]:["action":"inboxThread","id":id]);guard id==selected else{return};if id.isEmpty{conversations=r.rows("conversations")}else{thread=r};error=""}catch{self.error=error.localizedDescription}
+        let id=selected,search=query
+        do{let r=try await pos.request("pet-agenda",id.isEmpty ? ["action":"inbox","query":search]:["action":"inboxThread","id":id]);guard !Task.isCancelled,id==selected,search==query else{return};if id.isEmpty{conversations=r.rows("conversations")}else{thread=r};error=""}catch{self.error=error.localizedDescription}
     }
     private func mutate(_ payload:JSON)async{
         guard !busy else{return};busy=true
