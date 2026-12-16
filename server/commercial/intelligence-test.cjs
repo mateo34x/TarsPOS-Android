@@ -189,3 +189,14 @@ test('hybrid router counts local, recognized AI and clarification without privat
   for(const f of files)assert.ok(!fs.readFileSync(path.join(dir,'routing',new Date().toISOString().slice(0,10),f),'utf8').includes('SECRET'));
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+test('private form allows only filtered conversational interruptions to reach AI',async()=>{
+ const {createTurnRouter}=require('./intelligence');
+ const seen=[];const ai={enabled:()=>true,planTurn:async(k,raw,options)=>{seen.push({raw,stage:options.stage});return {intent:'DURATION',opening:'Con gusto.'}}};
+ const r=createTurnRouter(ai,'pet',{stage:'intake'});
+ assert.equal((await r.ask('Quisiera saber si puedo dejar al peludo y luego volver',{control:true})).intent,'DURATION');
+ assert.equal(seen.length,1);assert.equal(seen[0].stage,'active');assert.match(seen[0].raw,/dejar/);
+ const r2=createTurnRouter(ai,'pet',{stage:'intake'});
+ assert.equal(await r2.ask('Nombre: Ana Fernanda\nTeléfono: 3001234567',{control:true}),null);
+ assert.equal(seen.length,1);
+});
