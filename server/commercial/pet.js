@@ -3,7 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
-const intelligence=require('./intelligence').createIntelligence();
+const {createIntelligence,conversationSocket,prepareText,mediaKind,UNAVAILABLE}=require('./intelligence');
+const defaultIntelligence=createIntelligence();
 const booking=require('./pet-booking');
 const DAY=86400000,MIN=60000,ZONE='America/Bogota';
 const defaults={enabled:false,open:'09:00',close:'18:00',weekdays:[1,2,3,4,5,6],step:30,lead:30,horizon:30,reminder:'09:00',services:[{name:'Baño',minutes:60},{name:'Baño y corte',minutes:90},{name:'Corte de uñas',minutes:30}]};
@@ -28,7 +29,7 @@ function petReceipt(a,brand={},copy=false){
  parts.push(Buffer.from([27,97,0]));line('-'.repeat(41));line((copy?'COPIA ':'')+'COMPROBANTE DE SERVICIO');wrap(a.id);line(a.date+' '+clock(a.start));wrap('Cliente: '+a.owner);wrap('Mascota: '+a.pet);wrap('Servicio: '+a.service);line('-'.repeat(41));
  parts.push(Buffer.from([27,69,1]));if(a.payment?.items?.length){line('Servicio $ '+Number(a.price).toLocaleString('es-CO'));for(const x of a.payment.items)wrap(x.quantity+' x '+x.name+' $ '+Number(x.total).toLocaleString('es-CO'));}line('TOTAL $ '+Number(a.payment?.total??a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));if(a.payment){line('PAGADO');line('Efectivo $ '+a.payment.cash.toLocaleString('es-CO'));line('Transferencia $ '+a.payment.transfer.toLocaleString('es-CO'));}else line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
 }
-function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false}={}){
+function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false,intelligence=defaultIntelligence}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos'),proofs=path.join(dir,'payment-proofs');
  fs.mkdirSync(proofs,{recursive:true,mode:0o700});
@@ -305,7 +306,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const ids=Object.keys(db.inbox);if(ids.length>500){ids.sort((a,b)=>db.inbox[b].updated-db.inbox[a].updated);for(const k of ids.slice(500))delete db.inbox[k];}
  }
  async function handoff(sock,jid,reason){write(()=>{const c=db.inbox[jid];c.needsAttention=true;c.attentionReason=reason;c.manual=true;});await send(sock,jid,'Un encargado te brindará atención personalizada. Por favor espera un momento 🐾.');}
- async function send(sock,jid,text){const result=await (sendMessage?sendMessage(sock,jid,text):sock.sendMessage(jid,{text}));write(()=>logMessage(jid,'out',text));return result;}
+ async function send(sock,jid,text){const prepared=prepareText(sock,jid,text);const result=await (sendMessage?sendMessage(prepared.socket,jid,prepared.text):prepared.socket.sendMessage(jid,{text:prepared.text}));write(()=>logMessage(jid,'out',prepared.text));return result;}
  function draft(jid){return db.drafts[jid];}
  const prompt={
   owner:'¿Cuál es tu nombre completo?',
@@ -347,6 +348,16 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual)return true;
   const media=m.message?.ephemeralMessage?.message||m.message||{};
+  let turnPlan=null;
+  if(!classified&&!testMode&&intelligence.enabled?.()&&!/\b(asesor|encargad[oa]|persona real|atencion personalizada|hablar con alguien)\b/.test(natural)){
+   const kind=mediaKind(media);
+   turnPlan=await intelligence.planTurn('pet',body,{scope:jid,stage:draft(jid)?.stage||'idle',media:kind});
+   if(!turnPlan){
+    if(kind==='image'&&draft(jid)?.stage==='photo')turnPlan={intent:'CONTINUE',opening:'El asistente inteligente no está disponible temporalmente; guardaremos la foto con el sistema de citas.'};
+    else{await send(sock,jid,UNAVAILABLE+' Escribe «ENCARGADO» si necesitas ayuda.');return true;}
+   }
+   sock=conversationSocket(sock,[jid],turnPlan);
+  }
   if(media.audioMessage){await handoff(sock,jid,'Nota de voz pendiente de revisar en WhatsApp');return true;}
   const info=db.botInfo,priceQuestion=/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural);
   const priceService=db.settings.services.filter(x=>natural.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
@@ -380,7 +391,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   let naturalBooking=plain?booking.parseBooking(body,today(now())):null,attemptedProjection=false;
   if(plain&&!naturalBooking&&!draft(jid)){
    const projected=booking.intentProjection(body,today(now()));
-   if(projected){attemptedProjection=true;const intent=await intelligence.classify('pet',projected,{test:testMode,scope:jid});if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
+   if(projected){attemptedProjection=true;const intent=turnPlan?.intent??await intelligence.classify('pet',projected,{test:testMode,scope:jid});if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
   }
   if(plain&&natural==='nueva solicitud'&&draft(jid)?.pendingPlan){
    naturalBooking=draft(jid).pendingPlan;write(()=>{delete db.drafts[jid];});
@@ -476,7 +487,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
     write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
    }else {
-    if(!classified&&!attemptedProjection&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
+    if(!classified&&!attemptedProjection&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=turnPlan?.intent??await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
+    if(turnPlan){
+     if(turnPlan.intent==='THANKS'){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
+     if(turnPlan.intent==='HUMAN'){await handoff(sock,jid,'Solicitud de atención humana');return true;}
+     await send(sock,jid,'¿Quieres solicitar una cita, consultar nuestros servicios, conocer precios de referencia o revisar el estado de tu mascota? 🐾');return true;
+    }
     await handoff(sock,jid,'Mensaje no reconocido');return true;}
   }else{
    const d=structuredClone(draft(jid)),next=(stage)=>{delete d.pendingPlan;d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
