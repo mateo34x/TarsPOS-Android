@@ -11,12 +11,12 @@ const ALLOWED={pet:['BOOK','LOCATION','BATH','DURATION','PRODUCTS','CATALOG','ST
 // Local business engines still receive the original WhatsApp message.
 const TURN_INTENTS={pos:['MENU','ORDER','STATUS','HUMAN','UNKNOWN','GREETING','THANKS','CONTINUE'],pet:['BOOK','LOCATION','BATH','DURATION','PRODUCTS','CATALOG','STATUS','HUMAN','UNKNOWN','GREETING','THANKS','CONTINUE']};
 const OPENINGS=['','Claro, con gusto te ayudo.','Entiendo.','Vamos a revisar eso.','Con gusto.','Gracias por escribirnos.','Gracias por la información.','Te cuento.','Por supuesto.'];
-const VOCAB=new Set(('hola buenas buenos dias tardes noches saludos quiero quisiera deseo necesito puedo podria puedes pueden favor gracias muchas perfecto listo vale entendido claro dale si no otro otra mas menos cambiar modificar corregir cancelar salir comenzar continuar nuevo nueva ayuda asesor encargado persona humana real hablar pedido pedidos orden ordenes comprar compra menu carta catalogo productos producto arroz arroces personal personales media medias grande grandes pequeno pequenos mediano medianos dos tres cuatro cinco seis uno una siete ocho nueve diez recogida recoger domicilio entrega entregar direccion ubicacion donde quedan estan precio precios cuesta valor cuanto pagar pago efectivo transferencia mixto resto comprobante foto imagen archivo estado preparando listo demora tiempo cita citas agendar agenda turno turnos horario horarios hoy manana pasado viernes lunes martes miercoles jueves sabado domingo mascota mascotas perro perros perrito perritos gato gatos peludo peludos bano banar banito corte cortar pelo peluqueria peluquear motilar unas raza tamano servicios servicio shampoo champu incluye utilizan usan reagendar reservar reserva recoger revisa cual que como cuando por de el la los las un y o con para a en me te mi tu su del al esta estoy estan tiene tienen').split(' '));
-const STAGES=new Set(('idle items cart recipient_name recipient_phone choose_delivery collect_details editing_details location quote accept_total payment mixed_amount cash confirm proof verify_transfer count intake owner phone pet breed size species service photo observations date hour returnService returnPet reschedule active').split(' '));
+const VOCAB=new Set(('traer llevar dejar consentir peludito peluditos peluda peludo espacio cupo cupos disponibilidad disponible reservar apartar programar fecha horario comida almuerzo antoja provoca despachan despachar demora demoran tardan tarda falta pendiente preparacion prepararon cobran cobrar cuanto vale ofrecen ofrecen manejan utilizan aplican incluye incluido servicio servicios atencion comunicarme contactar encargado asesoria humano ayuda hola buenas buenos dias tardes noches saludos quiero quisiera deseo necesito puedo podria puedes pueden favor gracias muchas perfecto listo vale entendido claro dale si no otro otra mas menos cambiar modificar corregir cancelar salir comenzar continuar nuevo nueva ayuda asesor encargado persona humana real hablar pedido pedidos orden ordenes comprar compra menu carta catalogo productos producto arroz arroces personal personales media medias grande grandes pequeno pequenos mediano medianos dos tres cuatro cinco seis uno una siete ocho nueve diez recogida recoger domicilio entrega entregar direccion ubicacion donde quedan estan precio precios cuesta valor cuanto pagar pago efectivo transferencia mixto resto comprobante foto imagen archivo estado preparando listo demora tiempo cita citas agendar agenda turno turnos horario horarios hoy manana pasado viernes lunes martes miercoles jueves sabado domingo mascota mascotas perro perros perrito perritos gato gatos peludo peludos bano banar banito corte cortar pelo peluqueria peluquear motilar unas raza tamano servicios servicio shampoo champu incluye utilizan usan reagendar reservar reserva recoger revisa cual que como cuando por de el la los las un y o con para a en me te mi tu su del al esta estoy estan tiene tienen').split(' '));
+const STAGES=new Set(('idle items cart recipient_name recipient_phone address delivery petChoice splitDate splitHour choose_delivery collect_details editing_details location quote accept_total payment mixed_amount cash confirm proof verify_transfer count intake owner phone pet breed size species service photo observations date hour returnService returnPet reschedule active').split(' '));
 function projectTurn(kind,raw,stage,media){
  const safeStage=STAGES.has(stage)?stage:'active';
  // Never include raw input in personal-data and payment-evidence stages.
- const sensitive=['recipient_name','recipient_phone','intake','owner','phone','pet','breed','size','species','observations','location','proof','verify_transfer','cash','mixed_amount'].includes(safeStage);
+ const sensitive=['recipient_name','recipient_phone','address','collect_details','editing_details','intake','owner','phone','pet','breed','size','species','observations','location','proof','verify_transfer','cash','mixed_amount'].includes(safeStage);
  const folded=typeof raw==='string'?raw.slice(0,1500).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase():'';
  const words=sensitive?[]:(folded.match(/[a-z]+/g)||[]).filter(w=>VOCAB.has(w)).slice(0,70);
  const safeMedia=['text','image','document','location','audio','other'].includes(media)?media:'other';
@@ -99,6 +99,28 @@ function modelAnswer(content){
  return fence?fence[1].trim():answer;
 }
 
+// Per-turn arbitration: local handlers run first. A cloud call is made at most
+// once, only if the local engine reaches an ambiguous, useful text query.
+// No customer identifiers, prompts or messages are retained in routing counts.
+function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false}={}){
+ let attempted=false,result=null,decision='local',finished=false;
+ return {
+  async ask(raw){
+   if(attempted)return result;
+   attempted=true;
+   if(test||media!=='text'||!ai.enabled?.()||typeof ai.planTurn!=='function')return null;
+   const projected=JSON.parse(projectTurn(kind,raw,stage,media));
+   if(projected.palabras==='datos no compartidos')return null;
+   try{result=await ai.planTurn(kind,raw,{scope,stage,media,test});}catch{result=null;}
+   decision=result&&TURN_INTENTS[kind]?.includes(result.intent)&&result.intent!=='UNKNOWN'&&OPENINGS.includes(result.opening)?'ai':'clarify';
+   if(decision!=='ai')result=null;
+   return result;
+  },
+  clarify(){decision='clarify';},
+  finish(){if(!finished&&!test){finished=true;try{ai.noteRoute?.(kind,decision);}catch{}}}
+ };
+}
+
 function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
  let busy=false,cooldown=0;
@@ -120,7 +142,21 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(kind&&v.kind!==kind)continue;
    out.attempts++;if(v.failed===true)out.failed++;
    if([v.input,v.output,v.total].every(n=>bounded(n)!==null)){out.measured++;out.input+=v.input;out.output+=v.output;out.total+=v.total;}else out.unmeasured++;
-  }return out;
+  }out.routing=routing(kind);return out;
+ }
+ function routing(kind){
+  const out={local:0,ai:0,clarify:0,total:0};
+  const dir=path.join(root,'routing',new Date(now()).toISOString().slice(0,10));
+  for(const k of (kind?[kind]:['pet','pos'])){
+   if(!['pet','pos'].includes(k))continue;
+   try{const v=JSON.parse(fs.readFileSync(path.join(dir,k+'.json'),'utf8'));for(const key of ['local','ai','clarify'])if(bounded(v[key])!==null)out[key]+=v[key];}catch{}
+  }
+  out.total=out.local+out.ai+out.clarify;return out;
+ }
+ function noteRoute(kind,decision){
+  if(!['pet','pos'].includes(kind)||!['local','ai','clarify'].includes(decision))return;
+  const dir=path.join(root,'routing',new Date(now()).toISOString().slice(0,10));fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  const v=routing(kind);v[decision]++;delete v.total;record(path.join(dir,kind+'.json'),v);
  }
  function record(file,value){
   if(!file)return;
@@ -216,6 +252,6 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
   }catch{finish(slot,kind,null,true);cooldown=now()+60_000;return null;}finally{busy=false;}
  }
- return {classify,extractOrder,planTurn,composeReply,enabled,status,setEnabled,configure};
+ return {classify,extractOrder,planTurn,composeReply,enabled,status,setEnabled,configure,noteRoute};
 }
-module.exports={createIntelligence,MODEL,CAP,projectTurn,conversationSocket,prepareText,prepareReply,mediaKind,UNAVAILABLE};
+module.exports={createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,conversationSocket,prepareText,prepareReply,mediaKind,UNAVAILABLE};
