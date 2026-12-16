@@ -364,7 +364,19 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(answer!==null){await send(sock,jid,answer);return true;}
   if(!draft(jid)&&/^(gracias|muchas gracias|mil gracias|perfecto|ok|vale|entendido)$/.test(natural)){await send(sock,jid,'¡Con mucho gusto! 🐾');return true;}
   let reply='';
-  const naturalBooking=!classified&&!db.rescheduleDrafts[jid]&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))?booking.parseBooking(body,today(now())):null;
+  const plain=!classified&&!db.rescheduleDrafts[jid]&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k));
+  let naturalBooking=plain?booking.parseBooking(body,today(now())):null,attemptedProjection=false;
+  if(plain&&!naturalBooking&&!draft(jid)){
+   const projected=booking.intentProjection(body,today(now()));
+   if(projected){attemptedProjection=true;const intent=await intelligence.classify('pet',projected,{test:testMode,scope:jid});if(intent==='BOOK')naturalBooking=booking.parseBooking(body,today(now()),true);}
+  }
+  if(plain&&natural==='nueva solicitud'&&draft(jid)?.pendingPlan){
+   naturalBooking=draft(jid).pendingPlan;write(()=>{delete db.drafts[jid];});
+  }
+  if(naturalBooking&&draft(jid)&&draft(jid).stage!=='count'&&naturalBooking.count&&(naturalBooking.date||naturalBooking.requests?.some(x=>x.date||x.hour))){
+   write(()=>{draft(jid).pendingPlan=naturalBooking;draft(jid).updated=now();});
+   await send(sock,jid,'Tienes una solicitud en curso. Para iniciar la nueva solicitud con esos horarios, escribe NUEVA SOLICITUD. Si prefieres conservar la anterior, continúa enviando los datos que te pedí.');return true;
+  }
   if(naturalBooking&&(!draft(jid)||draft(jid).stage==='count')){
    if(naturalBooking.unsupported){await send(sock,jid,'Puedo gestionar hasta 6 mascotas por solicitud. Indica una cantidad del 1 al 6 o escribe ENCARGADO.');return true;}
    const p=naturalBooking;
@@ -452,10 +464,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(upper==='AGENDAR'||/^(hola|buen[oa]s|buen dia|que mas|holi|buenas tardes|buenas noches)\b/.test(natural)||/\b(cita|agendar|turno|banar|banito|bano|peluquear|motilar)\b/.test(natural)){
     write(()=>{db.drafts[jid]={stage:'count',updated:now()};});reply=messages().welcome+'\n¿Para cuántas mascotas deseas solicitar servicio? Responde del 1 al 6. Escribe SALIR si quieres parar.\nDespués te indicaré cómo enviarnos los datos (Copia y pega el formato cuando aparezca).';
    }else {
-    if(!classified&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
+    if(!classified&&!attemptedProjection&&!draft(jid)&&!Object.keys(media).some(k=>/^(image|audio|video|document|location|contact|sticker)/.test(k))){const intent=await intelligence.classify('pet',body,{test:testMode,scope:jid});const canonical={BOOK:'AGENDAR',LOCATION:'Dónde están ubicados',BATH:'Qué incluye el baño',DURATION:'Cuánto demora el servicio',PRODUCTS:'Qué productos utilizan',CATALOG:'Ustedes venden productos',STATUS:'Cómo está mi mascota'}[intent];if(canonical&&!db.inbox[jid]?.manual)return handleInner(m,sock,canonical,true);}
     await handoff(sock,jid,'Mensaje no reconocido');return true;}
   }else{
-   const d={...draft(jid)},next=(stage)=>{d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
+   const d=structuredClone(draft(jid)),next=(stage)=>{delete d.pendingPlan;d.stage=stage;d.updated=now();write(()=>{db.drafts[jid]=d;});};
    function startMember(){
     const owner=Object.values(db.owners).find(x=>x.jid===jid),pets=owner?Object.values(db.pets).filter(p=>p.ownerUid===owner.uid&&!d.members.some(x=>x.petUid===p.uid)):[];
     const n=d.members.length+1;
@@ -493,7 +505,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    }
    switch(d.stage){
     case 'count':{
-     if(/^[1-6]$/.test(text)){d.count=Number(text);d.members=[];reply=startMember();break;}
+     if(/^[1-6]$/.test(text)||/^(una?|uno|dos|tres|cuatro|cinco|seis)$/.test(natural)){d.count=/^[1-6]$/.test(text)?Number(text):({un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6})[natural];d.members=[];reply=startMember();break;}
      // Allow an existing client using the older complete text format to continue.
      if(!parseIntake(body).missing.length){d.count=1;d.members=[];Object.assign(d,parseIntake(body).data);next('photo');reply=prompt.photo;break;}
      if(!/^\d+$/.test(text)){await handoff(sock,jid,'Solicitud que no coincide con cantidad de mascotas');return true;}reply='¿Para cuántas mascotas? Responde del 1 al 6. Si necesitas más, escribe ENCARGADO.';break;
