@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [installer-v100, installer-remote-onboarding, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102, pos-intelligence-v108, pos-intelligence-v109]
+    branches: [installer-v100, installer-remote-onboarding, central-cloud-free, pos-design-mixed-v101, pos-intelligence-v102, pos-intelligence-v108, pos-intelligence-v109, pos-intelligence-v110]
   workflow_dispatch:
 jobs:
   apk:
