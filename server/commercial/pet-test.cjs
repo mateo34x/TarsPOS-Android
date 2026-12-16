@@ -238,3 +238,63 @@ test('PET rebooking 0.0.14 excludes original clock and all occupied intervals in
   assert.equal(p.list('2026-12-16').appointments.find(x=>x.id===id).hour,'12:00');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET 0.0.15 manual agenda, atomic delivery, final photo and daily revenue across shifts',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-delivery-'));let at=instant('2026-12-15','08:00');
+ try{
+  let p=createPet({dir,now:()=>at}),a=b=>p.admin(b);
+  const owner=a({action:'saveOwner',name:'Ana',phone:'3001234567'}).ownerUid;
+  const pet=a({action:'savePet',ownerUid:owner,name:'Luna',species:'cat',breed:'Persa',size:'Mediana'}).petUid;
+  const date='2026-12-15',svc='Baño y corte';
+  assert.ok(a({action:'manualSlots',date,service:svc}).slots.includes('09:00'));
+  const book={action:'manualAppointment',requestId:'manual-appointment-001',petUid:pet,service:svc,date,hour:'09:00',price:50000};
+  const id=a(book).appointment.id;assert.equal(a(book).appointment.id,id);
+  assert.equal(a({action:'list',date}).appointments[0].species,'cat');
+  assert.throws(()=>a({...book,requestId:'manual-appointment-002',hour:'09:30'}));
+  assert.ok(!a({action:'manualSlots',date,service:svc}).slots.includes('09:30'));
+  assert.ok(a({action:'manualSlots',date:'2026-12-16',service:svc}).slots.includes('09:00'));
+  a({action:'state',id,status:'in_service'});a({action:'state',id,status:'completed'});
+  assert.throws(()=>a({action:'state',id,status:'delivered'}));
+  const productId=a({action:'saveProduct',name:'Collar',price:20000,stock:5}).productId;
+  const shiftId=a({action:'openCash',opening:10000}).current.id;
+  const photo=Buffer.from([255,216,255,1,255,217]).toString('base64'),proof=Buffer.from([255,216,255,2,255,217]).toString('base64');
+  const pay={action:'checkout',id,requestId:'delivery-payment-001',shiftId,items:[{id:productId,quantity:1,price:20000}],cash:30000,transfer:40000,transferConfirmed:true,proofRequired:true,proof,deliver:true};
+  assert.throws(()=>a(pay));assert.equal(a({action:'management'}).current.total,0);
+  assert.equal(p.list(date).appointments[0].status,'completed');
+  const sale=a({...pay,deliveryPhoto:photo}).sale;
+  assert.equal(p.list(date).appointments[0].status,'delivered');
+  assert.equal(a({action:'petFinalPhoto',petUid:pet}).image,photo);
+  assert.equal(a({...pay,deliveryPhoto:photo}).sale.id,sale.id);
+  assert.equal(a({action:'management'}).products[0].stock,4);
+  assert.equal(a({action:'petHistory',petUid:pet}).history[0].status,'delivered');
+  a({action:'closeCash',shiftId,counted:40000});
+  const next=a({action:'openCash',opening:0}).current.id;
+  a({action:'productSale',requestId:'second-shift-sale-001',shiftId:next,items:[{id:productId,quantity:1,price:20000}],cash:20000,transfer:0});
+  assert.deepEqual(a({action:'management'}).daily,{date,total:90000,cash:50000,transfer:40000,services:50000,products:40000,count:2});
+  p=createPet({dir,now:()=>at});assert.equal(a({action:'petFinalPhoto',petUid:pet}).image,photo);assert.equal(a({...pay,deliveryPhoto:photo}).sale.id,sale.id);
+  const legacy=a({action:'recordService',requestId:'legacy-paid-service-01',petUid:pet,service:'Baño',price:10000}).id;
+  a({action:'checkout',id:legacy,cash:10000,transfer:0});
+  assert.equal(a({action:'management'}).paidDue[0].id,legacy);
+  assert.throws(()=>a({action:'finishDelivery',id:legacy}));
+  a({action:'finishDelivery',id:legacy,deliveryPhoto:photo});a({action:'finishDelivery',id:legacy,deliveryPhoto:photo});
+  assert.equal(a({action:'management'}).daily.total,100000);
+  at=instant('2026-12-16','08:00');assert.equal(a({action:'management'}).daily.total,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('PET 0.0.15 Inbox manual handoff, deduplication and queued staff replies',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-inbox-'));const at=instant('2026-12-15','08:00'),jid='573001234567@s.whatsapp.net',sent=[];
+ try{
+  const p=createPet({dir,now:()=>at,sendMessage:async(_,j,t)=>sent.push({j,t})}),a=b=>p.admin(b);
+  a({action:'enabled',enabled:true});
+  const msg=(id,body)=>p.handle({key:{remoteJid:jid,id},message:{}},{},body);
+  await msg('1','AGENDAR');const count=sent.length;
+  await msg('1','AGENDAR');assert.equal(sent.length,count);
+  assert.equal(a({action:'inbox'}).conversations[0].unread,1);
+  a({action:'inboxMode',id:jid,manual:true});await msg('2','Necesito ayuda');assert.equal(sent.length,count);
+  a({action:'inboxRead',id:jid});assert.equal(a({action:'inbox'}).conversations[0].unread,0);
+  const reply={action:'inboxReply',id:jid,text:'Hola, te atiendo personalmente.',requestId:'manual-message-00001'};
+  a(reply);a(reply);await p.tick({});await p.tick({});assert.equal(sent.filter(x=>x.t===reply.text).length,1);
+  assert.ok(a({action:'inboxThread',id:jid}).messages.some(m=>m.direction==='out'&&m.text===reply.text));
+  a({action:'inboxMode',id:jid,manual:false});await msg('3','AGENDAR');assert.ok(sent.length>count+1);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
