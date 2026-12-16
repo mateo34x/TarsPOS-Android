@@ -320,3 +320,17 @@ test('PET Termux hotfix: photo persistence never needs hard links; retry cannot 
   for(const sub of ['delivery-photos','payment-proofs'])assert.ok(fs.readdirSync(path.join(dir,sub)).every(f=>!f.startsWith('.tmp-')));
  }finally{fs.linkSync=original;fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('PET client pagination: newest first, ten per page, search across all clients',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-pagination-'));let at=instant('2026-12-15','08:00');
+ try{
+  const p=createPet({dir,now:()=>at}),a=b=>p.admin(b);
+  for(let i=0;i<23;i++){at+=1000;const uid=a({action:'saveOwner',name:'Cliente '+i,phone:'300'+String(i).padStart(7,'0')}).ownerUid;a({action:'savePet',ownerUid:uid,name:'Mascota '+i,size:'Mediana'});}
+  const page=offset=>a({action:'management',query:'',offset,limit:10});
+  const one=page(0),two=page(10),three=page(20);
+  assert.equal(one.ownerCount,23);assert.equal(one.owners.length,10);assert.equal(one.owners[0].name,'Cliente 22');assert.equal(two.owners[0].name,'Cliente 12');assert.equal(three.owners.length,3);assert.equal(three.hasMore,false);
+  assert.equal(new Set([...one.owners,...two.owners,...three.owners].map(x=>x.uid)).size,23);
+  const search=a({action:'management',query:'Mascota 22',offset:0,limit:10});assert.equal(search.ownerCount,1);assert.equal(search.owners[0].name,'Cliente 22');
+  assert.equal(page(1000).offset,20);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
