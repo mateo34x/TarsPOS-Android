@@ -44,7 +44,9 @@ struct PetAgendaView: View {
     @State private var showRebook=false
     @State private var showManagement=false
     @State private var managementCash=false
-    private let filters=[("confirmed","Confirmadas del día"),("upcoming","Todas confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
+    @State private var initialService:JSON=[:]
+    @State private var showInbox=false
+    private let filters=[("confirmed","Confirmadas del día"),("upcoming","Todas confirmadas"),("requests","Solicitudes"),("in_service","En proceso"),("completed","Listos"),("delivered","Entregadas"),("cancelled","Canceladas"),("expired","Vencidas"),("all","Historial del día")]
     private var zone:TimeZone{TimeZone(identifier:"America/Bogota") ?? .current}
     private var key:String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.timeZone=zone;f.dateFormat="yyyy-MM-dd";return f.string(from:date)}
     private var calendar:Calendar{var c=Calendar(identifier:.gregorian);c.timeZone=zone;c.locale=Locale(identifier:"es_CO");return c}
@@ -67,7 +69,7 @@ struct PetAgendaView: View {
                 VStack(alignment:.leading,spacing:4){Text("Agenda").font(.system(size:30,weight:.bold));Text(pos.mode=="test" ? "Modo de pruebas":"Modo real").font(.caption).foregroundStyle(TarsTheme.muted)}
                 if !pos.connected && shown.isEmpty{EmptyPanel(icon:"wifi.slash",title:"Sin conexión",message:"Conecta el servidor TARS PET desde Ajustes.")}
                 else{
-                    HStack{Button{managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")}}.font(.headline).padding(.vertical,8)
+                    HStack{Button{initialService=[:];managementCash=true;showManagement=true}label:{Label("Caja",systemImage:"wallet.pass")};Spacer();Button{initialService=[:];managementCash=false;showManagement=true}label:{Label("Clientes",systemImage:"person.2")};Spacer();Button{showInbox=true}label:{Label("Inbox",systemImage:"bubble.left.and.bubble.right")}}.font(.headline).padding(.vertical,8)
                     if !pos.connected{Text("Sin conexión · últimos datos guardados").font(.caption).foregroundStyle(.orange)}
                     monthCalendar
                     Button{chooseDate=true}label:{Label("Ver calendario completo",systemImage:"calendar")}.font(.subheadline.bold())
@@ -103,24 +105,9 @@ struct PetAgendaView: View {
                 do{try await Task.sleep(nanoseconds:5_000_000_000)}catch{return}
             }
         }
-        .task(id:photoScope+"-"+visibleRows.map{$0.str("id")}.joined(separator:",")+"-\(pos.connected)"){
-            guard pos.connected else{return}
-            let captured=photoScope
-            for a in visibleRows.prefix(24) where a.flag("hasPhoto"){
-                guard !Task.isCancelled,captured==photoScope else{return}
-                let cacheKey=photoKey(a)
-                if thumbnails[cacheKey] != nil || failedPhotos.contains(cacheKey){continue}
-                do{
-                    let result=try await pos.request("pet-agenda",["action":"photo","id":a.str("id")])
-                    guard !Task.isCancelled,captured==photoScope else{return}
-                    guard let bytes=Data(base64Encoded:result.str("image")),let source=CGImageSourceCreateWithData(bytes as CFData,nil),let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:192] as CFDictionary) else{throw APIError(message:"Foto inválida")}
-                    if thumbnails.count>=64{thumbnails.removeAll()}
-                    thumbnails[cacheKey]=UIImage(cgImage:image)
-                }catch{if !Task.isCancelled,captured==photoScope{failedPhotos.insert(cacheKey)}}
-                try? await Task.sleep(nanoseconds:150_000_000)
-            }
-        }
-        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash).environmentObject(pos)}
+
+        .sheet(isPresented:$showInbox){PetInboxView()}
+        .sheet(isPresented:$showManagement){PetManagementView(cashier:managementCash,initialService:initialService).environmentObject(pos)}
         .sheet(isPresented:$chooseDate){calendarSheet}
         .sheet(isPresented:$showRebook){rebookSheet}
         .sheet(isPresented:$showPhoto){NavigationStack{ScrollView{if let photo{Image(uiImage:photo).resizable().scaledToFit().padding()}}.navigationTitle("Foto de la mascota").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){showPhoto=false}}}}}
@@ -212,11 +199,11 @@ struct PetAgendaView: View {
         }.buttonStyle(.plain)
     }
     private func statusColor(_ a:JSON)->Color{
-        switch a.str("status"){case "confirmed","completed":return TarsTheme.mint;case "in_service":return Color(red:0.61,green:0.79,blue:1);case "review":return Color(red:1,green:0.81,blue:0.53);case "quoted":return TarsTheme.accent;case "cancelled":return Color(red:0.95,green:0.65,blue:0.71);default:return TarsTheme.muted}
+        switch a.str("status"){case "confirmed","completed","delivered":return TarsTheme.mint;case "in_service":return Color(red:0.61,green:0.79,blue:1);case "review":return Color(red:1,green:0.81,blue:0.53);case "quoted":return TarsTheme.accent;case "cancelled":return Color(red:0.95,green:0.65,blue:0.71);default:return TarsTheme.muted}
     }
     private func stateChip(_ a:JSON)->some View{
         let state=a.str("status"),color=statusColor(a)
-        let icon=state=="confirmed" || state=="completed" ? "checkmark.circle":state=="cancelled" ? "xmark.circle":state=="quoted" ? "paperplane":state=="review" ? "exclamationmark.circle":"clock"
+        let icon=state=="confirmed" || state=="completed" || state=="delivered" ? "checkmark.circle":state=="cancelled" ? "xmark.circle":state=="quoted" ? "paperplane":state=="review" ? "exclamationmark.circle":"clock"
         let label=state=="completed" ? "Lista para recoger":state=="in_service" ? "En servicio":a.str("label")
         return Label(label,systemImage:icon).font(.caption.weight(.semibold)).foregroundStyle(color).padding(.horizontal,9).padding(.vertical,5).background(color.opacity(0.12),in:Capsule()).overlay{Capsule().strokeBorder(color.opacity(0.28))}.fixedSize(horizontal:false,vertical:true)
     }
@@ -225,27 +212,31 @@ struct PetAgendaView: View {
         return(String(format:"%02d:%@",h%12==0 ? 12:h%12,String(parts[1])),h>=12 ? "PM":"AM")
     }
     private func appointmentRow(_ a:JSON)->some View{
-        let id=a.str("id"),time=clock(a.str("hour")),opened=expandedID==id
-        let breed=a.str("breed").isEmpty ? a.str("size"):a.str("breed")
+        let id=a.str("id"),opened=expandedID==id
+        let species=a.str("species")
+        let tint=species=="cat" ? Color(red:0.99,green:0.85,blue:0.57):TarsTheme.accent
+        let glyph=species=="cat" ? "cat.fill":species=="dog" ? "dog.fill":"pawprint.fill"
         return VStack(alignment:.leading,spacing:12){
             Button{withAnimation(.easeInOut(duration:0.18)){expandedID=opened ? nil:id}}label:{
-                HStack(spacing:10){
-                    VStack(alignment:.leading,spacing:5){Text(time.0).font(.system(size:19,weight:.bold)).monospacedDigit().foregroundStyle(TarsTheme.accent).lineLimit(1).minimumScaleFactor(0.8);Text(time.1).font(.system(size:12,weight:.semibold)).foregroundStyle(TarsTheme.muted)}.frame(width:61,alignment:.leading)
-                    ZStack{
-                        RoundedRectangle(cornerRadius:14).fill(TarsTheme.accent.opacity(0.12))
-                        if let image=thumbnails[photoKey(a)]{Image(uiImage:image).resizable().scaledToFill()}else{Image(systemName:"pawprint.fill").font(.system(size:25)).foregroundStyle(TarsTheme.accent)}
-                    }.frame(width:54,height:54).clipShape(RoundedRectangle(cornerRadius:14)).accessibilityLabel("Foto de "+a.str("pet"))
-                    VStack(alignment:.leading,spacing:4){
-                        Text(a.str("pet")).font(.system(size:19,weight:.bold)).foregroundStyle(.white).lineLimit(1)
-                        Text([breed,a.str("owner")].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:13)).foregroundStyle(TarsTheme.muted).lineLimit(2)
-                        if filter=="upcoming" || filter=="requests" || filter=="in_service"{Text(a.str("date")).font(.caption).foregroundStyle(TarsTheme.accent)}
+                VStack(alignment:.leading,spacing:12){
+                    HStack(alignment:.center,spacing:12){
+                        Image(systemName:glyph).font(.system(size:31,weight:.medium)).foregroundStyle(tint).frame(width:66,height:68).background(tint.opacity(0.13),in:RoundedRectangle(cornerRadius:16))
+                        VStack(alignment:.leading,spacing:5){
+                            Text(a.str("pet")).font(.title3.bold()).foregroundStyle(.white)
+                            Text(a.str("service")).font(.subheadline.weight(.semibold)).foregroundStyle(TarsTheme.accent)
+                            Text(a.str("owner")).font(.subheadline).foregroundStyle(TarsTheme.muted)
+                            Text("+"+a.str("phone")).font(.caption).foregroundStyle(TarsTheme.muted)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                        Image(systemName:opened ? "chevron.down":"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(TarsTheme.muted)
+                    }
+                    VStack(alignment:.leading,spacing:8){
+                        HStack{Label(a.str("date"),systemImage:"calendar");Spacer(minLength:6);Label(a.str("hour")+" – "+a.str("endHour"),systemImage:"clock").monospacedDigit()}.font(.caption.weight(.medium)).foregroundStyle(TarsTheme.muted)
                         stateChip(a)
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                    Image(systemName:opened ? "chevron.down":"chevron.right").font(.system(size:13,weight:.semibold)).foregroundStyle(TarsTheme.muted).frame(width:20)
+                    }.padding(10).background(TarsTheme.bg.opacity(0.65),in:RoundedRectangle(cornerRadius:12))
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             if opened{Divider();appointment(a)}
-        }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:17))
+        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(TarsTheme.surface,in:RoundedRectangle(cornerRadius:18))
     }
     private func actionButton(_ title:String,_ icon:String,primary:Bool=false,danger:Bool=false,action:@escaping ()->Void)->some View{
         let tint=primary ? TarsTheme.mint:danger ? Color(red:0.95,green:0.65,blue:0.71):TarsTheme.accent
@@ -276,7 +267,8 @@ struct PetAgendaView: View {
                 if ["confirmed","in_service"].contains(a.str("status")){actionButton("Ajustar precio final","dollarsign.circle"){finalPriceText=String(a.num("price"));finalPriceID=a.str("id")}}
                 if a.str("status")=="confirmed"{actionButton("Iniciar servicio","play.circle.fill",primary:true){ask(["action":"state","id":a.str("id"),"status":"in_service"])}}
                 if a.str("status")=="in_service"{actionButton("Marcar lista para recoger","checkmark.circle.fill",primary:true){ask(["action":"state","id":a.str("id"),"status":"completed"])}}
-                if a.str("status")=="completed"{
+                if a.str("status")=="completed"{actionButton("Entregar y cobrar","wallet.pass",primary:true){initialService=a;managementCash=true;showManagement=true}}
+                if ["completed","delivered"].contains(a.str("status")){
                     let state=a.str("printStatus"),copy=["sent","uncertain"].contains(state)
                     Text(state=="sending" ? "Impresión en curso":state=="uncertain" ? "Impresión no confirmada · revisa el papel":state=="sent" ? "Comprobante enviado a USB":"Comprobante de servicio · pago no registrado").font(.caption).foregroundStyle(TarsTheme.muted)
                     if state != "sending"{Button(copy ? "Imprimir copia":"Imprimir comprobante"){ask(["action":"print","id":a.str("id"),"confirmCopy":copy])}}
