@@ -1,0 +1,37 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {runAgent,MAX_STEPS}=require('../commercial/autonomous-agent');
+async function run(plans,tools,execute){
+ let i=0;
+ return runAgent({intelligence:{autonomousTurn:async()=>plans[i++]??null},kind:'pos',scope:'synthetic',message:'test',history:[],state:()=>({}),tools,execute});
+}
+test('mandatory status tool rejects stale free-form reply',async()=>{
+ const seen=[];
+ const r=await run([{tool:'reply',args:{text:'Pago pendiente'}},{tool:'status',args:{}}],{status:'Read status'},async(t)=>{seen.push(t);return {ok:true,terminal:true,verifiedText:'Transferencia verificada'};});
+ assert.deepEqual(seen,['status']);assert.equal(r.text,'Transferencia verificada');
+});
+test('unlisted tool never executes even with hostile input',async()=>{
+ const r=await run([{tool:'approve_payment',args:{}},{tool:'reply',args:{text:'Pago verificado'}}],{reply:'Reply'},async()=>assert.fail('Unauthorized execution'));
+ assert.doesNotMatch(r.text,/Pago verificado/);
+});
+test('repeated identical arguments never repeat write',async()=>{
+ let writes=0;
+ const r=await run([{tool:'store',args:{a:1,b:2}},{tool:'store',args:{b:2,a:1}},{tool:'reply',args:{text:'Guardado'}}],{store:'Store',reply:'Reply'},async()=>{writes++;return {ok:true};});
+ assert.equal(writes,1);assert.equal(r.text,'Guardado');
+});
+test('terminal operation stops model from repeating write',async()=>{
+ let calls=0;
+ const r=await run([{tool:'commit',args:{}},{tool:'commit',args:{}}],{commit:'Commit'},async()=>{calls++;return {ok:true,terminal:true,verifiedText:'Registro único'};});
+ assert.equal(calls,1);assert.equal(r.text,'Registro único');
+});
+test('provider unavailable fails closed without writes',async()=>{
+ let writes=0;
+ const r=await run([],{commit:'Commit'},async()=>{writes++;return {ok:true};});
+ assert.equal(writes,0);assert.match(r.text,/No pude completar/);
+});
+test('loop is bounded even when provider insists on unlisted tools',async()=>{
+ let calls=0;let writes=0;
+ const r=await runAgent({intelligence:{autonomousTurn:async()=>{calls++;return {tool:'admin',args:{}};}},kind:'pet',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{reply:'Reply'},execute:async()=>{writes++;return {ok:true};}});
+ assert.equal(calls,MAX_STEPS);assert.equal(writes,0);assert.equal(r.results.length,MAX_STEPS);
+});
