@@ -70,8 +70,8 @@ cp "$here/"{config.cjs,runtime.cjs,control.cjs,recover-control.sh} "$stage/new/"
   cp "$here/"{central-enroll.sh,supervisor-ready.sh} "$stage/new/"
   cp "$repo/central/agent.mjs" "$stage/new/pos-central-agent.mjs"
   cp "$repo/central/agent-ready.mjs" "$stage/new/pos-central-ready.mjs"
-for f in "$stage/new/"*.js "$stage/new/"*.cjs; do node --check "$f"; done
-bash -n "$stage/new/recover-control.sh"
+for f in "$stage/new/"*.js "$stage/new/"*.cjs "$stage/new/"*.mjs; do node --check "$f"; done
+for f in "$stage/new/"*.sh; do bash -n "$f"; done
 
 maintenance=1
 if [[ "$has_service" == 1 ]];then sv -w 30 stop "$name";fi
