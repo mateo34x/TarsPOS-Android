@@ -397,7 +397,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  }
  function resumeText(d){
   if(!d)return 'Aún no tenemos una solicitud abierta. ¿Quieres agendar una cita o consultar nuestros servicios?';
-  if(d.stage==='count')return '¿Para cuántas mascotas deseas una cita?';
+  if(d.stage==='count')return '¿Para cuántas mascotas deseas una cita? Puedes contarme sus nombres y razas en el mismo mensaje.';
   if(['returnPet','petChoice'].includes(d.stage))return '¿Cuál de tus mascotas deseas atender?\n'+(d.petChoices||[]).map((id,i)=>(i+1)+'. '+(db.pets[id]?.name||'Mascota')).join('\n')+'\nTambién puedes registrar otra.';
   if(['returnService','service'].includes(d.stage))return '¿Qué servicio deseas'+(d.pet?' para '+d.pet:'')+'?\n'+db.settings.services.map(x=>x.name).join(' · ');
   if(d.stage==='returnSex')return intakeQuestion('sex');
@@ -531,6 +531,11 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    write(()=>{db.drafts[jid]=fresh;});
    await send(sock,jid,'Entendido, la solicitud será para otra mascota. '+(fresh.breed?'Anoté la raza '+fresh.breed+'. ':'')+intakeQuestion(fresh.agentAwait));
    return true;
+  }
+  // A valid explicit profile is a data response even if the model asks for clarification.
+  // The raw data stays local; no appointment is committed by this transition.
+  if(d&&stage==='count'&&extracted.count&&extracted.patch.pet&&extracted.patch.species&&!db.rescheduleDrafts[jid]&&!cancelCue&&!restartCue&&!repeat&&['DATA','BOOK','CLARIFY'].includes(plan.action)){
+   return handleInner(m,agentSocket(sock,[jid],{action:'DATA',message:'{{RESULT}}'}),body,true,'','PATCH');
   }
   if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){const business=clean(businessProfile()?.name,100);
    const welcome=messages().welcome;
@@ -753,7 +758,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     return handleInner(m,sock,String(p.count),true,intro,agentExecution?'DATA':'');
    }
    write(()=>{db.drafts[jid]={stage:'count',updated:now(),plan:p};});
-   await send(sock,jid,'Entiendo que deseas una cita'+(p.date?' para '+p.date:'')+(p.hour?' a las '+p.hour:'')+'. ¿Para cuántas mascotas? Responde del 1 al 6.');return true;
+   await send(sock,jid,'Entiendo que deseas una cita'+(p.date?' para '+p.date:'')+(p.hour?' a las '+p.hour:'')+(agentExecution?' . ¿Para cuántas mascotas? Puedes contarme el nombre y la raza en el mismo mensaje.':'. ¿Para cuántas mascotas? Responde del 1 al 6.'));return true;
   }
   const proposalReply=upper.replace(/^CAMBIAR FECHA\b/,'CAMBIAR CAMBIO').match(/^(ACEPTAR|RECHAZAR|CAMBIAR)\s+CAMBIO(?:\s+([A-F0-9]{8}))?$/);
    if(proposalReply){
