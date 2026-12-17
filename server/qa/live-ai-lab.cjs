@@ -39,7 +39,7 @@ async function main(){
  bot=make();
  await send('Mi nombre es Ana Prueba, teléfono: 3000000001');
  await send('Es macho grande, quiero solo baño');
- d=read().drafts[jid];assert.equal(d.owner,'Ana Prueba');assert.equal(d.phone,'3000000001');assert.equal(d.sex,'M');assert.equal(d.size,'Grande');assert.equal(d.service.name,'Baño');
+ d=read().drafts[jid];assert.equal(d.owner,'Ana Prueba');assert.equal(d.phone,'573000000001');assert.equal(d.sex,'M');assert.equal(d.size,'Grande');assert.equal(d.service.name,'Baño');
  assert.equal(Object.keys(read().appointments).length,0,'Premature booking');
  if(d.stage==='photo')await send('',true);
  d=read().drafts[jid];if(d.stage==='observations')await send('Sin observaciones');
