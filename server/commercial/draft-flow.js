@@ -212,6 +212,30 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    }
    await offer(socket,draft);
  }
+ // Same confirmation implementation shared by legacy and autonomous entry points.
+ async function confirmReviewed(socket,draft,originalMessage){
+   if(draft.stage!=='accept_total')return false;
+     if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){await offer(socket,draft);return true;}
+     if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
+       draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
+       await advance(socket,draft,{invalid:['items']});return true;
+     }
+     draft.customerAcceptedAt=Date.now();
+     if(draft.payment==='mixed'){
+       const transfer=proposedTransfer(draft);
+       if(Number.isSafeInteger(transfer)&&transfer>0&&transfer<total(draft)){
+         draft.transferAmount=transfer;delete draft.mixedHint;delete draft.mixedCashHint;delete draft.cash;change(draft,'proof',false);
+         await reply(socket,draft,'Transfiere '+cop(draft.transferAmount)+' y paga '+cop(total(draft)-draft.transferAmount)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
+       }else{delete draft.mixedHint;delete draft.mixedCashHint;change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');}
+     }else if(draft.payment==='transfer'){
+       change(draft,'proof',false);
+       await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
+     }else if(draft.delivery==='delivery'&&draft.cash==null){
+       change(draft,'cash');
+       await reply(socket,draft,prompt(draft));
+     }else await finalize(socket,draft);
+     return true;
+ }
  async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
    const p=phrase(text);
    const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
@@ -289,28 +313,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      return true;
    }
    if(draft.unresolved?.includes('payment')&&!correction.values.payment&&confirm.test(p)){await reply(socket,draft,'Indica una forma de pago para revisar el pedido actualizado.');return true;}
-   if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text)){
-     if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){await offer(socket,draft);return true;}
-     if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
-       draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
-       await advance(socket,draft,{invalid:['items']});return true;
-     }
-     draft.customerAcceptedAt=Date.now();
-     if(draft.payment==='mixed'){
-       const transfer=proposedTransfer(draft);
-       if(Number.isSafeInteger(transfer)&&transfer>0&&transfer<total(draft)){
-         draft.transferAmount=transfer;delete draft.mixedHint;delete draft.mixedCashHint;delete draft.cash;change(draft,'proof',false);
-         await reply(socket,draft,'Transfiere '+cop(draft.transferAmount)+' y paga '+cop(total(draft)-draft.transferAmount)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
-       }else{delete draft.mixedHint;delete draft.mixedCashHint;change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');}
-     }else if(draft.payment==='transfer'){
-       change(draft,'proof',false);
-       await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
-     }else if(draft.delivery==='delivery'&&draft.cash==null){
-       change(draft,'cash');
-       await reply(socket,draft,prompt(draft));
-     }else await finalize(socket,draft);
-     return true;
-   }
+   if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text))return confirmReviewed(socket,draft,originalMessage);
    if(edit.test(p)&&(draft.stage==='accept_total'||(p!=='2'&&['cash','quote','collect_details'].includes(draft.stage)))){
      beginEdit(draft);
      draft.reviewReady=false;
@@ -378,7 +381,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    await advance(socket,draft,{chosen,invalid:details.invalid});
    return true;
  }
- return {greet,handle,offer,prompt,summary,sendMenu};
+ return {greet,handle,offer,prompt,summary,sendMenu,apply,missing,confirmReviewed};
 }
 
 module.exports={createDraftFlow};
