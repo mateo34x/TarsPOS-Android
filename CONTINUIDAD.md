@@ -28,3 +28,23 @@ El asistente distingue automática, local y remota. La opción remota prepara la
 La prueba de interrupción corta el TCP del agente durante dos segundos. POS y PET recuperaron acceso sin cambiar la clave local ni la vinculación. Simulación en Linux, sin cambio de operador físico.
 
 Los asistentes Android e iOS y el recurso de Wi-Fi apuntan a ef5c4cd1bd820ef431f3ca51a499ebd01966217e. Ver GUIA-TERMUX.md. Las órdenes de reanudación se probaron con un repositorio temporal.
+
+## TARS PET · conexión por datos móviles
+
+[GitHub Actions 50113539839](https://github.com/mateo34x/TarsPOS-Android/actions/runs/50113539839) · commit `1df984f3123f25e3fc6c8985f504348a027bb46e`. Android e iOS completados con éxito.
+
+### TARS-PET-mobile-debug.apk
+
+- Versión 0.0.25, compilación 27, 7,470,912 bytes.
+- Identificador `com.tars.pet`. Mínimo Android API 23.
+- SHA-256 `f32b9f98046915bb4d007cf858aad0707dddfd3d119e79445a26f34a7a01c17c`.
+
+### TARS-PET-mobile-unsigned.ipa
+
+- Versión 0.0.25, compilación 27, 974,428 bytes.
+- Identificador `com.tars.pet.ios`. Mínimo iOS 16.0.
+- SHA-256 `40e99814885a4d2e030bc58e3bdcf90efb8b25fbbb66174878ffb4474f0c14d2`.
+
+Se verificaron los SHA-256 de los archivos descargados, el contenido ZIP y los metadatos de cada paquete. La validación local utilizó un Worker aislado en workerd, un agente saliente y un servidor con datos sintéticos. El cliente Java comprobó el rechazo de una huella incorrecta y el acceso HTTP 200 con la correcta. Se ejecutaron las pruebas de perfiles Swift y el proyecto se compiló en Xcode. Quedan pendientes el despliegue de QA y las pruebas físicas entre operadores. La conmutación entre los perfiles local y móvil es manual.
+
+[Procedimiento de prueba aislada](central/QA-MOVIL.md).
