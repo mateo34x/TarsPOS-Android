@@ -1,9 +1,9 @@
 name: TARS Central iOS
 on:
   push:
-    branches: [central-cloud-free, pet-v001]
+    branches: [central-cloud-free, pet-v001, pet-autonomous-agent-lab, pos-autonomous-agent-lab]
     # Compile only for native iOS changes or an explicit manual request.
-    paths: ['central/ios/**']
+    paths: ['central/ios/**', 'central/cloudflare/**', 'central/agent.mjs', 'pet/central-agent.mjs', '.github/workflows/central-ios.yml']
   workflow_dispatch:
 permissions:
   contents: read

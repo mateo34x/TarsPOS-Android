@@ -126,3 +126,15 @@ test('registered future product: admin only, unique port, isolated enrollment an
  assert.equal(req('/v1/agent/health',key,{product:'gym',server:'stopped'}).status,200);
  assert.equal(req('/v1/agent/health',key,{product:'pet',server:'running'}).status,409);
 });
+
+test('autonomous diagnostics are bounded, tenant scoped and omit private fields',()=>{
+ const db=initial(),adminHash='a'.repeat(64),code='b'.repeat(64),agent='c'.repeat(64),now=1700000000000;
+ const req=(route,authHash,body={},extra={})=>transition(db,{route,authHash,adminHash,method:'POST',now,body,newId:crypto.randomUUID(),...extra});
+ req('/v1/businesses',adminHash,{name:'QA'},{newHash:code,newToken:code});
+ assert.equal(req('/v1/enroll',null,{}, {codeHash:code,newHash:agent,newToken:agent}).status,200);
+ const v={mode:'synthetic_lab',unit:'agent_turn',turns:2,modelCalls:1,knownInputTokens:12,p95ms:-1,secret:'PRIVATE-CANARY'};
+ assert.equal(req('/v1/agent/poll',agent,{intelligence:{metrics:{autonomousTurns:v}}}).status,200);
+ const stored=db.businesses[0].health.autonomousTurns;
+ assert.equal(stored.turns,2);assert.equal(stored.knownInputTokens,12);assert.equal(stored.p95ms,null);assert.ok(!JSON.stringify(db).includes('PRIVATE-CANARY'));
+ assert.equal(req('/v1/businesses',agent,{}, {method:'GET'}).status,401);
+});
