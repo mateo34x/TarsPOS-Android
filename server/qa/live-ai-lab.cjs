@@ -1,0 +1,53 @@
+'use strict';
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
+const {createIntelligence}=require('../commercial/intelligence');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-live-ai-'));
+const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
+const kind=process.argv[2];
+const calls=[];let requests=0;
+async function main(){
+ assert.match(account||'',/^[a-f0-9]{32}$/i,'Account ID missing or invalid');
+ assert.ok(token&&/^[A-Za-z0-9_-]{20,200}$/.test(token),'Token missing or invalid');
+ const configDir=path.join(root,'home','.tars-intelligence');
+ fs.mkdirSync(configDir,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(configDir,'config.json'),JSON.stringify({account,token,enabled:true,verified:true,freePlanConfirmed:true}),{mode:0o600});
+ const intelligence=createIntelligence({home:path.join(root,'home'),fetcher:async(url,options)=>{
+  assert.equal(new URL(url).hostname,'api.cloudflare.com');
+  if(++requests>24)throw Error('Lab request budget exceeded');
+  return fetch(url,options);
+ }});
+ const original=intelligence.agentTurn;
+ intelligence.agentTurn=async(...args)=>{
+  const plan=await original(...args);
+  calls.push(plan?.action||'NO_VALID_PLAN');
+  console.log(JSON.stringify({turn:calls.length,stage:args[2]?.stage,action:plan?.action||'NO_VALID_PLAN'}));
+  return plan;
+ };
+ const dbdir=path.join(root,'business');
+ fs.mkdirSync(dbdir,{mode:0o700});
+ const jid='10000000001@lid';
+ let seq=0, messages=[];
+ const socket={user:{id:'10000000003@s.whatsapp.net'},async sendMessage(j,content){if(j===jid&&content.text){messages.push(content.text);console.log(JSON.stringify({bot:content.text}));}return {key:{id:'out-'+ ++seq}};}};
+ const {createPOS}=require('../commercial/commercial');
+ let prints=0;
+ const make=()=>createPOS({dir:dbdir,intelligence,agentOnly:true,print:async()=>{prints++;},quote:async()=>null});
+ let bot=make();
+ await bot.appAction(socket,{action:'enabled',value:true},false,'qa');
+ const read=()=>JSON.parse(fs.readFileSync(path.join(dbdir,'orders.json'),'utf8'));
+ const send=async(body)=>{console.log(JSON.stringify({customer:body}));await bot.handle({key:{remoteJid:jid,fromMe:false,id:'in-'+ ++seq},message:{conversation:body},messageTimestamp:Math.floor(Date.now()/1000)},socket,body);};
+ await send('Buenas noches');
+ await send('Quiero pedir un arroz personal y uno grande para recoger, pago en efectivo');
+ let data=read(),id=data.active[jid];assert.ok(id,'No active order');
+ const current=()=>{const x=read();return x.whatsappDrafts?.[id]||x.orders[id];};
+ await send('Nombre: Ana Prueba\nTeléfono: 3000000001');
+ let d=current();assert.ok(d);assert.equal(d.recipientName,'Ana Prueba');assert.equal(d.recipientPhone,'3000000001');assert.equal(d.delivery,'pickup');assert.equal(d.payment,'cash');assert.deepEqual(d.items,[{i:0,q:1},{i:2,q:1}]);
+ bot=make();
+ await send('No quites el grande, quita el personal');
+ d=current();assert.deepEqual(d.items,[{i:2,q:1}]);
+ assert.equal(Object.keys(read().orders).length,0);assert.equal(prints,0);assert.equal(d.stage,'accept_total');
+ await send('Sí');assert.equal(Object.keys(read().orders).length,1);assert.equal(prints,1);
+ const metrics=intelligence.status(kind).metrics;
+ assert.ok(requests>0,'No live provider calls');assert.equal(metrics.failed,0);
+ console.log(JSON.stringify({result:'PASS',kind,requests,actions:calls,metrics}));
+}
+main().catch(e=>{console.error('LIVE LAB FAILED:',String(e.message).split(token||'__missing__').join('[REDACTED]'));process.exitCode=1;}).finally(()=>fs.rmSync(root,{recursive:true,force:true}));
