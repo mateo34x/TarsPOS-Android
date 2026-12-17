@@ -4,21 +4,27 @@
 const MAX_STEPS=4;
 async function runAgent(options){
  const {intelligence,kind,directTool}=options;
+ let task;try{task=intelligence.beginAutonomousTurn?.(kind);}catch{}
+ let outcome='failed';const observe=(value)=>{outcome=value;};
  const note=(method,...args)=>{try{intelligence[method]?.(kind,...args);}catch{}};
- if(intelligence.enabled?.()===false){note('noteEvent','disabled');note('noteRoute','clarify');return {text:'El asistente no está disponible en este momento.',results:[]};}
- note('noteRoute',directTool===undefined?'ai':'local');
- return runTurn(options,note);
+ try{
+  if(intelligence.enabled?.()===false){observe('disabled');note('noteEvent','disabled');note('noteRoute','clarify');return {text:'El asistente no está disponible en este momento.',results:[]};}
+  note('noteRoute',directTool===undefined?'ai':'local');
+  return await runTurn({...options,task,observe},note);
+ }finally{try{task?.end(outcome);}catch{}}
 }
-async function runTurn({intelligence,kind,scope,message,history,state,tools,execute,directTool},note){
+async function runTurn({intelligence,kind,scope,message,history,state,tools,execute,directTool,task,observe},note){
  const results=[];
- const stopUncertain=tool=>{note('noteEvent','tool_error');results.push({tool,ok:false,terminal:true,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};};
+ const stopUncertain=tool=>{observe('uncertain');note('noteEvent','tool_error');results.push({tool,ok:false,terminal:true,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};};
  // Only the caller's exact, validated intent may bypass the model; the same tool guards still run.
  if(directTool!==undefined){
   if(!Object.hasOwn(tools,directTool)||directTool==='reply')return {text:'No pude completar la consulta en este momento. Intenta nuevamente.',results};
   let result;
+  try{task?.tool(directTool);}catch{}
   try{result=await execute(directTool,{});}catch{return stopUncertain(directTool);}
   if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(directTool);
   results.push({...result,tool:directTool});
+  observe(result.ok===true&&result.terminal&&result.verifiedText?'verified':'failed');
   return {text:result.ok===true&&result.terminal&&result.verifiedText?result.verifiedText:'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
  let verified=null,unresolved=false;
@@ -26,14 +32,14 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
  const keyOf=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(keyOf).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+keyOf(v[k])).join(',')+'}'):JSON.stringify(v);
  for(let i=0;i<MAX_STEPS;i++){
   let plan;
-  try{plan=await intelligence.autonomousTurn(kind,{message,history,state:state(),tools,results},{scope});}catch{note('noteEvent','provider_error');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};}
+  try{plan=await intelligence.autonomousTurn(kind,{message,history,state:state(),tools,results},{scope,task});}catch{note('noteEvent','provider_error');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};}
   if(plan&&(typeof plan.tool!=='string'||!plan.args||typeof plan.args!=='object'||Array.isArray(plan.args))){note('noteEvent','invalid_plan');verified=null;unresolved=true;continue;}
   if(!plan)return {text:verified||'No pude completar la consulta en este momento. Intenta nuevamente.',results};
   if(plan.tool==='reply'){
    if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
-   if(unresolved){return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
+   if(unresolved){observe('clarification');return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
    const text=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
-   return {text:verified||text||'¿En qué te puedo ayudar?',results};
+   observe(verified?'verified':text?'reply':'clarification');return {text:verified||text||'¿En qué te puedo ayudar?',results};
   }
   if(!Object.hasOwn(tools,plan.tool)){
    unresolved=true;verified=null;note('noteEvent','tool_rejected');results.push({tool:plan.tool,error:'Herramienta no autorizada'});continue;
@@ -42,6 +48,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(attempted.has(key)){results.push({tool:plan.tool,ok:false,error:'Acción idéntica ya evaluada en este turno. Usa su resultado o responde.'});continue;}
   attempted.add(key);
   let result;
+  try{task?.tool(plan.tool);}catch{}
   try{result=await execute(plan.tool,plan.args);}catch{return stopUncertain(plan.tool);}
   if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(plan.tool);
   verified=result.ok===true&&typeof result.verifiedText==='string'?result.verifiedText:null;
@@ -49,8 +56,8 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   else unresolved=false;
   results.push({...result,tool:plan.tool});
   // Do not allow another write or a fabricated success after a terminal operation.
-  if(result.terminal)return {text:result.ok===true?(result.verifiedText||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};
+  if(result.terminal){observe(result.ok===true&&result.verifiedText?'verified':'failed');return {text:result.ok===true?(result.verifiedText||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};}
  }
- return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
+ observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
 module.exports={runAgent,MAX_STEPS};

@@ -122,3 +122,16 @@ test('POS payment evidence rejects invented, ambiguous or swapped amounts',()=>{
  for(const raw of ['30000 o 40000','no transfiero 30000','¿30000?','30000 en efectivo','pago con 30000','63000','exacto','mi teléfono es 3000000001'])assert.equal(p(raw,'mixed_amount',63000),null,raw);
  for(const raw of ['pago 70000 por transferencia','60000','70000 o 80000','no pago con 70000'])assert.equal(p(raw,'cash',63000),null,raw);
 });
+
+test('observed autonomous turn counts actual provider attempts, retries, tokens and tool dispatch',async t=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-turn-metrics-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);
+ fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+ let requests=0;const ai=createIntelligence({home,syntheticAutonomous:true,fetcher:async()=>{requests++;return {ok:true,json:async()=>requests===1?{choices:[{message:{content:'invalid'}}],usage:{prompt_tokens:9,completion_tokens:2}}:{choices:[{message:{content:'{"tool":"check","args":{}}'}}]}};}});
+ const opts={intelligence:ai,kind:'pet',scope:'10000000001@lid',message:'synthetic',history:[],state:()=>({}),tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})};
+ await runAgent(opts);await runAgent({...opts,directTool:'check'});const m=ai.status('pet').metrics.autonomousTurns;
+ assert.equal(m.turns,2);assert.equal(m.outcomes.verified,2);assert.equal(m.modelCalls,2);assert.equal(m.callsWithoutUsage,1);assert.equal(m.knownInputTokens,9);assert.equal(m.knownOutputTokens,2);assert.deepEqual(m.tools,{check:2});assert.equal(ai.status('pos').metrics.autonomousTurns.turns,0);
+});
+test('metrics failures cannot block tool execution',async()=>{
+ const r=await runAgent({intelligence:{beginAutonomousTurn:()=>({tool(){throw Error('metrics');},end(){throw Error('metrics');}})},kind:'pos',directTool:'check',tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})});assert.equal(r.text,'Listo');
+});
