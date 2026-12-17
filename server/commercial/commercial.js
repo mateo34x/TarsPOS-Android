@@ -995,11 +995,12 @@ async function autonomousPOS(m,s,body,chat,alias){
  if(!/^1000000000[1-9]@lid$/.test(chat)||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
  const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
  const draft=()=>draftStore.get(db.active[chat]);
+ const closed=!service().open;
  const content=msgContent(m)||{};
  const ownedOrders=()=>draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&['confirmed','cancelled'].includes(o.stage)).sort((a,b)=>(b.confirmedAt||b.createdAt)-(a.confirmedAt||a.createdAt));
  const paymentLabel=o=>hasTransfer(o)?(o.verified?'Transferencia verificada':o.proof?'Comprobante recibido; pendiente de verificación':'Comprobante pendiente'):(o.cashCollectedAt?'Efectivo recibido':'Efectivo pendiente de recibir');
  const customerOrder=o=>({id:o.id,stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),...pendingSplit(o,total(o)),items:o.items.map(i=>({i:i.i,name:PRODUCTS[i.i].name,q:i.q})),delivery:o.delivery});
- const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(customerOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null});
+ const state=()=>({business:profile().name,open:!closed,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(customerOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null});
  const tools={
   update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
@@ -1011,6 +1012,8 @@ async function autonomousPOS(m,s,body,chat,alias){
   set_cash_amount:'For draft.stage cash, record cash offered by customer {amount:integer}, then review total again.',
   order_status:'Read authoritative current order and payment status. Args {id?:string}. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
   send_menu:'Send the configured business menu using the original menu function. Args {}.',
+  handoff:'Request authorized staff help, including cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
+  repeat_order:'Copy the products of an owned previous confirmed order into a new draft, only on explicit request to repeat. Args {id?:string}. Current prices apply; no automatic confirmation.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
   reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
  };
@@ -1018,6 +1021,7 @@ async function autonomousPOS(m,s,body,chat,alias){
  const reject=error=>({ok:false,error});
  const execute=async(tool,args)=>{
   if(tool==='update_draft'){
+   if(closed)return reject(service().message);
    const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
    if(!Object.keys(args).length||Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos inválidos');
    const v={};
@@ -1052,6 +1056,7 @@ async function autonomousPOS(m,s,body,chat,alias){
    return {ok:true,draft:projectOrder(o),missing:draftFlow.missing(o)};
   }
   if(tool==='review_order'){
+   if(closed)return reject(service().message);
    const o=draft();
    if(o?.stage==='accept_total'&&o.reviewReady&&yes(phrase(body))&&!/[?¿]/.test(body))return reject('La revisión ya está entregada y el cliente confirmó. Usa confirm, no review_order.');if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
    if(o.delivery==='delivery'&&!o.deliveryPricingMode)return {ok:false,missing:['cotización del domicilio'],error:'Usa quote_delivery o receive_location.'};
@@ -1060,6 +1065,7 @@ async function autonomousPOS(m,s,body,chat,alias){
    return {ok:true,terminal:true,verifiedText:o.reviewSummary};
   }
   if(tool==='confirm'){
+   if(closed)return reject(service().message);
    const o=draft();
    if(!o||o.stage!=='accept_total'||!yes(phrase(body))||/[?¿]/.test(body)||!o.reviewReady||!currentConfirmation(m,o.offerAt,o.offerMessageId))return reject('Confirmación explícita de la revisión vigente requerida');
    await draftFlow.confirmReviewed(s,o,m);sentByTool=true;
@@ -1094,6 +1100,24 @@ async function autonomousPOS(m,s,body,chat,alias){
    return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' · '+(o.stage==='cancelled'?'Cancelado':labels[p.fulfillment]||'Estado: '+p.status)+'\n'+payment+'\nTotal: '+cop(p.total)};
   }
   if(tool==='send_menu'){await draftFlow.sendMenu(s,chat);sentByTool=true;return {ok:true,terminal:true,verifiedText:'Menú enviado.'};}
+  if(tool==='handoff'){
+   const rows=ownedOrders(),target=args.id?rows.find(o=>o.id===String(args.id)):draft()||rows.find(o=>o.stage==='confirmed'&&!['delivered'].includes(o.fulfillment));
+   if(args.id&&!target)return reject('No encuentro ese pedido para tu cuenta');
+   const o=target||draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
+   await changeHuman(s,o,true,'customer',{...m.key,fromMe:false},body);
+   return {ok:true,terminal:true,verifiedText:'Un encargado continuará atendiéndote. No hemos modificado ningún pedido registrado ni su valor.'};
+  }
+  if(tool==='repeat_order'){
+   if(closed)return reject(service().message);
+   if(!/\b(?:repetir|repite|mismo pedido|lo de siempre|lo mismo|igual al anterior|ultimo pedido)\b/.test(phrase(body))||/\bno (?:quiero |deseo )?repetir\b/.test(phrase(body)))return reject('Confirma que deseas repetir un pedido anterior');
+   if(draft())return reject('Ya hay una solicitud abierta; no se sustituirá automáticamente');
+   const rows=ownedOrders().filter(o=>o.stage==='confirmed'),prior=args.id?rows.find(o=>o.id===String(args.id)):rows[0];
+   if(!prior||prior.items.some(x=>!activeProduct(x.i)))return reject('No hay un pedido anterior con todos sus productos disponibles');
+   const o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
+   if(!draftFlow.apply(o,{values:{items:prior.items.map(({i,q})=>({i,q}))},invalid:[]}))return reject('No se pudo preparar la solicitud');
+   o.stage='collect_details';trackDraft(o);save();
+   return {ok:true,draft:customerOrder(o),missing:draftFlow.missing(o)};
+  }
   if(tool==='discard_draft'){
    const o=draft();if(!o||!cancelIntent(phrase(body))||!closeDraft(o,'customer'))return reject('No se puede cerrar sin solicitud expresa o con pago en curso');
    return {ok:true,terminal:true,verifiedText:'Solicitud cerrada. Los pedidos registrados se mantienen.'};
