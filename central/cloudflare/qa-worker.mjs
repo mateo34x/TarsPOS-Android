@@ -5,7 +5,8 @@ const deny=(status=401)=>new Response(null,{status,headers:{'Cache-Control':'no-
 const digest=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(v=>v.toString(16).padStart(2,'0')).join('');
 function business(env,id){
  if(!env.QA_REGISTRY)return null;
- const record=JSON.parse(env.QA_REGISTRY)[id];
+ let record;
+ try{record=JSON.parse(env.QA_REGISTRY)?.[id];}catch{return null;}
  if(!record||!['pos','pet'].includes(record.product)||!/^[a-f0-9]{64}$/.test(record.agentHash)||
     !Number.isSafeInteger(record.expires)||record.expires<=Date.now())return null;
  return {id,product:record.product,agentHash:record.agentHash};

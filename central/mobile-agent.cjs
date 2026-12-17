@@ -23,7 +23,19 @@ function start(root,home,qa=false){
  const WS=require(path.join(root,'node_modules/ws'));
  let stopped=false;
  const timers=new Set();
+ function stop(){
+  stopped=true;
+  for(const timer of timers)clearTimeout(timer);
+  for(const ws of active)ws.terminate();
+ }
  const active=new Set();
+ if(qa){
+  const {expires}=JSON.parse(fs.readFileSync(path.join(agent,'config.json')));
+  const remaining=expires-Date.now();
+  if(!Number.isSafeInteger(expires)||remaining<=0||remaining>86400000)
+   throw Error('Vigencia de prueba inválida o vencida');
+  timers.add(setTimeout(stop,remaining));
+ }
  function lane(slot){
  let failures=0;
  function schedule(ms){
@@ -68,7 +80,7 @@ function start(root,home,qa=false){
  dial();
  }
  for(let i=0;i<(qa?3:1);i++)lane(i);
- return ()=>{stopped=true;for(const timer of timers)clearTimeout(timer);for(const ws of active)ws.terminate();};
+ return stop;
 }
 module.exports={token,bridge,start};
 if(require.main===module){
