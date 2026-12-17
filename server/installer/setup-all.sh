@@ -102,8 +102,16 @@ step '6/7 Vinculación desde la aplicación'
 echo 'En TARS POS > Control del servidor > Vincular con Central, introduce el código individual.'
 echo 'No se solicita un código en Termux. La instalación local permanece operativa.'
 step '7/7 Acceso privado y verificación final'
+source "$here/connection.sh"
+connection="$(tars_connection_mode)"
+if [[ "$connection" == remote ]];then
+ bash "$here/mobile-identity.sh" pos
+ echo 'No se requiere IPv4. Falta probar la conexión móvil desde la aplicación y Central.'
+ exit 0
+fi
 iphone=s
-if [[ ! -f "$HOME/.tars-central-agent/config.json" ]];then iphone=n;echo 'Acceso privado pendiente de vinculación desde la app.';fi
+if [[ "$connection" == local ]];then iphone=n;fi
+if [[ "$connection" == auto && ! -f "$HOME/.tars-central-agent/config.json" ]];then iphone=n;echo 'Acceso privado pendiente de vinculación desde la app.';fi
 if [[ "$iphone" == s && ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
  read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
 fi
@@ -121,7 +129,13 @@ if [[ "$iphone" != n && "$iphone" != N ]];then
  echo 'RESULTADO: POS, HTTPS autenticado y Cloudflare conectado al borde.'
  echo 'Falta verificar WARP desde otra red y arranque tras reinicio físico.'
 else
- echo 'RESULTADO: Android local; acceso remoto omitido expresamente.'
+ if [[ "$connection" == local ]];then
+  read -r -p '¿Preparar también Wi-Fi local con TLS? [s/N] ' lan
+  if [[ "$lan" == s || "$lan" == S ]];then
+   bash "$here/setup-remote.sh" --local 9>&- || { status=$?;[[ "$status" == 2 ]] || exit "$status"; }
+  fi
+ fi
+ echo 'Android local operativo. No se activó acceso remoto.'
 fi
 echo 'INSTALACIÓN LOCAL: API verificada; vinculación Central desde la app si aún está pendiente.'
 echo 'TARS POS preparado. Completa Ajustes > Configuración del negocio y Productos.'

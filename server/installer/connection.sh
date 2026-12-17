@@ -13,3 +13,16 @@ tars_lan_address() {
   [[ -n "$ip" ]] || return 2
  done
 }
+
+tars_connection_mode(){
+ local selection
+ while true;do
+  read -r -p 'Conexión [1 automática, 2 local, 3 remota con datos móviles]: ' selection || return 1
+  case "$selection" in
+   ''|1) echo auto;return ;;
+   2) echo local;return ;;
+   3) echo remote;return ;;
+   *) echo 'Elige 1, 2 o 3.' >&2 ;;
+  esac
+ done
+}

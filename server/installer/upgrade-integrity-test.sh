@@ -21,3 +21,6 @@ tar -C "$root" -cf "$backup/test.tar" .
 verify_snapshot test.tar
 echo changed > "$root/business.json"
 if (set -e;verify_snapshot test.tar);then echo 'No se detectó alteración' >&2;exit 1;fi
+[[ "$(printf '\n' | tars_connection_mode)" == auto ]]
+[[ "$(printf '0\n2\n' | tars_connection_mode)" == local ]]
+[[ "$(printf '3\n' | tars_connection_mode)" == remote ]]

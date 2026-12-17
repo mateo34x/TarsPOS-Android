@@ -11,9 +11,9 @@ const require=createRequire(import.meta.url),repo=path.resolve(process.argv[2]),
 const agent=require(repo+'/central/mobile-agent.cjs');
 const pet=fs.existsSync(repo+'/pet/install.sh'),product=pet?'pet':'pos';
 const root=home+(pet?'/.tars-pet':'/.tars-pos-installer'),keyDir=home+(pet?'/.tars-pet-central-agent':'/.tars-central-agent');
-const dir=repo+'/central/cloudflare',certDir=pet?root+'/tls':home+'/.tars-private';
-const admin='a'.repeat(64),key=require(root+'/access.js').issue(root,'mobile-test');
-fs.mkdirSync(keyDir);fs.writeFileSync(root+'/.setup-iphone-key',key);
+const dir=repo+'/central/cloudflare',certDir=root+'/mobile-tls';
+const admin='a'.repeat(64),key=fs.readFileSync(root+'/.setup-iphone-key','utf8');
+fs.mkdirSync(keyDir);
 const mf=new Miniflare({modules:true,modulesRoot:dir,scriptPath:dir+'/worker.mjs',compatibilityDate:'2026-07-01',host:'127.0.0.1',https:true,httpsCertPath:home+'/edge.crt',httpsKeyPath:home+'/edge.key',bindings:{TARS_MOBILE_ENABLED:'true',TARS_CENTRAL_ADMIN_KEY:admin},durableObjects:{CENTRAL:{className:'CentralStore',useSQLite:true}}});
 let stop;
 try{
@@ -33,10 +33,10 @@ try{
    ws=new WS(url,{headers:{Authorization:'Bearer '+agent.token(key,cfg.id)}});
    try{await once(ws,'open');break;}catch(e){if(i===19)throw e;await sleep(200);}
   }
-  const s=tls.connect({socket:createWebSocketStream(ws),ca:fs.readFileSync(certDir+'/cert.pem'),servername:'tars.test'});
+  const s=tls.connect({socket:createWebSocketStream(ws),ca:fs.readFileSync(certDir+'/cert.pem'),servername:'tars.invalid'});
   await once(s,'secureConnect');assert.ok(s.authorized);
   const r=pet?'POST /api/pet-agenda?mode=test':'GET /api/dashboard?mode=test',body=pet?'{"action":"management"}':'';
-  s.write(r+' HTTP/1.1\r\nHost: tars.test\r\nAuthorization: Bearer '+auth+'\r\nContent-Type: application/json\r\nContent-Length: '+body.length+'\r\nConnection: close\r\n\r\n'+body);
+  s.write(r+' HTTP/1.1\r\nHost: tars.invalid\r\nAuthorization: Bearer '+auth+'\r\nContent-Type: application/json\r\nContent-Length: '+body.length+'\r\nConnection: close\r\n\r\n'+body);
   const parts=[];for await(const chunk of s)parts.push(chunk);
   return Buffer.concat(parts).toString();
  }
