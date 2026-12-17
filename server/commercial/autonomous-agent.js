@@ -11,6 +11,7 @@ async function runAgent({intelligence,kind,scope,message,history,state,tools,exe
   const plan=await intelligence.autonomousTurn(kind,{message,history,state:state(),tools,results},{scope});
   if(!plan)return {text:verified||'No pude completar la consulta en este momento. Intenta nuevamente.',results};
   if(plan.tool==='reply'){
+   if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
    if(unresolved){return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
    const text=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
    return {text:verified||text||'¿En qué te puedo ayudar?',results};
