@@ -33,7 +33,7 @@ function petReceipt(a,brand={},copy=false){
  parts.push(Buffer.from([27,97,0]));line('-'.repeat(41));line((copy?'COPIA ':'')+'COMPROBANTE DE SERVICIO');wrap(a.id);line(a.date+' '+clock(a.start));wrap('Cliente: '+a.owner);wrap('Mascota: '+a.pet);wrap('Servicio: '+a.service);line('-'.repeat(41));
  parts.push(Buffer.from([27,69,1]));if(a.payment?.items?.length){line('Servicio $ '+Number(a.price).toLocaleString('es-CO'));for(const x of a.payment.items)wrap(x.quantity+' x '+x.name+' $ '+Number(x.total).toLocaleString('es-CO'));}line('TOTAL $ '+Number(a.payment?.total??a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));if(a.payment){line('PAGADO');line('Efectivo $ '+a.payment.cash.toLocaleString('es-CO'));line('Transferencia $ '+a.payment.transfer.toLocaleString('es-CO'));}else line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
 }
-function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false,intelligence=defaultIntelligence,agentOnly=false}={}){
+function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false,intelligence=defaultIntelligence,agentOnly=false,autonomousLab=false}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos'),proofs=path.join(dir,'payment-proofs');
  fs.mkdirSync(proofs,{recursive:true,mode:0o700});
@@ -41,6 +41,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  let db;
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||(!validSettings(db.settings)||!validCapacity(db.settings))||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
+ db.autonomousSessions??={};
  db.owners??={};db.pets??={};db.acceptChoices??={};db.cancelChoices??={};db.rescheduleDrafts??={};db.priceCatalog??=[];db.inbox??={};db.staffOutbox??={};db.botInfo??={address:'',maps:'',bath:'',products:'',ranges:[]};db.cash??={shifts:{},sales:{},current:null};
  // A crash after sending to USB must never cause an automatic reprint.
  let interrupted=false;for(const a of Object.values(db.appointments))if(a.printStatus==='sending'){a.printStatus='uncertain';interrupted=true;}
@@ -669,6 +670,148 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   return respond(resumeText(d));
  }
 
+
+ // Experimental autonomous path: no call to handleInner's legacy conversation stages.
+ // Synthetic laboratory only until a real-message privacy contract is approved.
+ async function autonomousHandle(m,sock,body,jid,media){
+  const {runAgent}=require('./autonomous-agent');
+  if(!/^1000000000[1-9]@lid$/.test(jid)||typeof intelligence.autonomousTurn!=='function'){
+   await send(sock,jid,UNAVAILABLE);return true;
+  }
+  const tools={
+   update_draft:'Set only fields mentioned by customer. Args {owner?,phone?,count?,date?,hour?,members?:[{index,pet?,breed?,species?,sex?,size?,service?,observations?,petUid?}]}. Index starts at 0. Do not set count to 1 when describing one member of a group. service is exact catalog name. species dog/cat, sex M/F. Dates ISO, hours HH:MM.',
+   remove_member:'Remove a specific member from an unconfirmed draft: {index}. Do not remove unless customer requested it.',
+   availability:'Read availability for a date: {date,services?:[catalog service names]}. Uses current draft services if available.',
+   attach_photo:'Store image received in this exact turn for {index}. Never claim image received if media is not image.',
+   review_booking:'Validate all members, date and hour; return missing fields or create a review proposal. Args {}.',
+   review_cancel:'Propose cancellation of owned appointments: {ids:[internal appointment IDs]}. No cancellation yet.',
+   review_rebook:'Propose move of owned confirmed appointment: {id,date,hour}. Original reservation remains.',
+   confirm:'Commit the previous reviewed proposal only after explicit customer consent. Args {}.',
+   discard_draft:'Discard only unconfirmed draft, after explicit request. Args {}.',
+   handoff:'Request human attention. Args {}.',
+   reply:'Respond naturally without tool call: {text}. Never invent prices, slots, confirmations or history.'
+  };
+  const session=()=>db.autonomousSessions[jid]||{history:[]};
+  const owned=()=>Object.values(db.appointments).filter(a=>a.jid===jid);
+  const owner=()=>Object.values(db.owners).find(x=>x.jid===jid);
+  const state=()=>{
+   const own=owner(),d=db.drafts[jid];
+   return {today:today(now()),timezone:ZONE,profile:businessProfile()?.name||'TARS Pet',catalog:db.settings.services,prices:db.priceCatalog,info:db.botInfo,media:mediaKind(media),
+    owner:own?{name:own.name,phone:own.phone}:null,pets:own?Object.values(db.pets).filter(p=>p.ownerUid===own.uid).map(({uid,name,breed,species,sex,size})=>({uid,name,breed,species,sex,size})):[],
+    appointments:owned().slice(-30).map(a=>({id:a.id,code:appointmentCode(a),pet:a.pet,service:a.service,status:a.status,date:a.date,hour:clock(a.start),price:a.price})),
+    draft:d?structuredClone(d):null,pending:session().pending||null};
+  };
+  const reject=error=>({ok:false,error});
+  const persistDraft=d=>write(()=>{db.drafts[jid]=d;const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
+  const propose=(kind,data,verifiedText)=>{write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.pending={kind,data,at:now(),offerId:null};});return {ok:true,verifiedText,terminal:true};};
+  const text=String(body||'').slice(0,1500);
+  const exactConsent=bookingConsent(text);
+  const execute=async(tool,args)=>{
+   if(tool==='update_draft'){
+    const allowed=['owner','phone','count','date','hour','members'];
+    if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos no permitidos');
+    const old=db.drafts[jid],own=owner();
+    const d=old?.stage==='autonomous'?structuredClone(old):{stage:'autonomous',count:1,members:[],owner:own?.name||'',phone:own?.phone||'',updated:now()};
+    if(args.owner!==undefined){if(typeof args.owner!=='string'||!clean(args.owner,80))return reject('Nombre inválido');d.owner=clean(args.owner,80);}
+    if(args.phone!==undefined){const phone=manage.phone(args.phone);if(!phoneRE.test(phone))return reject('Teléfono inválido');d.phone=phone;}
+    if(args.count!==undefined){if(!Number.isInteger(args.count)||args.count<1||args.count>6||args.count<d.members.length||old?.count>args.count)return reject('Usa remove_member para reducir el grupo explícitamente');d.count=args.count;}
+    if(args.date!==undefined){if(!validDate(args.date)||args.date<today(now()))return reject('Fecha inválida');d.date=args.date;}
+    if(args.hour!==undefined){if(!timeRE.test(args.hour))return reject('Hora inválida');d.hour=args.hour;}
+    if(args.members!==undefined){
+     if(!Array.isArray(args.members)||args.members.length>6)return reject('Mascotas inválidas');
+     for(const patch of args.members){
+      if(!patch||!Number.isInteger(patch.index)||patch.index<0||patch.index>=d.count||patch.index>d.members.length||Object.keys(patch).some(k=>!['index','pet','breed','species','sex','size','service','observations','petUid'].includes(k)))return reject('Índice o campos inválidos');
+      let member=d.members[patch.index]||{};
+      if(patch.petUid!==undefined){const p=db.pets[patch.petUid];if(!own||!p||p.ownerUid!==own.uid)return reject('Mascota no autorizada');member={...member,petUid:p.uid,pet:p.name,breed:p.breed,species:p.species,sex:p.sex,size:p.size};}
+      if(patch.pet!==undefined&&member.pet&&manage.norm(patch.pet)!==manage.norm(member.pet)){member={};}
+      for(const key of ['pet','breed','size','observations'])if(patch[key]!==undefined){if(typeof patch[key]!=='string')return reject('Dato inválido');member[key]=clean(patch[key],key==='observations'?500:100);}
+      if(patch.species!==undefined){if(!['dog','cat'].includes(patch.species))return reject('Especie inválida');member.species=patch.species;}
+      if(patch.sex!==undefined){if(!['M','F'].includes(patch.sex))return reject('Sexo inválido');member.sex=patch.sex;}
+      if(patch.service!==undefined){const svc=db.settings.services.find(s=>s.name===patch.service);if(!svc)return reject('Servicio no disponible');member.service={...svc};}
+      d.members[patch.index]=member;
+     }
+    }
+    d.updated=now();persistDraft(d);return {ok:true,draft:d};
+   }
+   if(tool==='remove_member'){
+    const d=structuredClone(db.drafts[jid]);if(!d||!Number.isInteger(args.index)||args.index<0||args.index>=d.count||d.count<=1)return reject('No hay una mascota que retirar');
+    if(!/\b(?:solo|solamente|quita|retira|elimina|no llevo|no llevar|no quiero)\b/.test(manage.norm(text)))return reject('Confirma qué mascota no deseas incluir');
+    d.members.splice(args.index,1);d.count--;d.updated=now();persistDraft(d);return {ok:true,draft:d};
+   }
+   if(tool==='availability'){
+    const d=db.drafts[jid];const names=args.services||d?.members.map(x=>x.service?.name).filter(Boolean)||[];
+    if(!validDate(args.date)||!Array.isArray(names)||names.length>6)return reject('Fecha o servicios inválidos');
+    const selected=names.map(n=>db.settings.services.find(s=>s.name===n));
+    if(selected.some(x=>!x))return reject('Servicio no disponible');
+    const minutes=selected.length?selected.reduce((n,s)=>n+reservedMinutes(s.minutes),0):reservedMinutes(90)*(d?.count||1);
+    return {ok:true,date:args.date,minutes,slots:available(args.date,minutes),preliminary:selected.length!==(d?.count||1)};
+   }
+   if(tool==='attach_photo'){
+    const d=structuredClone(db.drafts[jid]);if(!d||!Number.isInteger(args.index)||!d.members[args.index]||!media.imageMessage||!downloadPhoto)return reject('Se necesita una foto en este mensaje y una mascota identificada');
+    const b=await downloadPhoto(m,sock,1000000);if(!Buffer.isBuffer(b)||b.length<4||b.length>1000000||b[0]!==255||b[1]!==216||b.at(-2)!==255||b.at(-1)!==217)return reject('Foto inválida');
+    const member=d.members[args.index],digest=crypto.createHash('sha256').update(b).digest('hex');
+    if(member.photoDigest!==digest){member.photo=crypto.randomUUID()+'.jpg';member.photoDigest=digest;fs.writeFileSync(path.join(photos,member.photo),b,{flag:'wx',mode:0o600});}
+    d.updated=now();persistDraft(d);return {ok:true,index:args.index,photoStored:true};
+   }
+   if(tool==='review_booking'){
+    const d=structuredClone(db.drafts[jid]);if(!d)return reject('No existe solicitud');
+    const missing=[];
+    if(!d.owner)missing.push('nombre del propietario');if(!phoneRE.test(d.phone||''))missing.push('teléfono');
+    if(d.members.length!==d.count)missing.push('datos de todas las mascotas');
+    for(const [i,x] of d.members.entries())for(const k of ['pet','breed','species','sex','size','service','observations'])if(k==='observations'?!Object.hasOwn(x,k):!x[k])missing.push('mascota '+(i+1)+': '+k);
+    for(const [i,x] of d.members.entries())if(!x.photo&&!x.petUid)missing.push('foto de mascota '+(i+1));
+    if(!d.date)missing.push('fecha');if(!d.hour)missing.push('hora');
+    if(missing.length)return {ok:false,missing};
+    if(!available(d.date,bookingMinutes(d),'',false,jid).includes(d.hour))return reject('Horario no disponible');
+    return propose('booking',{snapshot:JSON.stringify(d)},'Revisa tu solicitud:\n'+d.members.map(x=>x.pet+' · '+x.service.name).join('\n')+'\n'+d.date+' a las '+d.hour+' · '+bookingMinutes(d)+' minutos. Precio sujeto a valoración. ¿Confirmas la solicitud?');
+   }
+   if(tool==='review_cancel'){
+    if(!Array.isArray(args.ids)||!args.ids.length||args.ids.length>6||new Set(args.ids).size!==args.ids.length)return reject('Identifica las citas');
+    const rows=args.ids.map(id=>db.appointments[id]);
+    if(rows.some(a=>!a||a.jid!==jid||!['review','quoted','confirmed'].includes(a.status)||a.start<=now()))return reject('Cita no cancelable o no autorizada');
+    return propose('cancel',{rows:rows.map(a=>({id:a.id,start:a.start,status:a.status}))},'¿Confirmas cancelar estas citas?\n'+rows.map(appointmentDetails).join('\n'));
+   }
+   if(tool==='review_rebook'){
+    const a=db.appointments[args.id];if(!a||a.jid!==jid||a.status!=='confirmed'||a.start<=now()||!rebookSlots(a,args.date).includes(args.hour))return reject('Cita o horario no disponible');
+    return propose('rebook',{id:a.id,start:a.start,date:args.date,hour:args.hour},'Cita actual: '+appointmentDetails(a)+'\n¿Confirmas el cambio al '+args.date+' a las '+args.hour+'?');
+   }
+   if(tool==='confirm'){
+    const pending=session().pending;
+    if(!exactConsent||!pending?.offerId||now()-pending.at>10*MIN||!currentConfirmation(m,pending.at,pending.offerId))return reject('Se necesita confirmación explícita de la propuesta vigente');
+    if(pending.kind==='booking'){
+     const d=structuredClone(db.drafts[jid]);if(!d||JSON.stringify(d)!==pending.data.snapshot)return reject('La solicitud cambió; vuelve a revisarla');
+     for(const x of d.members){x.owner=d.owner;x.phone=d.phone;}
+     const rows=create(d,jid);write(()=>{delete db.autonomousSessions[jid].pending;});
+     return {ok:true,terminal:true,verifiedText:'Solicitud recibida: '+rows.map(appointmentCode).join(', ')+'. Pendiente de valoración y cotización; aún no es una cita confirmada.'};
+    }
+    if(pending.kind==='cancel'){
+     const rows=pending.data.rows.map(x=>({expected:x,a:db.appointments[x.id]}));
+     if(rows.some(({a,expected})=>!a||a.jid!==jid||a.start!==expected.start||a.status!==expected.status||a.start<=now()))return reject('La cita cambió; revisa de nuevo');
+     write(()=>{for(const {a} of rows)cancel(a);delete db.autonomousSessions[jid].pending;});
+     return {ok:true,terminal:true,verifiedText:'Citas canceladas: '+rows.map(({a})=>appointmentDetails(a)).join('\n')};
+    }
+    if(pending.kind==='rebook'){
+     const p=pending.data,a=db.appointments[p.id];if(!a||a.jid!==jid)return reject('Cita no autorizada');
+     reschedule(a,p.date,p.hour,p.start,false);write(()=>{delete db.autonomousSessions[jid].pending;});
+     return {ok:true,terminal:true,verifiedText:'Cita reagendada: '+appointmentDetails(a)};
+    }
+    return reject('Operación no autorizada');
+   }
+   if(tool==='discard_draft'){
+    if(!/^(?:quiero |deseo |necesito )?(?:cancelar|cancela|cerrar|descartar|salir|abandonar)(?: (?:la|mi|esta|solicitud|proceso|borrador))*$/i.test(manage.norm(text)))return reject('Confirma si quieres cerrar únicamente la solicitud');
+    write(()=>{delete db.drafts[jid];const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
+    return {ok:true,terminal:true,verifiedText:'Solicitud incompleta cerrada. Tus citas registradas no cambian.'};
+   }
+   if(tool==='handoff'){write(()=>{const x=db.inbox[jid];if(x){x.manual=true;x.needsAttention=true;x.attentionReason='Solicitud de atención humana';}});return {ok:true,terminal:true,verifiedText:'Un encargado te atenderá personalmente.'};}
+   return reject('Herramienta no autorizada');
+  };
+  if(/^(?:no|no gracias|no confirmo|no quiero confirmar)$/i.test(manage.norm(text)))write(()=>{const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
+  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:text,history:session().history||[],state,tools,execute});
+  const sent=await send(sock,jid,result.text);
+  write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.history=[...(s.history||[]),{role:'user',text:text||'[imagen]'}, {role:'assistant',text:result.text}].slice(-24);if(s.pending&&!s.pending.offerId&&result.results.some(r=>r.ok&&r.verifiedText&&r.terminal))s.pending.offerId=sent?.key?.id||null;});
+  return true;
+ }
+
  async function handleInner(m,sock,body,classified=false,prefix='',agentExecution=''){
   const jid=m.key?.remoteJid;if(m.key?.fromMe||!jidRE.test(jid||''))return false;
   const received=Number(m.messageTimestamp);
@@ -680,6 +823,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual){if(!classified)diagnostic(db.inbox[jid]?.manual?'manual':'disabled');return true;}
   const media=m.message?.ephemeralMessage?.message||m.message||{};
+  if(!classified&&autonomousLab)return autonomousHandle(m,sock,body,jid,media);
   if(!classified&&(commercialSpeech(body)!=='statement'||db.cancelChoices[jid]&&negativeConfirmation.test(natural))&&await cancellation(sock,jid,String(body||''),m))return true;
   if(!classified&&!testMode&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){diagnostic('disabled');await send(sock,jid,UNAVAILABLE);return true;}
   if(!classified&&!testMode&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function')return agentHandle(m,sock,body,jid,media);
