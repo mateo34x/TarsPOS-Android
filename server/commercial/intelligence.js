@@ -343,7 +343,13 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  async function autonomousTurn(kind,payload,{scope=''}={}){
   if(!AGENT_ACTIONS[kind]||!payload||typeof payload!=='object')return null;
   const safe=JSON.stringify(payload);if(safe.length>24000)return null;
-  return infer(kind,safe,{scope,agent:true,autonomous:true});
+  const first=await infer(kind,safe,{scope,agent:true,autonomous:true});
+  if(!first?.invalidAutonomousPlan)return first;
+  // Retry once only for an invalid response format, never HTTP/auth/quota/cooldown failures.
+  const retry=JSON.stringify({...payload,formatCorrection:'La respuesta anterior no fue un objeto JSON válido. Devuelve exclusivamente un objeto con tool y args, sin texto.'});
+  if(retry.length>24000)return null;
+  const next=await infer(kind,retry,{scope,agent:true,autonomous:true});
+  return next?.invalidAutonomousPlan?null:next;
  }
  async function infer(kind,safe,{test=false,scope='',pairs=null,turn=false,compose=0,agent=false,autonomous=false}={}){
   const c=config(),allowed=ALLOWED[kind];
@@ -366,7 +372,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(!response.ok){noteEvent(kind,'provider_http');finish(slot,kind,null,true);cooldown=now()+([401,403,404,429].includes(response.status)?15*60_000:60_000);return null;}
    const data=await response.json();const answer=modelAnswer(data.choices?.[0]?.message?.content);
    if(config()?.enabled!==true){finish(slot,kind,data,true);return null;}
-   const invalid=()=>{noteEvent(kind,'invalid_plan');finish(slot,kind,data,true);return null;};
+   const invalid=()=>{noteEvent(kind,'invalid_plan');finish(slot,kind,data,true);return autonomous?{invalidAutonomousPlan:true}:null;};
    let intent;
    if(autonomous){let parsed;try{parsed=JSON.parse(answer);}catch{return invalid();}if(!parsed||Object.keys(parsed).length!==2||typeof parsed.tool!=='string'||!(/^[a-z_]{1,40}$/).test(parsed.tool)||!parsed.args||typeof parsed.args!=='object'||Array.isArray(parsed.args)||JSON.stringify(parsed.args).length>8000)return invalid();intent=parsed;}
    else if(agent){let parsed;try{parsed=JSON.parse(answer);}catch{return invalid();}intent=normalizeAgentPlan(kind,parsed);if(!intent)return invalid();}
