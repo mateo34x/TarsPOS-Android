@@ -24,8 +24,9 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   try{result=await execute(directTool,{});}catch{return stopUncertain(directTool);}
   if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(directTool);
   results.push({...result,tool:directTool});
-  observe(result.ok===true&&result.terminal&&typeof result.verifiedText==='string'&&result.verifiedText.trim()?'verified':'failed');
-  return {text:result.ok===true&&result.terminal&&result.verifiedText?result.verifiedText:'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
+  const receipt=result.ok===true&&result.terminal&&typeof result.verifiedText==='string'?result.verifiedText.trim():'';
+  observe(receipt?'verified':'failed');
+  return {text:receipt||'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
  let verified=null,unresolved=false;
  const interrupted=()=>{observe(verified&&!unresolved?'verified':'failed');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};};
@@ -52,7 +53,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   try{task?.tool(plan.tool);}catch{}
   try{result=await execute(plan.tool,plan.args);}catch{return stopUncertain(plan.tool);}
   if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(plan.tool);
-  verified=result.ok===true&&typeof result.verifiedText==='string'?result.verifiedText:null;
+  verified=result.ok===true&&typeof result.verifiedText==='string'?result.verifiedText.trim()||null:null;
   if(result.ok===false)unresolved=!Array.isArray(result.missing);
   else unresolved=false;
   results.push({...result,tool:plan.tool});
