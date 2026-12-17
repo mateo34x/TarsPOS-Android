@@ -14,3 +14,7 @@ El actualizador server/installer/upgrade.sh requiere el repositorio completo. Pr
 ## Límites
 
 El respaldo del directorio de ejecución excluye node_modules y bloqueos. No cubre los directorios externos de Central o TLS. No se probó corte eléctrico durante el intercambio, Termux:Boot, impresora, WhatsApp real, dos operadores ni una instalación de cliente. No se autorizó despliegue. Faltan validación móvil, integración visual y compilaciones finales. Consultar el historial de esta rama para identificar el commit exacto.
+
+## Transporte móvil
+
+Se agregó el canal WSS con TLS interior, desactivado por defecto. Ver central/MOBILE.md. El Worker local con SQLite y los procesos reales devolvieron 401, 200 y 200. Falta validación nativa y física.

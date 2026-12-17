@@ -1,3 +1,4 @@
+import {select,attach,forward,disconnect} from './mobile.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {hex64,initial,transition} from './core.mjs';
 import {configured,privateIP,emailOK,uuid,remoteView,cloudAPI,stages,provisionStep,connectorToken,diagnostic,canRecoverRemote,checkRecoveryAbsent} from './provision.mjs';
@@ -95,6 +96,12 @@ export class CentralStore extends DurableObject {
    }
   }finally{this.provisioning.delete(id);}
  }
+ webSocketMessage(ws,data){
+  if(this.env.TARS_MOBILE_ENABLED!=='true')return disconnect(this.ctx,ws);
+  forward(this.ctx,ws,data,this.read().businesses);
+ }
+ webSocketClose(ws){disconnect(this.ctx,ws);}
+ webSocketError(ws){disconnect(this.ctx,ws);}
  async fetch(req){
   try{
    const adminKey=this.env.TARS_CENTRAL_ADMIN_KEY;
@@ -106,6 +113,17 @@ export class CentralStore extends DurableObject {
    if(route==='/v1/enroll'&&!hex64(body.code))return json({error:'Activación inválida'},401);
    const newToken=token();
    const [authHash,adminHash,codeHash,newHash]=await Promise.all([auth?digest(auth):null,digest(adminKey),hex64(body.code)?digest(body.code):null,digest(newToken)]);
+   const mobile=route.match(/^\/v1\/mobile\/([a-f0-9-]{36})\/(agent|client)$/);
+   if(mobile){
+    if(this.env.TARS_MOBILE_ENABLED!=='true')return json({error:'Canal deshabilitado'},404);
+    if(method!=='GET'||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return json({},400);
+    const b=this.read().businesses.find(x=>x.id===mobile[1]);
+    const match=select(this.ctx,b,mobile[2],authHash,req.headers.get('X-Tars-Proof'));
+    if(typeof match==='number')return json({error:'Canal no disponible'},match);
+    const [client,server]=Object.values(new WebSocketPair());
+    attach(this.ctx,server,match);
+    return new Response(null,{status:101,webSocket:client});
+   }
    if(route==='/v1/agent/tunnel'||/\/(provision|disable-remote|recover-remote|cleanup-remote)$/.test(route)){const r=await this.remote(route,method,body,authHash,adminHash);if(r)return r;}
    const result=this.ctx.storage.transactionSync(()=>{
     const row=this.ctx.storage.sql.exec('SELECT data FROM registry WHERE id=1').toArray()[0];
