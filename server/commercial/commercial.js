@@ -989,6 +989,21 @@ const closedDefault=()=> 'Gracias por comunicarte con '+profile().name+'. En est
 function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||closedDefault()};}
 
 // Synthetic-only autonomous entry point. Existing draft and payment functions remain authoritative.
+function readOrderStatus(chat,alias,reference){
+ const owned=draftStore.all().filter(o=>sameCustomer(o,chat,alias));
+ const records=owned.filter(o=>['confirmed','cancelled'].includes(o.stage));
+ const pending=owned.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
+ const open=records.filter(o=>o.stage==='confirmed'&&o.fulfillment!=='delivered');
+ if(!reference&&open.length+pending.length>1)return 'Tienes varias solicitudes. Indica el número del pedido que deseas consultar.';
+ const o=reference?records.find(x=>x.id===reference):pending[0]||open[0]||records.sort((a,b)=>(b.confirmedAt||b.createdAt||0)-(a.confirmedAt||a.createdAt||0))[0];
+ if(!o)return 'No encuentro ese pedido en tu cuenta.';
+ if(o.stage==='cancelled')return 'Pedido #'+o.id+' cancelado.';
+ const transfer=o.verified===true?'Transferencia verificada':o.proof?'Comprobante recibido, pendiente de verificación':'Comprobante pendiente';
+ const cash=o.cashCollectedAt?'Efectivo recibido':o.fulfillment==='delivered'?'Entrega registrada, recaudo en efectivo sin confirmar':'Efectivo pendiente de recibir';
+ const payment=o.payment==='mixed'?transfer+' · '+cash:o.payment==='transfer'?transfer:o.payment==='cash'?cash:'Método de pago pendiente';
+ if(o.stage!=='confirmed')return 'Solicitud sin confirmar. '+payment+'.\n'+stagePrompt(o);
+ return 'Tu pedido #'+o.id+': '+status(o)+'.\n'+payment+'.'+queueText(o);
+}
 async function autonomousPOS(m,s,body,chat,alias){
  const {runAgent}=require('./autonomous-agent');
  const unavailable=()=>s.sendMessage(chat,{text:UNAVAILABLE});
@@ -1240,6 +1255,14 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){intelligence.noteEvent?.('pos','disabled');await reply(UNAVAILABLE);return true;}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
+ const inquiry=n.match(/^(.+?)(?:\s+#?(\d{1,12}))?$/);
+ const query=inquiry?.[1]||'';
+ const paymentQuestion=/^(?:mi pago|mi transferencia|estado (?:de mi|del) pago|(?:ya )?(?:verificaron|confirmaron|recibieron) (?:mi|el|la) (?:pago|transferencia)|(?:mi pago|mi transferencia|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa]))$/.test(query);
+ if(agentOnly&&kind==='text'&&(statusIntent(query)||paymentQuestion)){
+  const {verifiedRead}=require('./autonomous-agent');
+  await reply(await verifiedRead(intelligence,'pos',()=>readOrderStatus(chat,alias,inquiry[2])));
+  return true;
+ }
  const evidence=analyzeOrder(body,PRODUCTS);
  const cancelCue=cancelIntent(n)&&!/\bno (?:quiero |deseo )?cancelar\b/.test(n),restartCue=/\b(?:desde cero|reiniciar|empezar de nuevo|comenzar de nuevo)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
  const repeat=/\b(?:lo de siempre|como siempre|de siempre|mismo pedido|pedido habitual|ultimo pedido|pedido anterior|mismo pedido de la ultima vez|repetir|repite)\b/.test(n);
@@ -1247,6 +1270,12 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  const context={hasPendingCorrection:!!active?.editField||!!active?.unresolved?.length,hasPendingConfirmation:active?.stage==='accept_total'&&!!active?.reviewReady,hasRecipient:!!active?.recipientName&&!!active?.recipientPhone,hasDelivery:!!active?.delivery,hasPendingPayment:['proof','verify_transfer','mixed_amount'].includes(active?.stage),isCorrection:!!active&&correction,draft:!!active,knownCustomer:matches.length>0,activeOrder:open.length>0,previousOrder:!!prior,hasItems:!!evidence.values.items||!!active?.items?.length,hasPayment:!!evidence.values.payment||!!active?.payment,hasEvidence:['image','document'].includes(kind),hasNumber:/^\d+$/.test(n),hasSelection:/^[123]$/.test(n),hasData:!!active&&!!body,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),isConfirmation:yes(n)&&!/[?¿]/.test(body),isCancellation:cancelCue,isRestart:restartCue,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat};
  try{agentPlan=await intelligence.agentTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind,context});}catch{}
  if(!validAgentPlan('pos',agentPlan)){agentPlan=null;router.clarify();intelligence.noteEvent?.('pos','unanswered');await reply(UNAVAILABLE);return true;}
+ if(agentOnly&&kind==='text'&&agentPlan.action==='STATUS'){
+  const ids=n.match(/\d+/g)||[];
+  if(ids.length>1){await reply('Indica un solo número de pedido para consultar su estado.');return true;}
+  await reply(await require('./autonomous-agent').verifiedRead(intelligence,'pos',()=>readOrderStatus(chat,alias,ids[0]),true));
+  return true;
+ }
  // The routing counter records AI ownership rather than each tool operation.
  try{intelligence.noteRoute?.('pos','ai');}catch{}
  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(agentPlan.action)){
