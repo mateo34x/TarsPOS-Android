@@ -13,7 +13,7 @@ public class InboxService extends Service {
  ensureSocket(endpoint,h,k,mode);
  long now=android.os.SystemClock.elapsedRealtime();
  if(socketReady && now-lastHttp<30000)return;
- lastHttp=now;c=endpoint.open("inbox",mode,"");c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(8000);c.setRequestProperty("Authorization","Bearer "+k);int status=c.getResponseCode();if(status!=200){diagnostic("HTTP "+status);return;}ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>4194304)return;out.write(buf,0,n);}}consume(out.toString("UTF-8"),h,k,mode);}catch(Exception e){diagnostic("HTTP: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}}
+ lastHttp=now;c=endpoint.transport(k).open("inbox",mode,"");c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(8000);c.setRequestProperty("Authorization","Bearer "+k);int status=c.getResponseCode();if(status!=200){diagnostic("HTTP "+status);return;}ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>4194304)return;out.write(buf,0,n);}}consume(out.toString("UTF-8"),h,k,mode);}catch(Exception e){diagnostic("HTTP: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}}
  private final okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).pingInterval(15,TimeUnit.SECONDS).build();
  private static String snapshotRaw="",snapshotHost="",snapshotKey="";private static boolean snapshotMode;private static long snapshotAt;
  static synchronized String recentSnapshot(String h,String k,boolean mode){return h.equals(snapshotHost)&&k.equals(snapshotKey)&&mode==snapshotMode&&android.os.SystemClock.elapsedRealtime()-snapshotAt<10000?snapshotRaw:null;}
@@ -24,6 +24,7 @@ public class InboxService extends Service {
  private okhttp3.WebSocket socket; private String socketIdentity=""; private volatile boolean destroyed=false;
  synchronized void ensureSocket(ServerEndpoint endpoint,String h,String k,boolean mode)throws Exception{
  if(destroyed)return;String identity=h+"|"+endpoint.pin+"|"+k+"|"+mode;if(socket!=null&&identity.equals(socketIdentity))return;if(socket!=null)socket.cancel();socketReady=false;lastHttp=0;socketIdentity=identity;
+ endpoint=endpoint.transport(k);
  socket=endpoint.client(client).newWebSocket(new okhttp3.Request.Builder().url(endpoint.inboxSocket(mode)).header("Authorization","Bearer "+k).build(),new okhttp3.WebSocketListener(){
  @Override public void onOpen(okhttp3.WebSocket w,okhttp3.Response response){synchronized(InboxService.this){if(socket==w)socketReady=true;}}
  @Override public void onMessage(okhttp3.WebSocket w,String raw){try{synchronized(InboxService.this){if(socket==w&&raw.length()<=4194304)consume(raw,h,k,mode);}}catch(Exception ignored){}}
@@ -47,6 +48,7 @@ public class InboxService extends Service {
  if(ServerEndpoint.parse(h,p.getString("privatePin",""))==null||!k.matches("[a-f0-9]{64}")||!h.equals(i.getStringExtra("host"))||!fingerprint(k).equals(i.getStringExtra("identity"))||mode!=i.getBooleanExtra("mode",true))throw new IOException("Contexto cambiado");
  ServerEndpoint endpoint=ServerEndpoint.parse(h,p.getString("privatePin",""));if(endpoint==null)return;
  JSONObject payload=new JSONObject().put("action","reply").put("id",i.getStringExtra("id")).put("text",value).put("requestId",i.getStringExtra("rid"));
+ endpoint=endpoint.transport(k);
  okhttp3.Request request=new okhttp3.Request.Builder().url(endpoint.api("inbox",mode)).header("Authorization","Bearer "+k).post(okhttp3.RequestBody.create(payload.toString(),okhttp3.MediaType.get("application/json"))).build();
  try(okhttp3.Response r=endpoint.client(client).newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(25,TimeUnit.SECONDS).build().newCall(request).execute()){if(r.isSuccessful()&&r.body()!=null){JSONObject response=new JSONObject(r.body().string());if(response.has("message")&&!response.has("error"))result="Respuesta procesada: "+response.optString("message");}}
  }catch(Exception ignored){}

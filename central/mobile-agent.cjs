@@ -16,13 +16,21 @@ function bridge(ws,stream,secureContext,port){
   upstream.pipe(socket).pipe(upstream);
  });
 }
-function start(root,home){
+function start(root,home,qa=false){
  const pet=fs.existsSync(path.join(root,'pet-mode'));
  const dir=fs.existsSync(path.join(root,'mobile-tls'))?path.join(root,'mobile-tls'):pet?path.join(root,'tls'):path.join(home,'.tars-private');
- const agent=path.join(home,pet?'.tars-pet-central-agent':'.tars-central-agent');
+ const agent=qa?path.join(root,'mobile-qa'):path.join(home,pet?'.tars-pet-central-agent':'.tars-central-agent');
  const WS=require(path.join(root,'node_modules/ws'));
- let failures=0,stopped=false,timer;
+ let stopped=false;
+ const timers=new Set();
  const active=new Set();
+ function lane(slot){
+ let failures=0;
+ function schedule(ms){
+  if(stopped)return;
+  const timer=setTimeout(()=>{timers.delete(timer);dial();},ms);
+  timers.add(timer);
+ }
  function dial(){
   if(stopped)return;
   const cfg=JSON.parse(fs.readFileSync(path.join(agent,'config.json')));
@@ -37,7 +45,7 @@ function start(root,home){
   const context=tls.createSecureContext({cert,key:fs.readFileSync(path.join(dir,'key.pem')),minVersion:'TLSv1.2'});
   const ws=new WS('wss://'+origin.host+'/v1/mobile/'+cfg.id+'/agent',{
    handshakeTimeout:8000,maxPayload:131072,perMessageDeflate:false,followRedirects:false,
-   headers:{Authorization:'Bearer '+cfg.key,'X-Tars-Proof':sha(token(key,cfg.id))}});
+   headers:{'X-Tars-Slot':String(slot),Authorization:'Bearer '+cfg.key,'X-Tars-Proof':sha(token(key,cfg.id))}});
   active.add(ws);
   let paired=false,alive=true;
   const heartbeat=setInterval(()=>{
@@ -50,20 +58,29 @@ function start(root,home){
    if(binary||data.toString()!=='START')return ws.terminate();
    paired=true;failures=0;
    bridge(ws,WS.createWebSocketStream,context,pet?8866:8766);
-   timer=setTimeout(dial,100);
+   schedule(100);
   });
   ws.once('close',()=>{
    clearInterval(heartbeat);active.delete(ws);
-   if(!paired&&!stopped)timer=setTimeout(dial,Math.min(8000,500*2**Math.min(failures++,4))+Math.random()*400);
+   if(!paired&&!stopped)schedule(Math.min(8000,500*2**Math.min(failures++,4))+Math.random()*400);
   });
  }
  dial();
- return ()=>{stopped=true;clearTimeout(timer);for(const ws of active)ws.terminate();};
+ }
+ for(let i=0;i<(qa?3:1);i++)lane(i);
+ return ()=>{stopped=true;for(const timer of timers)clearTimeout(timer);for(const ws of active)ws.terminate();};
 }
 module.exports={token,bridge,start};
 if(require.main===module){
  const home=require('node:os').homedir(),product=process.argv[2];
  if(!['pos','pet'].includes(product))throw Error('Usa pos o pet');
- const stop=start(path.join(home,product==='pet'?'.tars-pet':'.tars-pos-installer'),home);
+ const qa=process.argv[3]==='--qa';
+ const root=path.join(home,product==='pet'?'.tars-pet':'.tars-pos-installer');
+ if(qa){
+  const cfg=JSON.parse(fs.readFileSync(path.join(root,'mobile-qa/config.json')));
+  if(!/^https:\/\/tars-mobile-qa[.][a-z0-9][a-z0-9-]{0,62}[.]workers[.]dev$/.test(cfg.origin)||cfg.product!==product)throw Error('Registro de prueba inválido');
+  if(fs.existsSync(path.join(root,'baileys_auth_info','creds.json')))throw Error('Usa un servidor aislado sin WhatsApp real.');
+ }
+ const stop=start(root,home,qa);
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }

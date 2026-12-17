@@ -847,12 +847,12 @@ struct Settings:View{
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
         Section("TARS AutoConnect / servidor privado"){
-            Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("HTTPS local / remoto").tag("private")}.disabled(pos.busy)
-            TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if connectionKind=="private"{
+            Picker("Conexión",selection:$connectionKind){Text("AutoConnect / Tailscale").tag("legacy");Text("Cloudflare Access").tag("access");Text("Local HTTPS").tag("private");Text("Datos móviles").tag("mobile")}.disabled(pos.busy)
+            TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="mobile" ? "URL móvil del negocio de prueba":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if connectionKind=="private" || connectionKind=="mobile"{
                 TextField("Huella SHA-256 del certificado",text:$fingerprint).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("En la misma Wi-Fi no necesitas VPN ni correo. En el Android servidor, abre Configuración técnica > Habilitar acceso por Wi-Fi. Copia la URL, huella y clave individual.").font(.caption)
+                Text(connectionKind=="mobile" ? "Pega la URL móvil de prueba y verifica la huella que muestra Termux.":"En la misma Wi-Fi no necesitas VPN ni correo. En el Android servidor, abre Configuración técnica > Habilitar acceso por Wi-Fi. Copia la URL, huella y clave individual.").font(.caption)
                 Button("Probar conexión HTTPS"){Task{await connectPrivate(save:false)}}.disabled(probing || pos.busy)
                 if !tunnelStatus.isEmpty{Text(tunnelStatus).font(.footnote)}
             }
@@ -863,7 +863,7 @@ struct Settings:View{
             }
             SecureField("Clave piloto o individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Guardar y conectar"){
-                if connectionKind=="private"{Task{await connectPrivate(save:true)}}
+                if connectionKind=="private" || connectionKind=="mobile"{Task{await connectPrivate(save:true)}}
                 else{do{if connectionKind=="access"{try pos.configureAccess(host,key,accessID,accessSecret)}else{try pos.configure(host,key)};key="";accessID="";accessSecret="";Task{await pos.refresh()}}catch{pos.notice=error.localizedDescription}}
             }.disabled(pos.busy || probing)
             Text(pos.connectionStatus).font(.footnote).foregroundStyle(pos.connected ? TarsTheme.mint:TarsTheme.muted)
@@ -884,19 +884,22 @@ struct Settings:View{
         }
         Section("Versión"){LabeledContent("Compilación",value:Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")}
         Section("Conexión"){Text(pos.remote ? "AutoConnect verifica el registro y la identidad del túnel. Solo ventas ficticias; sin datos reales ni impresión. La búsqueda se repite con la app abierta." : pos.privateCommercial ? "HTTPS privado: misma Wi-Fi sin VPN; fuera de la red requiere acceso remoto autorizado. Los avisos en segundo plano requieren push." : "La IP privada requiere Tailscale. Los avisos en segundo plano requieren push; conserva el aviso de emergencia por WhatsApp.").font(.footnote)}
-    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
+    }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Ajustes").navigationBarTitleDisplayMode(.inline).onAppear{host=pos.host;fingerprint=pos.privateFingerprint;connectionKind=AccessProfile.mobileOrigin(pos.host) != nil ? "mobile":pos.privateCommercial ? "private":pos.secureCommercial ? "access":"legacy"}}
     private func connectPrivate(save: Bool) async {
         probing=true
         defer {probing=false}
         let origin=host, apiKey=key, pin=fingerprint, pem=certificate
         do{
+            guard let parsed=AccessProfile.privateOrigin(origin),
+                  (connectionKind=="mobile") == (AccessProfile.mobileOrigin(parsed) != nil)
+            else{throw APIError(message:"La URL no corresponde al tipo de conexión.")}
             let snapshot=try await pos.probePrivate(origin,apiKey,pin,pem)
             guard host==origin,key==apiKey,fingerprint==pin,certificate==pem else{return}
             let tunnel=snapshot.obj("tunnel")
             let connector=tunnel.str("connector"), edge=tunnel.str("edge")
             let detail=edge=="connected" ? "conectado al borde" : edge=="disconnected" ? "sin conexión al borde" :
                 connector=="running" ? "proceso en ejecución" : connector=="stopped" ? "detenido" : "no confirmado"
-            tunnelStatus="Supervisor verificado · API "+(snapshot.flag("api") ? "activa":"detenida")+" · Cloudflare "+detail
+            tunnelStatus="Supervisor verificado · API "+(snapshot.flag("api") ? "activa":"detenida")+(connectionKind=="mobile" ? " · Datos móviles verificados":" · Cloudflare "+detail)
             if save{
                 try pos.configurePrivate(origin,apiKey,pin,pem)
                 key="";certificate="";fingerprint=pos.privateFingerprint

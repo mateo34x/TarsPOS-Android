@@ -61,11 +61,11 @@ struct InstallerSetup:View{
                 Toggle("Servidor y HTTPS local o remoto preparados",isOn:$ready)
             }
             Section("Conectar este iPhone"){
-                TextField("https://IP-privada:8766",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("URL HTTPS local o móvil",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Clave individual",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Huella SHA-256",text:$pin).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Certificado PEM verificado (opcional)",text:$certificate,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Copia la huella directamente del Android. Misma Wi-Fi sin VPN; desde otra red usa Cloudflare One autorizado. No se aceptan certificados diferentes.")
+                Text("Copia la huella directamente del Android. Para datos móviles usa la URL del Worker de prueba. No se aceptan certificados diferentes.")
                     .font(.footnote)
                 Button("Probar y guardar conexión"){
                     Task {

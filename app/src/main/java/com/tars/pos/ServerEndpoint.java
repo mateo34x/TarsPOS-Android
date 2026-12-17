@@ -33,6 +33,8 @@ final class ServerEndpoint {
     static ServerEndpoint parse(String input,String fingerprint) {
         if(input==null)return null;
         String origin=input.trim(), pin=normalizePin(fingerprint);
+        if(MobileTunnel.matches(origin)&&pin.matches("[a-f0-9]{64}"))
+            return new ServerEndpoint(origin,"mobile",pin);
         if(MainActivity.validHost(origin))return new ServerEndpoint("http://"+origin+":8766",origin,"");
         if(origin.endsWith("/"))origin=origin.substring(0,origin.length()-1);
         if(!origin.matches("https://[0-9.]{7,15}:8766")||!pin.matches("[a-f0-9]{64}"))return null;
@@ -73,8 +75,20 @@ final class ServerEndpoint {
         return result.toString();
     }
 
+    ServerEndpoint transport(String key)throws IOException,GeneralSecurityException{
+        if(!"mobile".equals(address))return this;
+        return new ServerEndpoint("https://127.0.0.1:"+MobileTunnel.open(origin,key),"relay",pin);
+    }
+    private boolean relayPeer(String host,javax.net.ssl.SSLSession session){
+        try{
+            if(!"127.0.0.1".equals(host))return false;
+            X509Certificate leaf=(X509Certificate)session.getPeerCertificates()[0];
+            leaf.checkValidity();
+            return pin.equals(fingerprint(leaf.getEncoded()));
+        }catch(Exception e){return false;}
+    }
     boolean encrypted() {return !pin.isEmpty();}
-    String api(String path,boolean test){return origin+"/api/"+path+"?mode="+(test?"test":"real");}
+    String api(String path,boolean test){if("mobile".equals(address))throw new IllegalStateException("Falta canal TLS");return origin+"/api/"+path+"?mode="+(test?"test":"real");}
     String inboxSocket(boolean test){return (encrypted()?"wss":"ws")+api("inbox/ws",test).substring(encrypted()?5:4);}
 
     HttpURLConnection open(String path,boolean test,String query)throws IOException,GeneralSecurityException{
@@ -83,6 +97,7 @@ final class ServerEndpoint {
         if(encrypted()){
             HttpsURLConnection tls=(HttpsURLConnection)connection;
             tls.setSSLSocketFactory(ssl().getSocketFactory());
+            if("relay".equals(address))tls.setHostnameVerifier(this::relayPeer);
         }
         return connection;
     }
@@ -90,7 +105,9 @@ final class ServerEndpoint {
     OkHttpClient client(OkHttpClient base)throws GeneralSecurityException {
         if(!encrypted())return base;
         SSLContext pinned=ssl();
-        return base.newBuilder().sslSocketFactory(pinned.getSocketFactory(),trust).build();
+        OkHttpClient.Builder builder=base.newBuilder().sslSocketFactory(pinned.getSocketFactory(),trust);
+        if("relay".equals(address))builder.hostnameVerifier(this::relayPeer).retryOnConnectionFailure(false);
+        return builder.build();
     }
 
     private synchronized SSLContext ssl()throws GeneralSecurityException {
@@ -114,6 +131,7 @@ final class ServerEndpoint {
                     if(!pin.equals(fingerprint(leaf.getEncoded())))throw new CertificateException("La huella SHA-256 no coincide");
                     leaf.checkValidity();
                     leaf.verify(leaf.getPublicKey());
+                    if("relay".equals(address))return;
                     Collection<List<?>> names=leaf.getSubjectAlternativeNames();
                     if(names!=null)for(List<?> san:names){
                         if(san.size()>1&&Integer.valueOf(7).equals(san.get(0))&&address.equals(san.get(1)))return;

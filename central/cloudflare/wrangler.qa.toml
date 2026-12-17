@@ -1,0 +1,13 @@
+name = "tars-mobile-qa"
+main = "qa-worker.mjs"
+compatibility_date = "2026-07-01"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "QA_CHANNEL"
+class_name = "MobileQA"
+
+[[migrations]]
+tag = "qa-v1"
+new_sqlite_classes = ["MobileQA"]

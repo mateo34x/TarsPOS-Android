@@ -24,11 +24,12 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard let profile=pinned else{completionHandler(.performDefaultHandling,nil);return}
         let space=challenge.protectionSpace
         guard profile.valid,profile.isPrivate,space.authenticationMethod==NSURLAuthenticationMethodServerTrust,
-              let endpoint=URLComponents(string:profile.origin),space.host==endpoint.host,space.port==endpoint.port,
+              let endpoint=URLComponents(string:profile.origin),
+              (profile.isMobile ? (space.host=="127.0.0.1" && space.port>0) : (space.host==endpoint.host && space.port==endpoint.port)),
               let trust=space.serverTrust,let leaf=SecTrustGetCertificateAtIndex(trust,0) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
         let digest=SHA256.hash(data:SecCertificateCopyData(leaf) as Data).map{String(format:"%02x",Int($0))}.joined()
         guard digest==profile.clientSecret,
-              SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,space.host as CFString))==errSecSuccess,
+              SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,profile.isMobile ? nil : (space.host as CFString)))==errSecSuccess,
               SecTrustSetAnchorCertificates(trust,[leaf] as CFArray)==errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust,true)==errSecSuccess,
               SecTrustEvaluateWithError(trust,nil) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
@@ -274,7 +275,7 @@ enum Vault {
             guard pin.isEmpty || pin==actual else{throw APIError(message:"La huella y el certificado no coinciden")}
             pin=actual
         }
-        let savedKey=origin==accessProfile?.origin && pin==accessProfile?.clientSecret ? accessProfile?.apiKey ?? "" : ""
+        let savedKey=accessProfile?.isPrivate==true && !pin.isEmpty && pin==accessProfile?.clientSecret ? accessProfile?.apiKey ?? "" : ""
         let input=key.trimmingCharacters(in:.whitespacesAndNewlines)
         let profile=AccessProfile(origin:origin,apiKey:input.isEmpty ? savedKey:input,clientID:"private-tls-v1",clientSecret:pin)
         guard profile.valid else{throw APIError(message:"Revisa la clave individual y huella SHA-256")}
@@ -292,7 +293,8 @@ enum Vault {
         config.urlCache=nil
         let probe=URLSession(configuration:config,delegate:NoRedirect(pinned:profile),delegateQueue:nil)
         defer{probe.finishTasksAndInvalidate()}
-        guard let address=URL(string:profile.origin+"/api/server-control?mode=test") else{throw APIError(message:"URL privada inválida")}
+        let transport=try await MobileTunnel.origin(profile)
+        guard let address=URL(string:transport+"/api/server-control?mode=test") else{throw APIError(message:"URL privada inválida")}
         var request=URLRequest(url:address)
         request.timeoutInterval=10
         request.setValue("Bearer "+profile.apiKey,forHTTPHeaderField:"Authorization")
@@ -316,7 +318,9 @@ enum Vault {
             guard g==generation,let parts=URLComponents(string:origin) else{throw CancellationError()}
             url=parts
         } else if secureCommercial || privateCommercial {
-            guard let profile=accessProfile,profile.valid,profile.origin==host,let parts=URLComponents(string:profile.origin) else{throw APIError(message:"Configura las credenciales del perfil HTTPS")}
+            guard let profile=accessProfile,profile.valid,profile.origin==host else{throw APIError(message:"Configura las credenciales del perfil HTTPS")}
+            let transport=try await MobileTunnel.origin(profile)
+            guard g==generation,!Task.isCancelled,let parts=URLComponents(string:transport) else{throw CancellationError()}
             url=parts
         } else {url.scheme="http";url.host=host;url.port=8766}
         if webSocket { url.scheme = url.scheme == "https" ? "wss" : "ws" }
@@ -439,7 +443,7 @@ enum Vault {
                     orders=firstPage + Array(orders.dropFirst(firstPage.count))
                 }
                 lastConnected=Date();dashboard=d;connected=true
-                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
+                connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":accessProfile?.isMobile==true ? "Datos móviles · TLS":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
                 if !remote && inboxStreamID == nil && (mode == "real" || !inboxLoaded) {
                     let i=try await request("inbox")
                     guard g==generation,!busy else{return}
