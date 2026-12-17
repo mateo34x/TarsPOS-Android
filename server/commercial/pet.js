@@ -534,7 +534,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }
   // A valid explicit profile is a data response even if the model asks for clarification.
   // The raw data stays local; no appointment is committed by this transition.
-  if(d&&stage==='count'&&extracted.count&&extracted.patch.pet&&extracted.patch.species&&!db.rescheduleDrafts[jid]&&!cancelCue&&!restartCue&&!repeat&&['DATA','BOOK','CLARIFY'].includes(plan.action)){
+  const explicitIntake=stage==='intake'&&Object.keys(extracted.patch).length>0||stage==='count'&&extracted.count&&extracted.patch.pet&&extracted.patch.species;
+  if(d&&explicitIntake&&!db.rescheduleDrafts[jid]&&!cancelCue&&!restartCue&&!repeat&&commercialSpeech(body)==='statement'&&!/\b(?:cuanto|precio|cuesta|como|donde|cuando|puedo|podria)\b/.test(n)&&['DATA','BOOK','CLARIFY'].includes(plan.action)){
    return handleInner(m,agentSocket(sock,[jid],{action:'DATA',message:'{{RESULT}}'}),body,true,'','PATCH');
   }
   if(['CHAT','GREETING','THANKS','CLARIFY'].includes(plan.action)){const business=clean(businessProfile()?.name,100);
