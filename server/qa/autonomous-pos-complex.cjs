@@ -46,7 +46,7 @@ async function main(){
  assert.equal(draft().stage,'verify_transfer');assert.notEqual(draft().verified,true);assert.equal(prints,0);
  await staff('draftProof','approve');
  const orders=Object.values(read().orders);assert.equal(orders.length,1);assert.equal(orders[0].stage,'confirmed');assert.equal(orders[0].payment,'mixed');assert.equal(orders[0].transferAmount,30000);assert.equal(orders[0].deliveryFee,5000);assert.equal(prints,1);
- await send('¿Cómo va mi pedido?');assert.equal(Object.keys(read().orders).length,1);assert.equal(prints,1);
+ await send('¿Cómo va mi pedido?');assert.match(replies.at(-1),/Transferencia verificada/);assert.doesNotMatch(replies.at(-1),/pendiente de verificaci[oó]n|terminando de validar/i);assert.equal(Object.keys(read().orders).length,1);assert.equal(prints,1);
  assert.ok(requests>0);console.log(JSON.stringify({result:'PASS',kind,requests,prints,metrics:intelligence.status(kind).metrics}));
 }
 main().catch(e=>{console.error('AUTONOMOUS COMPLEX POS FAILED:',String(e.message).split(token||'__missing__').join('[REDACTED]'));process.exitCode=1;}).finally(()=>fs.rmSync(root,{recursive:true,force:true}));
