@@ -1,0 +1,19 @@
+name: TARS PET autonomous - isolated modules
+on:
+  push:
+    branches: [pet-autonomous-agent-lab]
+    paths: ['server/qa/autonomous-lab/**', '.github/workflows/autonomous-isolated-modules.yml']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test server/qa/autonomous-lab/modules.test.cjs
