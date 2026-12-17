@@ -24,17 +24,18 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   try{result=await execute(directTool,{});}catch{return stopUncertain(directTool);}
   if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(directTool);
   results.push({...result,tool:directTool});
-  observe(result.ok===true&&result.terminal&&result.verifiedText?'verified':'failed');
+  observe(result.ok===true&&result.terminal&&typeof result.verifiedText==='string'&&result.verifiedText.trim()?'verified':'failed');
   return {text:result.ok===true&&result.terminal&&result.verifiedText?result.verifiedText:'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
  let verified=null,unresolved=false;
+ const interrupted=()=>{observe(verified&&!unresolved?'verified':'failed');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};};
  const attempted=new Set();
  const keyOf=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(keyOf).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+keyOf(v[k])).join(',')+'}'):JSON.stringify(v);
  for(let i=0;i<MAX_STEPS;i++){
   let plan;
-  try{plan=await intelligence.autonomousTurn(kind,{message,history,state:state(),tools,results},{scope,task});}catch{note('noteEvent','provider_error');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};}
+  try{plan=await intelligence.autonomousTurn(kind,{message,history,state:state(),tools,results},{scope,task});}catch{note('noteEvent','provider_error');return interrupted();}
   if(plan&&(typeof plan.tool!=='string'||!plan.args||typeof plan.args!=='object'||Array.isArray(plan.args))){note('noteEvent','invalid_plan');verified=null;unresolved=true;continue;}
-  if(!plan)return {text:verified||'No pude completar la consulta en este momento. Intenta nuevamente.',results};
+  if(!plan)return interrupted();
   if(plan.tool==='reply'){
    if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
    if(unresolved){observe('clarification');return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
@@ -56,7 +57,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   else unresolved=false;
   results.push({...result,tool:plan.tool});
   // Do not allow another write or a fabricated success after a terminal operation.
-  if(result.terminal){observe(result.ok===true&&result.verifiedText?'verified':'failed');return {text:result.ok===true?(result.verifiedText||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};}
+  if(result.terminal){observe(result.ok===true&&verified?'verified':'failed');return {text:result.ok===true?(verified||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};}
  }
  observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
