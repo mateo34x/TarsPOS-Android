@@ -28,7 +28,11 @@ export class MobileQA extends DurableObject{
   if(!b)return disconnect(this.ctx,ws);
   forward(this.ctx,ws,data,[b]);
  }
- webSocketClose(ws){disconnect(this.ctx,ws);}
+ webSocketClose(ws,code,reason){
+  // Acknowledge the initiating peer even when it is already CLOSING.
+  try{ws.close(code===1005||code===1006||code===1015?1000:code,reason);}catch{}
+  disconnect(this.ctx,ws);
+ }
  webSocketError(ws){disconnect(this.ctx,ws);}
 }
 export default {
