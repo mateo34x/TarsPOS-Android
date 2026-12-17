@@ -16,4 +16,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: SQLite runtime preflight
+        run: node server/qa/autonomous-lab/termux-preflight.cjs
       - run: node --test server/qa/autonomous-lab/*.test.cjs
