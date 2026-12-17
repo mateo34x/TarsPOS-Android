@@ -30,6 +30,7 @@ final class InstallGuidePage extends InstallerPage {
         card.addView(activity.text(description,14,activity.MUTED,false));
         if(command!=null){
             card.addView(activity.control(label,()->{
+                if(BuildConfig.DESIGN_LAB){activity.demoNotice();return;}
                 ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
                 if(clipboard!=null){clipboard.setPrimaryClip(ClipData.newPlainText("TARS POS · "+label,command));Toast.makeText(activity,"Comando copiado. Pégalo en Termux del Android servidor.",Toast.LENGTH_LONG).show();}
             }));
