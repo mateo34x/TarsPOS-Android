@@ -19,7 +19,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate explicit transfer allocation and original bank review
+      - name: Check JavaScript syntax
+        run: |
+          node --check server/commercial/commercial.js
+          node --check server/commercial/autonomous-agent.js
+          node --check server/qa/autonomous-pos-complex.cjs
+      - name: Validate current business state and original operations
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
