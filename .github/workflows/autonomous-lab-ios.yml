@@ -38,7 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify autonomous laboratory tool safety
+      - name: Verify autonomous laboratory tool safety and bounded recovery
         run: node --test server/qa/autonomous-contract-test.cjs
       - name: Verify commercial server in isolation
         run: |
