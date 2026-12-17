@@ -995,11 +995,11 @@ async function autonomousPOS(m,s,body,chat,alias){
  if(!/^1000000000[1-9]@lid$/.test(chat)||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
  const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
  const draft=()=>draftStore.get(db.active[chat]);
- const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?projectOrder(draft()):null,missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
+ const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
  const tools={
   update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:pickup|delivery,name?:string,phone?:10 digits,address?:string,payment?:cash|transfer|mixed,observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
-  review_order:'Review the current complete cart and verified total. Args {}. No order is committed.',
-  confirm:'Confirm a previously delivered order review only with express consent. Args {}.',
+  review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
+  confirm:'Use this tool when state.draft.awaitingConfirmation and state.customerConfirmed are both true. Commit the previously delivered review using original program rules. Args {}.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
   reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
  };
@@ -1028,7 +1028,8 @@ async function autonomousPOS(m,s,body,chat,alias){
    return {ok:true,draft:projectOrder(o),missing:draftFlow.missing(o)};
   }
   if(tool==='review_order'){
-   const o=draft();if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
+   const o=draft();
+   if(o?.stage==='accept_total'&&o.reviewReady&&yes(phrase(body))&&!/[?¿]/.test(body))return reject('La revisión ya está entregada y el cliente confirmó. Usa confirm, no review_order.');if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
    if(o.delivery==='delivery'&&!o.deliveryPricingMode)return reject('Se requiere cotización de domicilio; esta herramienta aún no está integrada al laboratorio autónomo');
    if(o.items.some(x=>!activeProduct(x.i)))return reject('Producto no disponible');
    await draftFlow.offer(s,o);sentByTool=true;
