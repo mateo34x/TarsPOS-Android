@@ -16,6 +16,18 @@ final class IntelligenceSettingsPage extends InstallerPage{
   if(!session.test&&secure)activity.button(c,configured?"Cambiar credenciales / verificar":"Configurar Cloudflare",this::configure);
   else c.addView(activity.text("Conecta mediante HTTPS privado y usa modo real para configurar credenciales.",13,activity.MUTED,false));
   if(configured&&!session.test)activity.button(c,enabled?"Pausar atención automática":"Activar atención IA",()->call("intelligence-status",activity.obj("enabled",!enabled),next->{if(next!=null)render(next);}));
+  JSONObject autonomous=v.optJSONObject("autonomous");
+  LinearLayout engine=activity.vertical();engine.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));engine.setBackground(activity.bg(activity.PANEL,20));
+  LinearLayout.LayoutParams engineParams=new LinearLayout.LayoutParams(-1,-2);engineParams.topMargin=activity.dp(12);content.addView(engine,engineParams);
+  engine.addView(activity.text("Agente autónomo",17,activity.INK,true));
+  engine.addView(activity.text(autonomous==null?"Servidor anterior · estado no disponible":"synthetic_lab".equals(autonomous.optString("mode"))?"Laboratorio · sin clientes reales":"Motor autónomo no habilitado",15,activity.PALE,true));
+  engine.addView(activity.text("La atención existente no cambia. La activación del nuevo motor requiere validación de producción.",13,activity.MUTED,false));
+  JSONObject metrics=v.optJSONObject("metrics"),turns=metrics==null?null:metrics.optJSONObject("autonomousTurns");
+  if(turns!=null&&"synthetic_lab".equals(turns.optString("mode"))&&turns.optInt("turns")>0){
+   engine.addView(activity.text("Laboratorio: "+turns.optInt("turns")+" interacciones · "+turns.optInt("modelCalls")+" llamadas IA",13,activity.MUTED,false));
+   engine.addView(activity.text("Tokens conocidos: "+turns.optLong("knownInputTokens")+" entrada / "+turns.optLong("knownOutputTokens")+" salida",13,activity.MUTED,false));
+   if(!turns.isNull("p95ms"))engine.addView(activity.text("Latencia p95: "+turns.optLong("p95ms")+" ms",13,activity.MUTED,false));
+  }
   LinearLayout budget=activity.vertical();budget.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));budget.setBackground(activity.bg(activity.PANEL,20));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=activity.dp(12);content.addView(budget,p);
   budget.addView(activity.text("Presupuesto diario local",17,activity.INK,true));
   budget.addView(activity.text(v.optInt("used")+" / "+v.optInt("limit")+" consultas",30,activity.PALE,true));

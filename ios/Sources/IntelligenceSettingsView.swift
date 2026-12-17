@@ -22,6 +22,18 @@ struct IntelligenceSettingsView:View{
                 if data.flag("configured"){Button(data.flag("enabled") ? "Desactivar IA":"Activar IA"){Task{await set(!data.flag("enabled"))}}.buttonStyle(.borderedProminent).disabled(busy || pos.mode=="test")}
             }}
             Panel{VStack(alignment:.leading,spacing:10){
+                Label("Agente autónomo",systemImage:"shield.checkered").font(.headline)
+                let a=data.obj("autonomous")
+                Text(data["autonomous"] == nil ? "Servidor anterior · estado no disponible":(a["mode"] as? String) == "synthetic_lab" ? "Laboratorio · sin clientes reales":"Motor autónomo no habilitado").font(.subheadline.bold())
+                Text("La atención existente no cambia. La activación del nuevo motor requiere validación de producción.").font(.caption).foregroundStyle(TarsTheme.muted)
+                let t=data.obj("metrics").obj("autonomousTurns")
+                if (t["mode"] as? String) == "synthetic_lab" && t.num("turns")>0 {
+                    Text("Laboratorio: \(t.num("turns")) interacciones · \(t.num("modelCalls")) llamadas IA").font(.caption)
+                    Text("Tokens conocidos: \(t.num("knownInputTokens")) entrada / \(t.num("knownOutputTokens")) salida").font(.caption)
+                    if t["p95ms"] is NSNumber {Text("Latencia p95: \(t.num("p95ms")) ms").font(.caption)}
+                }
+            }}
+            Panel{VStack(alignment:.leading,spacing:10){
                 Text("Presupuesto diario local").font(.headline)
                 Text("\(data.num("used")) / \(data.num("limit")) consultas").font(.system(size:32,weight:.bold,design:.rounded)).monospacedDigit()
                 ProgressView(value:Double(data.num("used")),total:Double(max(1,data.num("limit")))).tint(TarsTheme.accent)
