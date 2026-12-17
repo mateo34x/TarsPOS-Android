@@ -30,7 +30,7 @@ async function main(){
  let bot=make();
  const file=path.join(dir,'orders.json');
  const read=()=>JSON.parse(fs.readFileSync(file,'utf8'));
- const db=read();db.enabled=true;fs.writeFileSync(file,JSON.stringify(db));bot=make();
+ const db=fs.existsSync(file)?read():{enabled:true,next:1,orders:{},active:{},seen:[]};db.enabled=true;fs.writeFileSync(file,JSON.stringify(db),{mode:0o600});bot=make();
  const draft=()=>{const db=read();return db.whatsappDrafts?.[db.active[jid]];};
  const send=async(body,id='in-'+ ++seq)=>{console.log(JSON.stringify({customer:body}));await bot.handle({key:{remoteJid:jid,id},message:{conversation:body},messageTimestamp:Math.floor(Date.now()/1000)},socket,body);};
  await send('Buenas noches, quiero un arroz personal y uno grande para recoger, pago en efectivo');
