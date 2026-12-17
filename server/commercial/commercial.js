@@ -995,11 +995,17 @@ async function autonomousPOS(m,s,body,chat,alias){
  if(!/^1000000000[1-9]@lid$/.test(chat)||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
  const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
  const draft=()=>draftStore.get(db.active[chat]);
- const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
+ const content=msgContent(m)||{};
+ const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
  const tools={
   update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:pickup|delivery,name?:string,phone?:10 digits,address?:string,payment?:cash|transfer|mixed,observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
   confirm:'Use this tool when state.draft.awaitingConfirmation and state.customerConfirmed are both true. Commit the previously delivered review using original program rules. Args {}.',
+  quote_delivery:'Use for a complete delivery draft with no quote. Args {}. With actual WhatsApp location use receive_location; otherwise request a location.',
+  receive_location:'Process the location attached to this message or explicit sin ubicación request. Args {}. Uses original route quotation.',
+  set_mixed_amount:'Enter transfer portion after customer confirms order and original state is mixed_amount. Args {amount:integer}.',
+  receive_proof:'When state.media is image/document and draft.stage is proof, call this with {}. Never verify bank payment yourself.',
+  set_cash_amount:'For draft.stage cash, record cash offered by customer {amount:integer}, then review total again.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
   reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
  };
@@ -1030,7 +1036,7 @@ async function autonomousPOS(m,s,body,chat,alias){
   if(tool==='review_order'){
    const o=draft();
    if(o?.stage==='accept_total'&&o.reviewReady&&yes(phrase(body))&&!/[?¿]/.test(body))return reject('La revisión ya está entregada y el cliente confirmó. Usa confirm, no review_order.');if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
-   if(o.delivery==='delivery'&&!o.deliveryPricingMode)return reject('Se requiere cotización de domicilio; esta herramienta aún no está integrada al laboratorio autónomo');
+   if(o.delivery==='delivery'&&!o.deliveryPricingMode)return reject('Se requiere cotización de domicilio. Usa quote_delivery o receive_location.');
    if(o.items.some(x=>!activeProduct(x.i)))return reject('Producto no disponible');
    await draftFlow.offer(s,o);sentByTool=true;
    return {ok:true,terminal:true,verifiedText:o.reviewSummary};
@@ -1041,13 +1047,34 @@ async function autonomousPOS(m,s,body,chat,alias){
    await draftFlow.confirmReviewed(s,o,m);sentByTool=true;
    return {ok:true,terminal:true,verifiedText:'Revisión procesada por la función de confirmación original.'};
   }
+  if(tool==='quote_delivery'||tool==='receive_location'){
+   const o=draft();if(!o||o.delivery!=='delivery'||draftFlow.missing(o).length||o.deliveryPricingMode||!cancellableDraft(o))return reject('No existe domicilio pendiente de cotización');
+   const manual=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/.test(phrase(body));
+   if(tool==='receive_location'&&!content.locationMessage&&!manual)return reject('Se requiere ubicación real adjunta o solicitud explícita de cotización manual');
+   if(o.stage!=='quote'){o.stage='location';o.autoQuoteOffered=deliveryMode()==='auto';trackDraft(o);save();}
+   else if(tool==='receive_location'&&content.locationMessage){o.stage='location';o.autoQuoteOffered=deliveryMode()==='auto';save();}
+   if(content.locationMessage||manual){if(o.stage!=='location')return reject('Cotización manual ya pendiente');await draftFlow.receiveLocation(s,o,content);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary||'Cotización pendiente del encargado.'};}
+   return {ok:true,terminal:true,verifiedText:o.stage==='quote'?'El encargado está revisando la tarifa.':'Compártenos tu ubicación fija desde WhatsApp para cotizar el domicilio.'};
+  }
+  if(tool==='set_mixed_amount'){
+   const o=draft();if(!o||o.stage!=='mixed_amount'||!Number.isSafeInteger(args.amount)||args.amount<=0||args.amount>=total(o))return reject('Monto de transferencia inválido');
+   await draftFlow.setMixedAmount(s,o,String(args.amount));sentByTool=true;return {ok:true,terminal:true,verifiedText:'Monto registrado; comprobante pendiente.'};
+  }
+  if(tool==='receive_proof'){
+   const o=draft();if(!o||o.stage!=='proof'||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf'))return reject('Se requiere comprobante real adjunto y pago pendiente');
+   await draftFlow.acceptProof(s,o,content,m.key?.id,m);sentByTool=true;return {ok:true,terminal:true,verifiedText:'Comprobante recibido; verificación bancaria pendiente.'};
+  }
+  if(tool==='set_cash_amount'){
+   const o=draft();if(!o||o.stage!=='cash'||!Number.isSafeInteger(args.amount)||args.amount<total(o)||args.amount>99999999)return reject('Monto en efectivo inválido');
+   o.cash=args.amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
+  }
   if(tool==='discard_draft'){
    const o=draft();if(!o||!cancelIntent(phrase(body))||!closeDraft(o,'customer'))return reject('No se puede cerrar sin solicitud expresa o con pago en curso');
    return {ok:true,terminal:true,verifiedText:'Solicitud cerrada. Los pedidos registrados se mantienen.'};
   }
   return reject('Herramienta no autorizada');
  };
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:String(body).slice(0,1500),history:session.history||[],state,tools,execute});
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:session.history||[],state,tools,execute});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
