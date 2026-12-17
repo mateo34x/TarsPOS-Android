@@ -11,12 +11,14 @@ async function runAgent(options){
 }
 async function runTurn({intelligence,kind,scope,message,history,state,tools,execute,directTool},note){
  const results=[];
+ const stopUncertain=tool=>{note('noteEvent','tool_error');results.push({tool,ok:false,terminal:true,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};};
  // Only the caller's exact, validated intent may bypass the model; the same tool guards still run.
  if(directTool!==undefined){
   if(!Object.hasOwn(tools,directTool)||directTool==='reply')return {text:'No pude completar la consulta en este momento. Intenta nuevamente.',results};
   let result;
-  try{result=await execute(directTool,{});}catch{note('noteEvent','tool_error');return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results:[{tool:directTool,ok:false,uncertain:true}]};}
-  results.push({tool:directTool,...result});
+  try{result=await execute(directTool,{});}catch{return stopUncertain(directTool);}
+  if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(directTool);
+  results.push({...result,tool:directTool});
   return {text:result.ok===true&&result.terminal&&result.verifiedText?result.verifiedText:'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
  let verified=null,unresolved=false;
@@ -40,12 +42,12 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(attempted.has(key)){results.push({tool:plan.tool,ok:false,error:'Acción idéntica ya evaluada en este turno. Usa su resultado o responde.'});continue;}
   attempted.add(key);
   let result;
-  try{result=await execute(plan.tool,plan.args);}catch{note('noteEvent','tool_error');results.push({tool:plan.tool,ok:false,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};}
-  if(!result||typeof result.ok!=='boolean'){note('noteEvent','tool_error');results.push({tool:plan.tool,ok:false,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};}
-  if(result.ok===false&&!Array.isArray(result.missing)){unresolved=true;verified=null;}
-  else if(result.ok===true)unresolved=false;
-  results.push({tool:plan.tool,...result});
-  if(result.ok===true&&result.verifiedText)verified=result.verifiedText;
+  try{result=await execute(plan.tool,plan.args);}catch{return stopUncertain(plan.tool);}
+  if(!result||typeof result.ok!=='boolean'||result.uncertain===true)return stopUncertain(plan.tool);
+  verified=result.ok===true&&typeof result.verifiedText==='string'?result.verifiedText:null;
+  if(result.ok===false)unresolved=!Array.isArray(result.missing);
+  else unresolved=false;
+  results.push({...result,tool:plan.tool});
   // Do not allow another write or a fabricated success after a terminal operation.
   if(result.terminal)return {text:result.ok===true?(result.verifiedText||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};
  }

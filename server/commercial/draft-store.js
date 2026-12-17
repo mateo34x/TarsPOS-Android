@@ -23,6 +23,7 @@ function openDrafts(db) {
     delete order.stateRevision;
     db.orders[order.id]=order;
     delete drafts[previous];
+    if(db.active[order.chat]===previous)delete db.active[order.chat];
     delete db.draftTimers?.[previous];
     for(const attention of Object.values(db.humanChats||{}))if(attention.order===previous)attention.order=order.id;
     for(const reference of Object.values(db.panelMessages||{}))if(reference.order===previous)reference.order=order.id;
