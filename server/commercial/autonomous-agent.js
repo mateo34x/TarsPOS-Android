@@ -1,6 +1,6 @@
 'use strict';
 // Bounded tool loop. The model owns dialogue; tools own authorization and writes.
-// Only synthetic data is currently enabled by the caller's isolated laboratory.
+// Free-form tool planning stays in the synthetic lab. Live reads use trusted bindings.
 const MAX_STEPS=4;
 async function runAgent(options){
  const {intelligence,kind,directTool}=options;
@@ -9,7 +9,7 @@ async function runAgent(options){
  const note=(method,...args)=>{try{intelligence[method]?.(kind,...args);}catch{}};
  try{
   if(intelligence.enabled?.()===false){observe('disabled');note('noteEvent','disabled');note('noteRoute','clarify');return {text:'El asistente no está disponible en este momento.',results:[]};}
-  note('noteRoute',directTool===undefined?'ai':'local');
+  note('noteRoute',directTool===undefined||options.planned===true?'ai':'local');
   return await runTurn({...options,task,observe},note);
  }finally{try{task?.end(outcome);}catch{}}
 }
@@ -62,4 +62,11 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
  }
  observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
-module.exports={runAgent,MAX_STEPS};
+// The model receives neither the incoming message nor the result on this path.
+async function verifiedRead(intelligence,kind,read,planned=false){
+ const tool=kind==='pet'?'appointment_status':'order_status';
+ const result=await runAgent({intelligence,kind,planned,directTool:tool,tools:{[tool]:'read'},
+  execute:()=>({ok:true,terminal:true,verifiedText:read()})});
+ return result.text;
+}
+module.exports={runAgent,MAX_STEPS,verifiedRead};

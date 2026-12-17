@@ -196,3 +196,34 @@ test('process killed during dispatch leaves durable started claim',async t=>{
  const db=inbound(root);
  try{assert.equal(await db.dispatch('pet',key,()=>assert.fail()),'started');}finally{db.close();}
 });
+
+test('live agent reads only the caller records and never sends exact queries to the provider',async t=>{
+ const {root,fs,path,key}=inboxFixture(t);
+ const chat=key.remoteJid,other='10000000002@lid',answers=[],tools=[];
+ let requests=0;
+ const intelligence={enabled:()=>true,agentTurn:async()=>{requests++;return null;},beginAutonomousTurn:()=>({tool:n=>tools.push(n),end(){}})};
+ const sock={user:{id:'573000000000@s.whatsapp.net'},sendMessage:async(jid,{text})=>{assert.equal(jid,chat);answers.push(text);return {key:{id:'reply'}};}};
+ const opts={dir:root,intelligence,agentOnly:true};
+ async function ask(app,text){
+  const count=answers.length;
+  await app.handle({key:{remoteJid:chat,id:'query'+count},message:{conversation:text}},sock,text);
+  assert.equal(answers.length,count+1);
+  return answers.at(-1);
+ }
+ const {createPet}=require('../commercial/pet');
+ createPet(opts);
+ const file=path.join(root,'agenda.json'),data=JSON.parse(fs.readFileSync(file));
+ data.settings.enabled=true;
+ const appointment=(id,jid,pet,status)=>({id,jid,pet,status,service:'Baño',date:'2099-06-10',start:600,end:690});
+ data.appointments={a:appointment('PET-1234',chat,'Luna','confirmed'),b:appointment('PET-2234',other,'Privada','confirmed'),c:appointment('PET-3234',chat,'Max','completed'),d:appointment('PET-4234',chat,'Anterior','cancelled')};
+ fs.writeFileSync(file,JSON.stringify(data));
+ const app=createPet(opts);
+ const msg=await ask(app,'¿Cuándo es mi cita?');
+ assert.match(msg,/Luna/);assert.match(msg,/Max/);assert.match(msg,/Lista para recoger/);
+ assert.doesNotMatch(msg,/Privada|Anterior/);
+ assert.equal(requests,0);assert.deepEqual(tools,['appointment_status']);
+
+ intelligence.agentTurn=async()=>({action:'APPOINTMENTS',message:'Sin citas {{RESULT}}'});
+ const answer=await ask(app,'¿Me recuerdas los horarios que tengo agendados?');
+ assert.match(answer,/Luna/);assert.doesNotMatch(answer,/Sin citas|Privada/);
+});

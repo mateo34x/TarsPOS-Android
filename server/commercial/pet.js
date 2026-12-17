@@ -507,6 +507,18 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  }
  async function agentHandle(m,sock,body,jid,media){
   const d=draft(jid),stage=d?.stage||(db.rescheduleDrafts[jid]?'reschedule':'idle'),text=String(body||''),n=manage.norm(text),type=mediaKind(media);
+  async function replyAppointments(planned=false){
+   const response=await require('./autonomous-agent').verifiedRead(intelligence,'pet',()=>{
+    const current=Object.values(db.appointments).filter(a=>a.jid===jid&&(active(a)||a.status==='completed'))
+     .sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start);
+    if(!current.length)return 'No tienes citas activas ni mascotas listas para recoger.';
+    const lines=current.slice(0,10).map(a=>appointmentDetails(a)+' · '+statusLabel[a.status]);
+    if(current.length>10)lines.push('Se muestran las primeras 10 de '+current.length+' citas.');
+    return lines.join('\n');
+   },planned);
+   await send(sock,jid,response);return true;
+  }
+  if(agentOnly&&type==='text'&&/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|estado de mi cita|como (?:esta|va|sigue) mi mascota|ya esta lista mi mascota)$/.test(n))return replyAppointments();
   const own=Object.values(db.owners).find(x=>x.jid===jid),pets=own?Object.values(db.pets).filter(x=>x.ownerUid===own.uid):[];
   const rows=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a));
   const requested=booking.parseBooking(text,today(now()),true),last=lastService(jid,d);
@@ -521,6 +533,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');diagnostic('unanswered');await send(sock,jid,UNAVAILABLE);return true;}
+  if(agentOnly&&type==='text'&&plan.action==='APPOINTMENTS')return replyAppointments(true);
   note('ai');
   // Explicit natural rebooking must not be confused with cancellation by the model.
   if(!/[?¿]/.test(text)&&commercialSpeech(text)==='statement'&&/^(?:por favor |quiero |quisiera |necesito |deseo )?(?:reagendar|reagenda|reprogramar|reprograma)\b/.test(n)&&!cancelCue&&!restartCue)plan={action:'REBOOK',message:'{{RESULT}}'};
