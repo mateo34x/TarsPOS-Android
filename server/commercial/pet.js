@@ -679,7 +679,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    await send(sock,jid,UNAVAILABLE);return true;
   }
   const tools={
-   update_draft:'Set only fields mentioned by customer. Args {owner?,phone?,count?,date?,hour?,members?:[{index,pet?,breed?,species?,sex?,size?,service?,observations?,petUid?}]}. Index starts at 0. Do not set count to 1 when describing one member of a group. service is exact catalog name. species dog/cat, sex M/F. Dates ISO, hours HH:MM.',
+   update_draft:'Set only fields mentioned by customer. Args {owner?,phone?,count?,date?,hour?,members?:[{index,pet?,breed?,species?,sex?,size?,service?,observations?,petUid?}]}. Index starts at 0. Do not set count to 1 when describing one member of a group. service is exact catalog name. species exactly dog or cat, sex exactly M or F. Dates YYYY-MM-DD, hours HH:MM. Omit any unknown field (do not use null, empty strings or placeholders). Do not guess sex from species or name. Example {count:1,date:"2026-12-17",members:[{index:0,pet:"Lucas",breed:"Golden",species:"dog"}]}',
    remove_member:'Remove a specific member from an unconfirmed draft: {index}. Do not remove unless customer requested it.',
    availability:'Read availability for a date: {date,services?:[catalog service names]}. Uses current draft services if available.',
    attach_photo:'Store image received in this exact turn for {index}. Never claim image received if media is not image.',
@@ -711,6 +711,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const allowed=['owner','phone','count','date','hour','members'];
     if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos no permitidos');
     const old=db.drafts[jid],own=owner();
+    // Optional fields omitted by the client must be omitted by the model, never invented.
     const d=old?.stage==='autonomous'?structuredClone(old):{stage:'autonomous',count:1,members:[],owner:own?.name||'',phone:own?.phone||'',updated:now()};
     if(args.owner!==undefined){if(typeof args.owner!=='string'||!clean(args.owner,80))return reject('Nombre inválido');d.owner=clean(args.owner,80);}
     if(args.phone!==undefined){const phone=manage.phone(args.phone);if(!phoneRE.test(phone))return reject('Teléfono inválido');d.phone=phone;}
@@ -807,6 +808,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   };
   if(/^(?:no|no gracias|no confirmo|no quiero confirmar)$/i.test(manage.norm(text)))write(()=>{const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
   const result=await runAgent({intelligence,kind:'pet',scope:jid,message:text,history:session().history||[],state,tools,execute});
+  // Synthetic laboratory: expose tool outcomes, not provider credentials.
+  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
   const sent=await send(sock,jid,result.text);
   write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.history=[...(s.history||[]),{role:'user',text:text||'[imagen]'}, {role:'assistant',text:result.text}].slice(-24);if(s.pending&&!s.pending.offerId&&result.results.some(r=>r.ok&&r.verifiedText&&r.terminal))s.pending.offerId=sent?.key?.id||null;});
   return true;
