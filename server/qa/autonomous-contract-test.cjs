@@ -131,6 +131,7 @@ test('observed autonomous turn counts actual provider attempts, retries, tokens 
  const opts={intelligence:ai,kind:'pet',scope:'10000000001@lid',message:'synthetic',history:[],state:()=>({}),tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})};
  await runAgent(opts);await runAgent({...opts,directTool:'check'});const m=ai.status('pet').metrics.autonomousTurns;
  assert.equal(m.turns,2);assert.equal(m.outcomes.verified,2);assert.equal(m.modelCalls,2);assert.equal(m.callsWithoutUsage,1);assert.equal(m.knownInputTokens,9);assert.equal(m.knownOutputTokens,2);assert.deepEqual(m.tools,{check:2});assert.equal(ai.status('pos').metrics.autonomousTurns.turns,0);
+ const observer=createIntelligence({home});const snapshot=observer.status('pet').metrics.autonomousTurns;assert.equal(snapshot.turns,2);assert.equal(snapshot.modelCalls,2);assert.equal(snapshot.snapshot,true);assert.equal(snapshot.mode,'synthetic_lab');assert.equal(observer.status('pos').metrics.autonomousTurns.turns,0);
 });
 test('metrics failures cannot block tool execution',async()=>{
  const r=await runAgent({intelligence:{beginAutonomousTurn:()=>({tool(){throw Error('metrics');},end(){throw Error('metrics');}})},kind:'pos',directTool:'check',tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})});assert.equal(r.text,'Listo');

@@ -210,7 +210,27 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
  let busy=false,cooldown=0;
  const turnMetrics=require('./autonomous-turn-metrics').createTurnMetrics();
- const beginAutonomousTurn=kind=>syntheticAutonomous===true?turnMetrics.start(kind):null;
+ // Publish aggregate snapshots only; Central runs in another process.
+ const turnSnapshot=kind=>path.join(root,'autonomous-turns',kind+'.json');
+ const beginAutonomousTurn=kind=>{
+  if(syntheticAutonomous!==true||!['pet','pos'].includes(kind))return null;
+  const task=turnMetrics.start(kind);
+  return {...task,end(outcome){task.end(outcome);try{const file=turnSnapshot(kind);fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});record(file,{...turnMetrics.summary(kind),updatedAt:now()});}catch{}}};
+ };
+ function publishedTurns(kind){
+  const local=turnMetrics.summary(kind);
+  if(!['pet','pos'].includes(kind)||local.turns>0)return local;
+  try{const v=JSON.parse(fs.readFileSync(turnSnapshot(kind),'utf8'));
+   if(v.unit!=='agent_turn'||v.mode!=='synthetic_lab'||!Number.isSafeInteger(v.turns)||v.turns<0||v.turns>500||!Number.isSafeInteger(v.updatedAt))return local;
+   const keys=['verified','reply','clarification','failed','uncertain','disabled'],outcomes={};
+   for(const key of keys){const n=v.outcomes?.[key];if(!Number.isSafeInteger(n)||n<0||n>500)return local;outcomes[key]=n;}
+   if(Object.values(outcomes).reduce((a,b)=>a+b,0)!==v.turns)return local;
+   const out={...local,turns:v.turns,outcomes,updatedAt:v.updatedAt,snapshot:true};
+   for(const key of ['modelCalls','callsWithoutUsage','knownInputTokens','knownOutputTokens','p50ms','p95ms']){const n=v[key];if(n!==null&&(!Number.isSafeInteger(n)||n<0))return local;out[key]=n;}
+   // Do not forward arbitrary persisted fields or tool names.
+   return out;
+  }catch{return local;}
+ }
  function config(){
   try{const file=path.join(root,'config.json'),st=fs.lstatSync(file);if(!st.isFile()||(st.mode&0o077)!==0)return null;const c=JSON.parse(fs.readFileSync(file,'utf8'));
    if(c.freePlanConfirmed!==true||!/^[a-f0-9]{32}$/i.test(c.account||'')||typeof c.token!=='string'||! /^[A-Za-z0-9_-]{20,200}$/.test(c.token))return null;
@@ -229,7 +249,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(kind&&v.kind!==kind)continue;
    out.attempts++;if(v.failed===true)out.failed++;else if(v.failed===false)out.succeeded++;
    if([v.input,v.output,v.total].every(n=>bounded(n)!==null)){out.measured++;out.input+=v.input;out.output+=v.output;out.total+=v.total;}else out.unmeasured++;
-  }out.routing=routing(kind);out.diagnostics=diagnostics(kind);out.autonomousTurns=turnMetrics.summary(kind);return out;
+  }out.routing=routing(kind);out.diagnostics=diagnostics(kind);out.autonomousTurns=publishedTurns(kind);return out;
  }
  function routing(kind){
   const out={local:0,ai:0,clarify:0,total:0};
