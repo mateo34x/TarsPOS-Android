@@ -236,16 +236,8 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      }else await finalize(socket,draft);
      return true;
  }
- async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
-   const p=phrase(text);
-   const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
-   if((draft.messages||[]).some(m=>m.id===messageId))return true;
-   inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
-   save();
-   if((draft.editReturn||draft.stage==='editing_details')&&cancelsEdit(text)){
-     await leaveEdit(socket,draft);return true;
-   }
-   if(draft.stage==='proof'){
+ async function acceptProof(socket,draft,content,messageId,originalMessage){
+   if(draft.stage!=='proof')return false;
      if(!messageId||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf')){
        await reply(socket,draft,prompt(draft));return true;
      }
@@ -255,38 +247,18 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      await reply(socket,draft,'Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');
      await proofNotice(socket,draft);
      return true;
-   }
-   if(draft.stage==='verify_transfer'){await reply(socket,draft,prompt(draft));return true;}
-   const hasCorrection=correction.clear?.length||Object.keys(correction.values).length;
-   if(draft.stage==='mixed_amount'&&!hasCorrection){
+   
+ }
+ async function setMixedAmount(socket,draft,p){
+   if(draft.stage!=='mixed_amount')return false;
      const value=cashAmount(p,total(draft));
      if(!Number.isSafeInteger(value)||value<=0||value>=total(draft)){await reply(socket,draft,'Indica un monto de transferencia mayor a cero y menor al total.');return true;}
      draft.transferAmount=value;delete draft.cash;change(draft,'proof',false);
      await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
-   }
-   if(!intakeStates.has(draft.stage))return false;
-   if(correction.conflicts?.length||(correction.itemMode||correction.clear?.length||Object.keys(correction.values).length>1)&&correction.invalid.length){
-     draft.reviewReady=false;save();
-     await reply(socket,draft,'Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
-     return true;
-   }
-   if(correction.needsPayment){
-     draft.reviewReady=false;draft.unresolved=[...new Set([...(draft.unresolved||[]),'payment'])];save();
-     await reply(socket,draft,'¿Qué forma de pago prefieres para el pedido?');
-     return true;
-   }
-   if(correction.clear?.length&&!Object.keys(correction.values).length){
-     const [field]=correction.clear;
-     if(field==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'El pedido es para recoger. Si prefieres domicilio, indica el cambio de entrega.');return true;}
-     beginEdit(draft);
-     draft.editField=field;
-     delete draft.customerAcceptedAt;
-     draft.reviewReady=false;
-     change(draft,'editing_details');
-     await reply(socket,draft,prompt(draft));
-     return true;
-   }
-   if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p))){
+   
+ }
+ async function receiveLocation(socket,draft,content){
+   if(draft.stage!=='location')return false;
      const loc=content.locationMessage;
      if(loc){
        const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
@@ -311,7 +283,44 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
        await quoteNotice(socket,draft);
      }
      return true;
+   
+ }
+ async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
+   const p=phrase(text);
+   const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
+   if((draft.messages||[]).some(m=>m.id===messageId))return true;
+   inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
+   save();
+   if((draft.editReturn||draft.stage==='editing_details')&&cancelsEdit(text)){
+     await leaveEdit(socket,draft);return true;
    }
+   if(draft.stage==='proof')return acceptProof(socket,draft,content,messageId,originalMessage);
+   if(draft.stage==='verify_transfer'){await reply(socket,draft,prompt(draft));return true;}
+   const hasCorrection=correction.clear?.length||Object.keys(correction.values).length;
+   if(draft.stage==='mixed_amount'&&!hasCorrection)return setMixedAmount(socket,draft,p);
+   if(!intakeStates.has(draft.stage))return false;
+   if(correction.conflicts?.length||(correction.itemMode||correction.clear?.length||Object.keys(correction.values).length>1)&&correction.invalid.length){
+     draft.reviewReady=false;save();
+     await reply(socket,draft,'Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
+     return true;
+   }
+   if(correction.needsPayment){
+     draft.reviewReady=false;draft.unresolved=[...new Set([...(draft.unresolved||[]),'payment'])];save();
+     await reply(socket,draft,'¿Qué forma de pago prefieres para el pedido?');
+     return true;
+   }
+   if(correction.clear?.length&&!Object.keys(correction.values).length){
+     const [field]=correction.clear;
+     if(field==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'El pedido es para recoger. Si prefieres domicilio, indica el cambio de entrega.');return true;}
+     beginEdit(draft);
+     draft.editField=field;
+     delete draft.customerAcceptedAt;
+     draft.reviewReady=false;
+     change(draft,'editing_details');
+     await reply(socket,draft,prompt(draft));
+     return true;
+   }
+   if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p)))return receiveLocation(socket,draft,content);
    if(draft.unresolved?.includes('payment')&&!correction.values.payment&&confirm.test(p)){await reply(socket,draft,'Indica una forma de pago para revisar el pedido actualizado.');return true;}
    if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text))return confirmReviewed(socket,draft,originalMessage);
    if(edit.test(p)&&(draft.stage==='accept_total'||(p!=='2'&&['cash','quote','collect_details'].includes(draft.stage)))){
@@ -381,7 +390,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    await advance(socket,draft,{chosen,invalid:details.invalid});
    return true;
  }
- return {greet,handle,offer,prompt,summary,sendMenu,apply,missing,confirmReviewed};
+ return {greet,handle,offer,prompt,summary,sendMenu,apply,missing,confirmReviewed,acceptProof,setMixedAmount,receiveLocation};
 }
 
 module.exports={createDraftFlow};
