@@ -1,0 +1,28 @@
+name: TARS PET autonomous - upgrade safety
+on:
+  push:
+    branches: [pet-autonomous-agent-lab]
+    paths:
+      - '.github/workflows/autonomous-upgrade-safety.yml'
+      - 'server/installer/**'
+      - 'pet/**'
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify autonomous module and existing installation rollback
+        run: |
+          node --test server/qa/autonomous-contract-test.cjs
+          node --check server/installer/runtime.cjs
+          bash -n pet/install.sh
+          bash -n pet/upgrade-runtime.sh
+          bash pet/autonomous-upgrade-test.sh
