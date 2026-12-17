@@ -206,7 +206,7 @@ function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false
  };
 }
 
-function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now}={}){
+function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
  let busy=false,cooldown=0;
  function config(){
@@ -341,6 +341,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  async function autonomousTurn(kind,payload,{scope=''}={}){
   if(!AGENT_ACTIONS[kind]||!payload||typeof payload!=='object')return null;
+  if(syntheticAutonomous!==true||!/^1000000000[1-9]@lid$/.test(scope))return null;
   const safe=JSON.stringify(payload);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true});
   if(!first?.invalidAutonomousPlan)return first;
