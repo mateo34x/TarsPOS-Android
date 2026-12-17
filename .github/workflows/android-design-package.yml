@@ -1,0 +1,35 @@
+name: TARS POS - Android design source package
+on:
+  push:
+    branches: [pos-android-ui-design-lab]
+    paths: ['.github/workflows/android-design-package.yml', 'design-lab/BRIEF.md']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect allowlisted UI source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/design-source"
+          out="$RUNNER_TEMP/design-source"
+          for f in app/build.gradle settings.gradle app/src/main/AndroidManifest.xml app/src/main/java/com/tars/pos/{MainActivity,BusinessSettingsPage,DeliverySettingsPage,IntelligenceSettingsPage,InstallGuidePage,InstallerPage,LocalNetworkCard,PrivateConnectionPage,ServerControlPage,TechnicalSettingsPage}.java app/src/main/res/values/themes.xml app/src/main/res/values-v27/themes.xml app/src/main/res/drawable/*.xml ios/Sources/{TARSApp,BusinessSettings,CatalogSettings,IntelligenceSettingsView,ServerControlView,InstallerSetup}.swift design-lab/BRIEF.md; do
+            test -f "$f"
+            mkdir -p "$out/$(dirname "$f")"
+            cp "$f" "$out/$f"
+          done
+          printf 'Source commit: %s\n' '0304771acedabd4d2fee9a4a83166a576d266fd5' > "$out/SOURCE-COMMIT.txt"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-POS-Android-Design-Source
+          path: ${{ runner.temp }}/design-source
+          if-no-files-found: error
+          retention-days: 14
