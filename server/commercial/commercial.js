@@ -998,7 +998,7 @@ async function autonomousPOS(m,s,body,chat,alias){
  const content=msgContent(m)||{};
  const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
  const tools={
-  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
+  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
   confirm:'Use this tool when state.draft.awaitingConfirmation and state.customerConfirmed are both true. Commit the previously delivered review using original program rules. Args {}.',
   quote_delivery:'Use for a complete delivery draft with no quote. Args {}. With actual WhatsApp location use receive_location; otherwise request a location.',
@@ -1025,18 +1025,31 @@ async function autonomousPOS(m,s,body,chat,alias){
    if(args.phone!==undefined){const phone=String(args.phone).replace(/[()\s+-]/g,'').replace(/^57(?=\d{10}$)/,'');if(!/^\d{10}$/.test(phone))return reject('Teléfono inválido');v.phone=phone;}
    if(args.payment!==undefined){const type=({cash:'cash',efectivo:'cash',transfer:'transfer',transferencia:'transfer',mixed:'mixed',mixto:'mixed',mixta:'mixed'})[typeof args.payment==='string'?phrase(args.payment):''];if(!type)return reject('Pago inválido. Usa cash, transfer o mixed.');v.payment=type;}
    for(const k of ['mixedHint','mixedCashHint'])if(args[k]!==undefined&&(!Number.isSafeInteger(args[k])||args[k]<=0||args[k]>99999999))return reject('Monto inválido');
-   if(args.mixedHint!==undefined&&args.mixedCashHint!==undefined)return reject('Aclara el monto de uno de los dos medios');
+   // Use the original payment parser only as evidence for the model's chosen update.
+   // A clearly specified transfer/cash amount must not be inverted by a tool argument.
+   const evidence=analyzeOrder(body,PRODUCTS,{pending:[]});
+   const transferEvidence=evidence.mixedHint,cashEvidence=evidence.mixedCashHint;
+   const prior=draft();
+   let mixedHint=args.mixedHint,mixedCashHint=args.mixedCashHint;
+   if(Number.isSafeInteger(transferEvidence)&&!Number.isSafeInteger(cashEvidence)){v.payment='mixed';mixedHint=transferEvidence;mixedCashHint=undefined;}
+   else if(Number.isSafeInteger(cashEvidence)&&!Number.isSafeInteger(transferEvidence)){v.payment='mixed';mixedCashHint=cashEvidence;mixedHint=undefined;}
+   else if(mixedHint!==undefined||mixedCashHint!==undefined){
+    if(mixedHint!==undefined&&mixedCashHint!==undefined)return reject('Aclara el monto de uno de los dos medios');
+    // Reuse previously validated amounts; never introduce an unsupported allocation.
+    if(mixedHint!==undefined&&mixedHint!==prior?.mixedHint||mixedCashHint!==undefined&&mixedCashHint!==prior?.mixedCashHint)return reject('El monto y medio deben estar expresamente indicados por el cliente. Pregunta cuál parte transferirá.');
+   }
+   if(v.payment==='mixed'&&prior?.payment==='mixed'&&mixedHint===undefined&&mixedCashHint===undefined){mixedHint=prior.mixedHint;mixedCashHint=prior.mixedCashHint;}
    let o=draft();
    if(o&&!cancellableDraft(o))return reject('La solicitud ya no permite edición directa');
    if(!o)o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
-   if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint:args.mixedHint,mixedCashHint:args.mixedCashHint}))return reject('Cambio no permitido');
+   if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint,mixedCashHint}))return reject('Cambio no permitido');
    o.stage='collect_details';o.stateRevision=(o.stateRevision||0)+1;trackDraft(o);save();
    return {ok:true,draft:projectOrder(o),missing:draftFlow.missing(o)};
   }
   if(tool==='review_order'){
    const o=draft();
    if(o?.stage==='accept_total'&&o.reviewReady&&yes(phrase(body))&&!/[?¿]/.test(body))return reject('La revisión ya está entregada y el cliente confirmó. Usa confirm, no review_order.');if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
-   if(o.delivery==='delivery'&&!o.deliveryPricingMode)return reject('Se requiere cotización de domicilio. Usa quote_delivery o receive_location.');
+   if(o.delivery==='delivery'&&!o.deliveryPricingMode)return {ok:false,missing:['cotización del domicilio'],error:'Usa quote_delivery o receive_location.'};
    if(o.items.some(x=>!activeProduct(x.i)))return reject('Producto no disponible');
    await draftFlow.offer(s,o);sentByTool=true;
    return {ok:true,terminal:true,verifiedText:o.reviewSummary};
