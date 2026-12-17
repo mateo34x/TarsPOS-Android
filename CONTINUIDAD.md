@@ -13,7 +13,7 @@ El actualizador pet/upgrade-runtime.sh requiere el repositorio completo. Prepara
 
 ## Límites
 
-El respaldo del directorio de ejecución excluye node_modules y bloqueos. No cubre los directorios externos de Central o TLS. No se probó corte eléctrico durante el intercambio, Termux:Boot, impresora, WhatsApp real, dos operadores ni una instalación de cliente. No se autorizó despliegue. Faltan validación móvil, integración visual y compilaciones finales. Consultar el historial de esta rama para identificar el commit exacto.
+El respaldo del directorio de ejecución excluye node_modules y bloqueos. El archivo privado adicional incluye la configuración existente del agente del producto, la configuración compartida de Intelligence y, para POS, el certificado, la clave TLS y el token de túnel cuando existen. PET conserva TLS y túnel en su propio directorio. No compartir los respaldos ni restaurarlos sobre otro negocio. No se probó corte eléctrico durante el intercambio, Termux:Boot, impresora, WhatsApp real, dos operadores ni una instalación de cliente. No se autorizó despliegue. Faltan validación móvil, integración visual y compilaciones finales. Consultar el historial de esta rama para identificar el commit exacto.
 
 ## Transporte móvil
 
@@ -24,3 +24,5 @@ Se agregó el canal WSS con TLS interior, desactivado por defecto. Ver central/M
 El asistente distingue automática, local y remota. La opción remota prepara la identidad sin IPv4, sin abrir puertos ni activar el Worker. La opción automática mantiene el flujo local existente. La selección automática de transporte en el cliente sigue pendiente.
 
 Última ejecución en Linux con Node 24.24.0, 241 pruebas Node incluyendo Central, transporte, instalación y contratos. npm test --prefix server completó sus verificaciones y 41 pruebas comerciales. Se superaron las pruebas de reinicio del proceso, supervisor simulado, omisión de IPv4 y preparación repetida de identidad. No sumar como casos únicos entre productos. Los archivos de prueba se crearon en directorios temporales.
+
+La prueba de interrupción corta el TCP del agente durante dos segundos. POS y PET recuperaron acceso sin cambiar la clave local ni la vinculación. Simulación en Linux, sin cambio de operador físico.
