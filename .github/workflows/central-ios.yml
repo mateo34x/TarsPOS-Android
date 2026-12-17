@@ -1,7 +1,7 @@
 name: TARS Central iOS
 on:
   push:
-    branches: [central-cloud-free, central-fast-v016]
+    branches: [central-cloud-free, central-fast-v016, pos-autonomous-agent-lab]
     paths: ['central/**', '.github/workflows/central-ios.yml']
   workflow_dispatch:
 permissions:
