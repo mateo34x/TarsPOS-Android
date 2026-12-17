@@ -11,7 +11,7 @@ async function main(){
  const configDir=path.join(root,'home','.tars-intelligence');
  fs.mkdirSync(configDir,{recursive:true,mode:0o700});
  fs.writeFileSync(path.join(configDir,'config.json'),JSON.stringify({account,token,enabled:true,verified:true,freePlanConfirmed:true}),{mode:0o600});
- const intelligence=createIntelligence({home:path.join(root,'home'),fetcher:async(url,options)=>{
+ const intelligence=createIntelligence({home:path.join(root,'home'),syntheticAutonomous:true,fetcher:async(url,options)=>{
   assert.equal(new URL(url).hostname,'api.cloudflare.com');
   if(++requests>24)throw Error('Lab request budget exceeded');
   return fetch(url,options);

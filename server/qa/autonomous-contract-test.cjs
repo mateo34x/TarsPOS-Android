@@ -44,13 +44,15 @@ test('autonomous format error retries only once, HTTP limit never retries',async
   const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
   let hits=0,answers=['not json','{"tool":"reply","args":{"text":"Hola"}}'];
-  const ai=createIntelligence({home,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:answers.shift()||'invalid'}}]})};}});
+  const ai=createIntelligence({home,syntheticAutonomous:true,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:answers.shift()||'invalid'}}]})};}});
   const payload={message:'synthetic',tools:{reply:'Reply'}};
-  assert.equal((await ai.autonomousTurn('pet',payload)).tool,'reply');assert.equal(hits,2);
-  assert.equal(await ai.autonomousTurn('pet',payload),null);assert.equal(hits,4);
+  assert.equal(await ai.autonomousTurn('pet',payload,{scope:'real'}),null);assert.equal(hits,0);
+  const normal=createIntelligence({home,fetcher:async()=>assert.fail('Unexpected provider call')});assert.equal(await normal.autonomousTurn('pet',payload,{scope:'10000000001@lid'}),null);
+  assert.equal((await ai.autonomousTurn('pet',payload,{scope:'10000000001@lid'})).tool,'reply');assert.equal(hits,2);
+  assert.equal(await ai.autonomousTurn('pet',payload,{scope:'10000000001@lid'}),null);assert.equal(hits,4);
   let limited=0;
-  const ai2=createIntelligence({home,fetcher:async()=>{limited++;return {ok:false,status:429};}});
-  assert.equal(await ai2.autonomousTurn('pet',payload),null);assert.equal(limited,1);
+  const ai2=createIntelligence({home,syntheticAutonomous:true,fetcher:async()=>{limited++;return {ok:false,status:429};}});
+  assert.equal(await ai2.autonomousTurn('pet',payload,{scope:'10000000001@lid'}),null);assert.equal(limited,1);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
