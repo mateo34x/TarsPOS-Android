@@ -60,13 +60,14 @@ MOCK_BOOT
  printf '{"access":"preserved"}' > "$root/.tars-app-admins.json"
  sha256sum "$root/business.json" "$root/data-pos/orders.json" "$root/baileys_auth_info/creds.json" "$root/.tars-app-admins.json" > "$HOME/before.sha"
  case "$scenario" in
-  success) bash "$repo/server/installer/upgrade.sh"; cmp "$repo/server/installer/runtime.cjs" "$root/runtime.cjs" ;;
+  success) bash "$repo/server/installer/upgrade.sh"; cmp "$repo/server/installer/runtime.cjs" "$root/runtime.cjs"; cmp "$repo/server/commercial/autonomous-agent.js" "$root/autonomous-agent.js" ;;
   check-failure|start-failure)
    export TARS_TEST_FAIL=1
    if [[ "$scenario" == start-failure ]]; then export TARS_TEST_FAIL=2; fi
    if bash "$repo/server/installer/upgrade.sh"; then echo "Fallo esperado en $scenario" >&2; exit 1; fi
    grep -q 'previous runtime' "$root/runtime.cjs"
    grep -q 'previous' "$root/commercial.js"
+   [[ ! -e "$root/autonomous-agent.js" ]]
    unset TARS_TEST_FAIL
    ;;
  esac
