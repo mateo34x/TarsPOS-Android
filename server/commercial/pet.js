@@ -434,6 +434,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  }
  const appointmentCodePattern=String.raw`PET-(?:[A-F0-9]{8}|\d{8}-\d{4}-\d{4}-[A-F0-9]{8})`;
  const positiveConfirmation=/^(?:si|si por favor|si confirmo|confirmo|confirmo la cancelacion)$/;
+ const bookingConsent=raw=>!/[?¿]/.test(String(raw||''))&&/^(?:si|si por favor|si confirmo|confirmo)$/.test(manage.norm(raw).replace(/[,.!¡]/g,' ').replace(/\s+/g,' ').trim());
  const negativeConfirmation=/^(?:no|no gracias|no cancelar|no quiero cancelar|conservar cita)$/;
  const appointmentDetails=a=>appointmentCode(a)+' · '+a.pet+' · '+a.service+' · '+a.date+' '+clock(a.start)+'–'+clock(a.end);
  function ownedAppointments(jid,statuses){
@@ -450,7 +451,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    (!hour||clock(a.start)===hour)&&(!ambiguousHour||Number(clock(a.start).slice(0,2))%12===Number(ambiguousHour[1])%12));
  }
  async function cancellation(sock,jid,raw,message,selected=false){
-  const n=manage.norm(raw).replace(/[.!¡]/g,'').trim(),pending=db.cancelChoices[jid];
+  const n=manage.norm(raw).replace(/[,.!¡]/g,' ').replace(/\s+/g,' ').trim(),pending=db.cancelChoices[jid];
   const speech=commercialSpeech(raw);
   if(speech!=='statement'){
    if(speech==='withdrawal'&&pending)write(()=>{delete db.cancelChoices[jid];});
@@ -508,13 +509,17 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
   const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
   const service=manage.serviceIndex(text,db.settings.services);
-  const context={hasPendingCorrection:!!d?.pendingCorrection,hasPendingConfirmation:stage==='confirm'||!!db.cancelChoices[jid],hasOwner:!!d?.owner&&!!d?.phone,hasPetProfile:!!d?.pet&&!!d?.breed,hasObservations:!!d&&Object.hasOwn(d,'observations'),isCorrection:extracted.correction,hasStructuredData:Object.keys(extracted.patch).length>0,isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='returnSex'?'sex':stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:/^(?:si|si por favor|confirmo|acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
+  const context={hasPendingCorrection:!!d?.pendingCorrection,hasPendingConfirmation:stage==='confirm'||!!db.cancelChoices[jid],hasOwner:!!d?.owner&&!!d?.phone,hasPetProfile:!!d?.pet&&!!d?.breed,hasObservations:!!d&&Object.hasOwn(d,'observations'),isCorrection:extracted.correction,hasStructuredData:Object.keys(extracted.patch).length>0,isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='returnSex'?'sex':stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:bookingConsent(body)||/^(?:acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');diagnostic('unanswered');await send(sock,jid,UNAVAILABLE);return true;}
   note('ai');
   const operation=await cancellation(sock,jid,text,m,plan.action==='CANCEL');
   if(operation)return true;
+  // Explicit consent binds to the actual pending offer, never to the model's guessed action.
+  if((stage==='confirm'||db.rescheduleDrafts[jid]?.stage==='confirm')&&bookingConsent(body)&&!db.cancelChoices[jid]){
+   return handleInner(m,agentSocket(sock,[jid],{action:'DATA',message:'{{RESULT}}'}),body,true,'','DATA');
+  }
   if(extracted.invalid?.length){await send(sock,jid,'La solicitud sigue igual. Aclara estos datos: '+extracted.invalid.join(', ')+'.');return true;}
   // Explicit new-pet correction must precede generic conversation and restart.
 
@@ -798,10 +803,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    }
    else if(rd.stage==='date'){const date=dates(text),slots=rebookSlots(a,date);if(!slots.length)reply='No hay horarios disponibles. Elige otra fecha.';else{write(()=>{rd.date=date;rd.stage='hour';rd.at=now();});reply='Horarios disponibles '+date+':\n'+slots.join(' · ')+'\n¿Cuál prefieres?';}}
    else if(rd.stage==='hour'){const hour=manage.hourInput(text);if(!rebookSlots(a,rd.date).includes(hour))reply='Horario no disponible. Elige otro o escribe SALIR.';else{write(()=>{rd.hour=hour;rd.stage='confirm';rd.at=now();delete rd.offerAt;delete rd.offerId;});reply='¿Confirmas el cambio de '+a.pet+' al '+rd.date+' a las '+hour+'? Responde SI o NO.';}}
-   else if(positiveConfirmation.test(natural)&&!/[?¿]/.test(body)&&(!rd.offerAt||!currentConfirmation(m,rd.offerAt,rd.offerId))){
+   else if(bookingConsent(body)&&(!rd.offerAt||!currentConfirmation(m,rd.offerAt,rd.offerId))){
     reply='¿Confirmas el cambio de '+a.pet+' al '+rd.date+' a las '+rd.hour+'? Responde sí o no.';
    }
-   else if(positiveConfirmation.test(natural)&&!/[?¿]/.test(body)){try{reschedule(a,rd.date,rd.hour,rd.start,false);write(()=>{delete db.rescheduleDrafts[jid];});reply='¡Listo! Cita reagendada para '+a.pet+' · '+a.date+' '+clock(a.start)+'. Código: '+appointmentCode(a)+'.';}catch{write(()=>{rd.stage='date';rd.at=now();});reply='El horario cambió. Tu reserva anterior sigue vigente; elige otra fecha.';}}
+   else if(bookingConsent(body)){try{reschedule(a,rd.date,rd.hour,rd.start,false);write(()=>{delete db.rescheduleDrafts[jid];});reply='¡Listo! Cita reagendada para '+a.pet+' · '+a.date+' '+clock(a.start)+'. Código: '+appointmentCode(a)+'.';}catch{write(()=>{rd.stage='date';rd.at=now();});reply='El horario cambió. Tu reserva anterior sigue vigente; elige otra fecha.';}}
    else if(natural==='no'){write(()=>{rd.stage='date';rd.at=now();});reply='Elige otra fecha. Tu reserva anterior sigue vigente.';}else reply='Responde SI para confirmar, NO para elegir otro día o SALIR.';
    await send(sock,jid,reply);return true;
   }
@@ -1070,8 +1075,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      const hour=booking.hourAnswer(text);if(!available(d.date,bookingMinutes(d),'',false,jid).includes(hour)){reply='Ese horario no está disponible o falta indicar a. m. / p. m. '+prompt.hour;break;}
      d.hour=hour;next('confirm');reply=bookingSummary(d);break;}
     case 'confirm':
-     if(positiveConfirmation.test(natural)&&!/[?¿]/.test(body)&&(!d.offerAt||!currentConfirmation(m,d.offerAt,d.offerId))){reply=bookingSummary(d);break;}
-     if(positiveConfirmation.test(natural)&&!/[?¿]/.test(body)){try{const rows=create(d,jid);reply='Solicitud '+rows.map(a=>appointmentCode(a)).join(', ')+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{if(d.separate){d.scheduleIndex=0;reply='Algún horario cambió. '+nextSplit();}else{next('date');reply='Ese turno ya no está disponible. '+dateOptions(d);}}}
+     if(bookingConsent(body)&&(!d.offerAt||!currentConfirmation(m,d.offerAt,d.offerId))){reply=bookingSummary(d);break;}
+     if(bookingConsent(body)){try{const rows=create(d,jid);reply='Solicitud '+rows.map(a=>appointmentCode(a)).join(', ')+' recibida. Reservamos provisionalmente el turno; la peluquería revisará tu foto y enviará una cotización. Aún no es una cita confirmada.';}catch{if(d.separate){d.scheduleIndex=0;reply='Algún horario cambió. '+nextSplit();}else{next('date');reply='Ese turno ya no está disponible. '+dateOptions(d);}}}
      else if(['no','no gracias','cambiar horario','otra hora'].includes(natural)){if(d.separate){d.scheduleIndex=0;d.requests=d.members.map(()=>({date:'',hour:''}));reply=nextSplit();}else{next('date');reply=dateOptions(d);}}else reply=prompt.confirm;break;
     default:write(()=>{delete db.drafts[jid];});reply='Escribe AGENDAR para volver a comenzar.';
    }
