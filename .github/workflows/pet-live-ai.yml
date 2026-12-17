@@ -1,0 +1,26 @@
+name: TARS PET - Live AI laboratory
+on:
+  push:
+    branches: [pet-live-ai-lab]
+    paths: ['.github/workflows/pet-live-ai.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tars-pet-live-ai
+  cancel-in-progress: false
+jobs:
+  live-pet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated conversational regression
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node server/qa/live-ai-lab.cjs pet
