@@ -46,7 +46,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(!Object.hasOwn(tools,plan.tool)){
    unresolved=true;verified=null;note('noteEvent','tool_rejected');results.push({tool:plan.tool,error:'Herramienta no autorizada'});continue;
   }
-  const key=plan.tool+'|'+keyOf(plan.args);
+  let key;try{key=plan.tool+'|'+keyOf(plan.args);}catch{note('noteEvent','invalid_plan');verified=null;unresolved=true;continue;}
   if(attempted.has(key)){results.push({tool:plan.tool,ok:false,error:'Acción idéntica ya evaluada en este turno. Usa su resultado o responde.'});continue;}
   attempted.add(key);
   let result;
