@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+source "$here/connection.sh"
+source "$here/stage-runtime.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# Force absence of wlan0 even on a developer machine.
+node(){
+ if [[ "$2" == *networkInterfaces* ]];then return 1;fi
+ command node "$@"
+}
+[[ "$(printf '1.2\n8.8.8.8\n192.168.1.2\n' | tars_lan_address)" == 192.168.1.2 ]]
+code=0
+printf '10.0.0.400\n\n' | tars_lan_address || code=$?
+[[ "$code" == 2 ]]
+root="$tmp/root";backup="$tmp/backup";stage="$tmp/stage"
+mkdir "$root" "$backup" "$stage"
+echo original > "$root/business.json"
+tar -C "$root" -cf "$backup/test.tar" .
+verify_snapshot test.tar
+echo changed > "$root/business.json"
+if (set -e;verify_snapshot test.tar);then echo 'No se detectó alteración' >&2;exit 1;fi

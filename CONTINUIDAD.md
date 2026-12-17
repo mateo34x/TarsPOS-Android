@@ -1,0 +1,16 @@
+# TARS POS · 17 de diciembre de 2026
+
+Rama integration/pos-termux-20261217. Base 3ffa40b4f4e7be49a792b6da8c0d8f1435c9b5df. Candidato de integración. No instalar en negocios activos.
+
+El actualizador server/installer/upgrade.sh requiere el repositorio completo. Prepara dependencias con npm ci y el archivo de bloqueo, prueba una configuración desechable y comprueba el respaldo contra los archivos originales. Si falla el arranque intenta recuperar código y dependencias sin sobrescribir los datos comerciales. Enter permite omitir la IP privada si no se detecta Wi-Fi.
+
+## Evidencia local
+
+- Node 24.24.0 en Linux. 101 pruebas superadas con node --test server/installer/*test.cjs server/qa/installer-resume-test.cjs server/qa/autonomous-contract-test.cjs server/commercial/*test.cjs central/cloudflare/*test.mjs
+- bash server/installer/upgrade-test.sh con supervisor simulado y datos sintéticos. npm, carga de Baileys y prevalidación SQLite reales en la preparación.
+- bash server/installer/upgrade-integrity-test.sh verifica rechazo de respaldo divergente y entrada IPv4.
+- bash server/qa/runtime-smoke.sh ejecuta dos arranques reales del proceso, supervisor HTTP y rechazo de clave ajena. Sin WhatsApp vinculado. PET prepara archivos de prueba sin ejecutar su asistente interactivo.
+
+## Límites
+
+El respaldo del directorio de ejecución excluye node_modules y bloqueos. No cubre los directorios externos de Central o TLS. No se probó corte eléctrico durante el intercambio, Termux:Boot, impresora, WhatsApp real, dos operadores ni una instalación de cliente. No se autorizó despliegue. Faltan validación móvil, integración visual y compilaciones finales. Consultar el historial de esta rama para identificar el commit exacto.

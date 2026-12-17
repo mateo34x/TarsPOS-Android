@@ -33,17 +33,14 @@ source "$here/supervisor-ready.sh"
 mode="${1:---remote}"
 [[ "$mode" == --remote || "$mode" == --local ]] || fail "Modo inválido."
 echo 'Acceso iPhone: TLS, autenticación y conector privado. No se publican puertos WAN.'
-ip="$(node -e 'const a=(require("os").networkInterfaces().wlan0||[]).filter(x=>x.family==="IPv4"&&!x.internal);if(a.length===1)console.log(a[0].address)' 2>/dev/null || true)"
-while ! node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("node:net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip";do
- [[ -z "$ip" ]] || echo 'IPv4 incompleta o inválida. Introduce los cuatro números.'
- read -r -p 'Introduce la IPv4 privada del Android servidor: ' ip || exit 1
-done
+source "$here/connection.sh"
+ip="$(tars_lan_address)" || { echo 'Acceso por IP omitido. Se conserva la conexión en este Android.';exit 2; }
 echo "IP detectada: $ip. Reserva esta IP en el router antes de usar acceso remoto."
 if [[ ! -e "$SVDIR/tars-private-tls" && ! -L "$SVDIR/tars-private-tls" ]]; then
  run tls "$ip"
 fi
 [[ -s "$state/cert.pem" && -s "$state/key.pem" ]] || fail 'TLS existente incompleto: requiere recuperación; no se reemplaza automáticamente.'
-openssl x509 -in "$state/cert.pem" -noout -checkip "$ip" || fail 'La IP cambió: actualiza la ruta y rota el certificado de forma controlada; no se modifica la instalación.'
+openssl x509 -in "$state/cert.pem" -noout -checkip "$ip" | grep -Fq "does match certificate" || fail 'La IP cambió: actualiza la ruta y rota el certificado de forma controlada; no se modifica la instalación.'
 openssl x509 -in "$state/cert.pem" -noout -checkend 86400 || fail 'Certificado vencido o próximo a vencer; requiere rotación.'
 cmp <(openssl x509 -in "$state/cert.pem" -pubkey -noout) <(openssl pkey -in "$state/key.pem" -pubout) || fail 'El certificado no coincide con su clave.'
 tars_start_service tars-private-tls || fail 'No se confirmó TLS.'

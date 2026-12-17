@@ -40,6 +40,7 @@ if(require.main===module)(async()=>{
  if(access.identify(root,'Bearer '+key)?.role!=='admin')throw Error('La clave guardada no está autorizada en el registro local. No se sustituyó.');
  const d=await waitReady({key,report:console.log});
  console.log('API autenticada. Productos activos: '+d.products.filter(p=>p.active!==false).length);
+ if(process.argv.includes('--api-only'))return;
  console.log(await checkWhatsApp(key)?'WhatsApp conectado; falta prueba de mensaje real.':'WhatsApp pendiente o desconectado. POS disponible; vincula o verifica WhatsApp antes de activar el bot.');
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={waitReady};

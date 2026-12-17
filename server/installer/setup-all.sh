@@ -108,7 +108,8 @@ if [[ "$iphone" == s && ! -s "$HOME/.tars-tunnel/token" && ! -e "$SVDIR/tars-pri
  read -r -p '¿Preparar acceso remoto iPhone? [S/n; n = solo Android local] ' iphone
 fi
 if [[ "$iphone" != n && "$iphone" != N ]];then
- while ! bash "$here/setup-remote.sh" --remote 9>&-;do
+ until bash "$here/setup-remote.sh" --remote 9>&-;do
+  if [[ "$?" == 2 ]];then echo "Instalación local operativa. Sin acceso privado por IP.";exit 0;fi
   echo 'Acceso remoto INCOMPLETO. Se conservan POS, WhatsApp, certificado y claves.'
   echo 'Revisa Wi-Fi, Internet y que el túnel del negocio esté autorizado.'
   read -r -p '¿Reintentar ahora sin salir del instalador? [S/n] ' retry
