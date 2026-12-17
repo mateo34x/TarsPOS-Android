@@ -35,3 +35,21 @@ test('loop is bounded even when provider insists on unlisted tools',async()=>{
  const r=await runAgent({intelligence:{autonomousTurn:async()=>{calls++;return {tool:'admin',args:{}};}},kind:'pet',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{reply:'Reply'},execute:async()=>{writes++;return {ok:true};}});
  assert.equal(calls,MAX_STEPS);assert.equal(writes,0);assert.equal(r.results.length,MAX_STEPS);
 });
+
+test('autonomous format error retries only once, HTTP limit never retries',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {createIntelligence}=require('../commercial/intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-recovery-'));
+ try{
+  const dir=path.join(home,'.tars-intelligence');fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  let hits=0,answers=['not json','{"tool":"reply","args":{"text":"Hola"}}'];
+  const ai=createIntelligence({home,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:answers.shift()||'invalid'}}]})};}});
+  const payload={message:'synthetic',tools:{reply:'Reply'}};
+  assert.equal((await ai.autonomousTurn('pet',payload)).tool,'reply');assert.equal(hits,2);
+  assert.equal(await ai.autonomousTurn('pet',payload),null);assert.equal(hits,4);
+  let limited=0;
+  const ai2=createIntelligence({home,fetcher:async()=>{limited++;return {ok:false,status:429};}});
+  assert.equal(await ai2.autonomousTurn('pet',payload),null);assert.equal(limited,1);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
