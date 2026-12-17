@@ -46,3 +46,9 @@ Las guías de instalación integradas en las aplicaciones apuntan a una versión
 8. Desactiva Wi-Fi en ambos teléfonos y prueba desde operadores distintos. Comprueba que puedes consultar el supervisor, el catálogo o la agenda. Interrumpe y recupera Internet. Comprueba que la clave no cambia. No repitas una operación de escritura hasta confirmar su estado. Finaliza la sesión del agente al terminar.
 
 **Pendiente en dispositivos**. Validar cobertura real, tiempos, consumo, segundo plano y cambio de transporte. La selección entre conexión local y móvil es manual. La recuperación automática de la conexión del agente no implica conmutación automática de la aplicación entre los dos perfiles.
+
+## Verificación del 17 de diciembre de 2026
+
+El panel mostraba dos Workers y ninguno usaba el nombre de QA. La cuenta ya tiene un subdominio workers.dev y almacenamiento SQLite para Durable Objects. No se cambió CentralStore ni se publicó el Worker. El consumo de solicitudes se contabiliza en la misma cuenta. Volver a confirmar la disponibilidad y la cuota antes del despliegue.
+
+Wrangler en modo de simulación enumeró únicamente QA_CHANNEL. La prueba local con Miniflare usó registros POS y PET simultáneos, rechazó credenciales cruzadas y vencidas y conservó la pareja válida. Pasaron tres solicitudes simultáneas, la reconexión después de un corte simulado y la comprobación de huella con el cliente Java. El agente QA detiene sus conexiones al vencer el registro. Falta comprobar el despliegue real, iPhone y el recorrido entre operadores.
