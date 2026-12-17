@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify autonomous laboratory tool safety
+      - name: Verify autonomous laboratory tool safety and bounded recovery
         run: node --test server/qa/autonomous-contract-test.cjs
       - run: npm ci --prefix server && npm test --prefix server && node --test server/qa/mixed-payment-test.js
       - run: node --test server/commercial/usb-printer-test.cjs server/commercial/intelligence-test.cjs
