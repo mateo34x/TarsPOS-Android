@@ -20,9 +20,17 @@ struct AccessProfile: Codable {
     static func validHeader(_ value:String) -> Bool {
         !value.isEmpty && value.utf8.count<=512 && value.utf8.allSatisfy{(33...126).contains($0)}
     }
+    static func mobileOrigin(_ value:String)->String? {
+        let pattern=#"^https://tars-mobile-qa[.][a-z0-9][a-z0-9-]{0,62}[.]workers[.]dev/v1/mobile/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/client$"#
+        guard value.utf8.count<200,let match=value.range(of:pattern,options:.regularExpression),
+              match==value.startIndex..<value.endIndex else{return nil}
+        return value
+    }
+    var isMobile:Bool {Self.mobileOrigin(origin) != nil}
     static func privateOrigin(_ value:String) -> String? {
         let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
         let trimmed=clean.hasSuffix("/") ? String(clean.dropLast()) : clean
+        if let mobile=mobileOrigin(trimmed){return mobile}
         guard let u=URLComponents(string:trimmed),u.scheme=="https",let h=u.host,u.port==8866,
               u.user==nil,u.password==nil,u.path.isEmpty,u.query==nil,u.fragment==nil,
               trimmed=="https://"+h+":8866" else{return nil}

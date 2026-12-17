@@ -111,7 +111,7 @@ public class MainActivity extends AppCompatActivity {
  JSONObject request(String endpoint,JSONObject payload,ApiSession session,String params,JSONObject cached)throws Exception{
   ServerEndpoint target=ServerEndpoint.parse(session.host,session.pin);
   if(target==null||!session.key.matches("[a-f0-9]{64}"))throw new IOException("Configuración de acceso inválida");
-  HttpURLConnection c=target.open(endpoint,session.test,params);
+  HttpURLConnection c=target.transport(session.key).open(endpoint,session.test,params);
   try{
    c.setInstanceFollowRedirects(false);
    c.setConnectTimeout(5000);

@@ -16,3 +16,10 @@ precondition(AccessProfile(origin:privateURL,apiKey:key,clientID:"private-tls-v1
 precondition(!AccessProfile(origin:privateURL,apiKey:key,clientID:"private-tls-v1",clientSecret:"invalid").valid)
 precondition(!AccessProfile(origin:privateURL,apiKey:key,clientID:"access",clientSecret:key).valid)
 print("Private profile tests passed")
+
+let mobile="https://tars-mobile-qa.example.workers.dev/v1/mobile/12345678-1234-1234-1234-123456789abc/client"
+precondition(AccessProfile(origin:mobile,apiKey:key,clientID:"private-tls-v1",clientSecret:key).valid)
+for bad in [mobile+"?key=test",mobile+"#fragment",mobile.replacingOccurrences(of:"/client",with:"/agent"),mobile.replacingOccurrences(of:"tars-mobile-qa",with:"tarspos-android"),mobile.replacingOccurrences(of:"https:",with:"http:")] {
+    precondition(AccessProfile.privateOrigin(bad)==nil)
+}
+print("Mobile profile tests passed")

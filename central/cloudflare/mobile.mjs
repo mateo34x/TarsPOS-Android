@@ -5,19 +5,19 @@ const live=(b,a)=>b&&!b.revoked&&!b.paused&&b.agentHash===a.agent&&
 function sockets(ctx,id){
  return ctx.getWebSockets(id).filter(s=>s.readyState===1);
 }
-export function select(ctx,b,role,hash,proof){
+export function select(ctx,b,role,hash,proof,slot="0"){
  if(!b||!hex(hash)||!['pet','pos'].includes(b.product??'pos'))return 401;
  const a={id:b.id,agent:b.agentHash,product:b.product??'pos',role};
  if(!live(b,a))return 401;
  const all=sockets(ctx,b.id);
  const idle=all.find(s=>{
   const v=s.deserializeAttachment();
-  return live(b,v)&&v.role==='agent'&&!v.pair;
+  return live(b,v)&&v.role==='agent'&&!v.pair&&(role==='client'?(v.proof===hash):((v.slot??'0')===slot));
  });
  if(role==='agent'){
-  if(hash!==a.agent||!hex(proof))return 401;
+  if(!/^[012]$/.test(slot)||hash!==a.agent||!hex(proof))return 401;
   if(all.length>=9)return 429;
-  return {a:{...a,proof},replace:idle};
+  return {a:{...a,proof,slot},replace:idle};
  }
  if(role!=='client'||!idle||idle.deserializeAttachment().proof!==hash)return 401;
  return {a,idle};

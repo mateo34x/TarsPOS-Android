@@ -9,7 +9,8 @@ final class PrivateConnectionPage extends InstallerPage {
     private final EditText origin, fingerprint, password, certificate;
     private final TextView result;
     private MainActivity.ApiSession verified;
-    private boolean checking;
+    private boolean checking,mobile;
+    private String localURL="",remoteURL="";
 
     PrivateConnectionPage(MainActivity activity){
         super(activity,"Conexión privada HTTPS",activity::closeInstallerPage);
@@ -18,8 +19,21 @@ final class PrivateConnectionPage extends InstallerPage {
         android.widget.LinearLayout.LayoutParams cardPosition=new android.widget.LinearLayout.LayoutParams(-1,-2);cardPosition.topMargin=activity.dp(12);cardPosition.bottomMargin=activity.dp(12);
         android.widget.LinearLayout form=activity.cardInto(body,activity.PANEL,cardPosition,null);
         form.addView(activity.text("Datos de conexión",18,activity.INK,true));
-        origin=activity.assistedInput(form,"URL privada · https://IP:8866",session.host.startsWith("https://")?session.host:"",
+        origin=activity.assistedInput(form,"URL HTTPS local o móvil",session.host.startsWith("https://")?session.host:"",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        mobile=MobileTunnel.matches(session.host);
+        if(mobile)remoteURL=session.host;else localURL=origin.getText().toString();
+        android.widget.LinearLayout modes=new android.widget.LinearLayout(activity);
+        form.addView(modes);
+        for(boolean remote:new boolean[]{false,true}){
+            android.view.View button=activity.control(remote?"Datos móviles":"Local",()->{
+                if(checking||mobile==remote)return;
+                if(mobile)remoteURL=origin.getText().toString();else localURL=origin.getText().toString();
+                mobile=remote;verified=null;origin.setText(mobile?remoteURL:localURL);
+                status.setText(mobile?"Pega la URL móvil del negocio de prueba.":"Usa la URL HTTPS de la red local.");
+            });
+            modes.addView(button,new android.widget.LinearLayout.LayoutParams(0,-2,1));
+        }
         fingerprint=activity.assistedInput(form,"Huella SHA-256 del Android servidor",session.pin,InputType.TYPE_CLASS_TEXT);
         password=activity.assistedInput(form,"Clave individual de acceso","",InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         certificate=new com.google.android.material.textfield.TextInputEditText(activity);
@@ -44,9 +58,10 @@ final class PrivateConnectionPage extends InstallerPage {
             if(!pin.isEmpty()&&!pin.equals(fromCertificate))throw new IllegalArgumentException("La huella y el certificado no coinciden.");
             pin=fromCertificate;
         }
+        if(mobile!=MobileTunnel.matches(url))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
         ServerEndpoint endpoint=ServerEndpoint.parse(url,pin);
         String key=password.getText().toString().trim();
-        if(key.isEmpty()&&url.equals(session.host)&&pin.equals(session.pin))key=session.key;
+        if(key.isEmpty()&&!pin.isEmpty()&&pin.equals(session.pin))key=session.key;
         if(endpoint==null||!endpoint.encrypted()||!key.matches("[a-f0-9]{64}"))
             throw new IllegalArgumentException("Revisa la URL privada, la huella y la clave individual.");
         return new MainActivity.ApiSession(endpoint.origin,key,pin,session.test,session.epoch);
@@ -74,7 +89,7 @@ final class PrivateConnectionPage extends InstallerPage {
                 verified=input;status.setText("Certificado y acceso verificados.");
                 JSONObject tunnel=snapshot.optJSONObject("tunnel");
                 result.setText("Supervisor accesible · API "+(snapshot.optBoolean("api")?"activa":"detenida")+
-                    "\nConector Cloudflare: "+connector(tunnel));
+                    (mobile?"\nDatos móviles · canal cifrado":"\nConector Cloudflare: "+connector(tunnel)));
             });
         },"tars-private-probe").start();
     }

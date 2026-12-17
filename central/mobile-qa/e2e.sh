@@ -23,4 +23,6 @@ ln -s "$repo/server/installer/runtime-deps/node_modules" "$root/node_modules"
 bash "$repo/server/installer/mobile-identity.sh" "$product"
 node "$root/runtime.cjs" & runtime=$!
 node "$root/control.cjs" & control=$!
-NODE_EXTRA_CA_CERTS="$tmp/edge.crt" timeout 25 node "$(dirname "$0")/e2e.mjs" "$repo" "$tmp"
+entry=e2e.mjs
+if [[ "${2:-}" == --isolated ]];then entry=isolated.mjs;fi
+NODE_EXTRA_CA_CERTS="$tmp/edge.crt" timeout 45 node "$(dirname "$0")/$entry" "$repo" "$tmp"
