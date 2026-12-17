@@ -1,0 +1,31 @@
+name: TARS PET - Autonomous complex scenarios
+on:
+  push:
+    branches: [pet-autonomous-agent-lab]
+    paths: ['.github/workflows/pet-autonomous-complex.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tars-pet-autonomous-complex
+  cancel-in-progress: false
+jobs:
+  autonomous-pet:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        scenario: [group, rebook]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run complex autonomous scenario
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node server/qa/autonomous-pet-complex.cjs pet ${{ matrix.scenario }}
