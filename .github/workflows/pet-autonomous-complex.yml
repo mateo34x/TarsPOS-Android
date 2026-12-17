@@ -2,7 +2,7 @@ name: TARS PET - Autonomous complex scenarios
 on:
   push:
     branches: [pet-autonomous-agent-lab]
-    paths: ['.github/workflows/pet-autonomous-complex.yml']
+    paths: ['.github/workflows/pet-autonomous-complex.yml', 'server/commercial/autonomous-agent.js', 'server/commercial/pet.js', 'server/commercial/intelligence.js', 'server/qa/autonomous-pet-complex.cjs']
 permissions:
   contents: read
 concurrency:

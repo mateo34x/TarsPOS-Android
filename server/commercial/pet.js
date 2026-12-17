@@ -844,7 +844,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const catalogQuery=/^(?:que productos venden|que productos tienen|que venden|catalogo de productos|ver catalogo de productos|productos disponibles|ustedes venden productos)$/.test(manage.norm(text));
   const statusQuery=/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|como (?:esta|va|sigue) mi mascota)$/.test(manage.norm(text));
   const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:statusQuery?{appointment_status:tools.appointment_status}:catalogQuery?{product_catalog:tools.product_catalog}:media.imageMessage&&!text.trim()?{attach_photo:tools.attach_photo,reply:tools.reply}:tools;
-  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:statusQuery?[]:(session().history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute});
+  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:statusQuery?[]:(session().history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:exactConsent&&session().pending?.offerId?'confirm':statusQuery?'appointment_status':catalogQuery?'product_catalog':undefined});
   // Synthetic laboratory: expose tool outcomes, not provider credentials.
   console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
   const sent=await send(sock,jid,result.text);

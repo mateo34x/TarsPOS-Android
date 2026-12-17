@@ -2,7 +2,7 @@ name: TARS PET autonomous LAB - ANDROID
 on:
   push:
     branches: [pet-autonomous-agent-lab]
-    paths: ['.github/workflows/autonomous-lab-android.yml']
+    paths: ['.github/workflows/autonomous-lab-android.yml', 'server/**', 'central/**', 'app/**', 'build.gradle', 'settings.gradle', 'gradle/**', 'pet/**']
   workflow_dispatch:
 jobs:
   apk:
