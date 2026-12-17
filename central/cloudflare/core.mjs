@@ -3,7 +3,17 @@ import {remoteView} from './provision.mjs';
 export const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)^b.charCodeAt(i)),0)===0;
 const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
-const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
+// Only bounded aggregate counters are accepted from agents.
+export function intelligenceSummary(x){
+ const v=x?.metrics?.autonomousTurns;if(!v||v.mode!=='synthetic_lab'||v.unit!=='agent_turn')return undefined;
+ const n=(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<=max?x:null;
+ const turns=n(v.turns,500);if(turns===null)return undefined;
+ const out={turns,mode:'synthetic_lab'};
+ for(const key of ['modelCalls','callsWithoutUsage','knownInputTokens','knownOutputTokens','p50ms','p95ms'])out[key]=n(v[key],10000000000);
+ out.updatedAt=n(v.updatedAt,8640000000000000);
+ return out;
+}
+const health=x=>({server:choice(x.server,['running','stopped','unavailable','not_configured']),api:x.api===true,whatsapp:choice(x.whatsapp,['connected_unverified','receiving','degraded','disconnected','unavailable','connecting']),tunnel:choice(x.tunnel,['connected','disconnected','unavailable']),printer:x.printer===true,database:x.database===true,remoteRestart:x.remoteRestart===true,autonomousTurns:intelligenceSummary(x.intelligence),version:typeof x.version==='string'&&/^[0-9.a-z-]{1,40}$/i.test(x.version)?x.version:'unknown'});
 export const intervals=[60,120,180,300,600,900];
 const interval=b=>intervals.includes(b.intervalSeconds)?b.intervalSeconds:60;
 export function controlInterval(count){return count<=4?10:count<=8?20:count<=12?30:count<=24?60:120;}
