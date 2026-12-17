@@ -41,6 +41,9 @@ finish(){
     file="${previous##*/}"
     install -m 600 "$previous" "$root/$file.restore" && mv -T "$root/$file.restore" "$root/$file"
    done
+   for added in "$stage"/added-*; do
+    [[ ! -f "$added" ]] || rm -f "$root/${added##*/added-}"
+   done
   fi
   if [[ "$control_was" == 1 ]]; then sv -w 20 start "$control"; fi
   if [[ "$was" == 1 ]]; then sv -w 20 start "$name"; fi
@@ -60,7 +63,7 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror "$here/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer intelligence;do
+for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer intelligence autonomous-agent;do
  cp "$repo/server/commercial/$n.js" "$stage/new/"
 done
 cp "$here/"{config.cjs,runtime.cjs,control.cjs,recover-control.sh} "$stage/new/"
@@ -86,7 +89,7 @@ echo "Respaldo privado verificado: $backup"
 for f in "$stage/new/"*; do
  file="${f##*/}"
  [[ ! -L "$root/$file" ]] || { echo 'Archivo de código inesperado';exit 1; }
- if [[ -f "$root/$file" ]]; then cp -p "$root/$file" "$stage/old/$file"; fi
+ if [[ -f "$root/$file" ]]; then cp -p "$root/$file" "$stage/old/$file"; else touch "$stage/added-$file"; fi
 done
 installed=1
 for f in "$stage/new/"*; do
