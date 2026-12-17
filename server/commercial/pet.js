@@ -691,6 +691,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    availability:'Read availability for a date: {date,services?:[catalog service names]}. Uses current draft services if available.',
    attach_photo:'If state.media is image, use this tool first for the intended member {index}; use index 0 when there is only one member. If multiple members are ambiguous, ask which pet instead of guessing. Never claim image received unless stored. Do not use update_draft to process images.',
    review_booking:'Validate all members, date and hour; return missing fields or create a review proposal. Args {}.',
+   product_catalog:'Read products available for sale from the existing inventory. Args {}. Never reserve stock or collect payment here.',
    appointment_status:'Read current owned appointments. Args {id?:string}. If omitted list active appointments. Required for questions about status, date, time or quote. Never infer from old history.',
    review_quote:'Review existing quoted appointment and estimated price. Args {id:string}. Do not change price; wait for explicit consent to confirm.',
    review_cancel:'Propose cancellation of owned appointments: {ids:[internal appointment IDs]}. No cancellation yet.',
@@ -777,6 +778,11 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(!available(d.date,bookingMinutes(d),'',false,jid).includes(d.hour))return reject('Horario no disponible');
     return propose('booking',{snapshot:JSON.stringify(d)},'Revisa tu solicitud:\n'+d.members.map(x=>x.pet+' · '+x.service.name).join('\n')+'\n'+d.date+' a las '+d.hour+' · '+bookingMinutes(d)+' minutos. Precio sujeto a valoración. ¿Confirmas la solicitud?');
    }
+   if(tool==='product_catalog'){
+    const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
+    const label=p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP';
+    return {ok:true,terminal:true,verifiedText:products.length?'Productos disponibles:\n'+products.map(label).join('\n')+'\nUn encargado puede ayudarte con la compra.':'No hay productos disponibles para venta en este momento.'};
+   }
    if(tool==='appointment_status'){
     const rows=owned().filter(a=>args.id?a.id===args.id:active(a)||a.status==='completed');
     return {ok:true,terminal:true,verifiedText:rows.length?rows.map(a=>appointmentDetails(a)+' · '+statusLabel[a.status]+(Number.isSafeInteger(a.price)?' · $'+a.price+' COP':'')).join('\n\n'):'No tienes citas que coincidan con la consulta.'};
@@ -835,8 +841,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    return reject('Herramienta no autorizada');
   };
   if(/^(?:no|no gracias|no confirmo|no quiero confirmar)$/i.test(manage.norm(text)))write(()=>{const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
+  const catalogQuery=/^(?:que productos venden|que productos tienen|que venden|catalogo de productos|ver catalogo de productos|productos disponibles|ustedes venden productos)$/.test(manage.norm(text));
   const statusQuery=/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|como (?:esta|va|sigue) mi mascota)$/.test(manage.norm(text));
-  const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:statusQuery?{appointment_status:tools.appointment_status}:media.imageMessage&&!text.trim()?{attach_photo:tools.attach_photo,reply:tools.reply}:tools;
+  const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:statusQuery?{appointment_status:tools.appointment_status}:catalogQuery?{product_catalog:tools.product_catalog}:media.imageMessage&&!text.trim()?{attach_photo:tools.attach_photo,reply:tools.reply}:tools;
   const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:statusQuery?[]:(session().history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute});
   // Synthetic laboratory: expose tool outcomes, not provider credentials.
   console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
