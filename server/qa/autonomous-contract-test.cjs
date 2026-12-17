@@ -94,3 +94,16 @@ test('provider exception does not escape the conversation handler',async()=>{
  const r=await runAgent({intelligence:{autonomousTurn:async()=>{throw Error('private provider error');}},kind:'pet',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{reply:'Reply'},execute:async()=>assert.fail('no write')});
  assert.match(r.text,/No pude completar/);assert.doesNotMatch(r.text,/private provider error/);
 });
+
+
+test('uncertain and malformed results stop direct and planned operations',async()=>{
+ for(const result of [null,{}, {ok:false,uncertain:true},{ok:true,uncertain:true,verifiedText:'Falso'}]){
+  for(const directTool of [undefined,'write']){let writes=0,requests=0;const r=await runAgent({intelligence:{autonomousTurn:async()=>{requests++;return {tool:'write',args:{n:requests}};}},kind:'pos',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{write:'Write'},directTool,execute:async()=>{writes++;return result;}});assert.equal(writes,1);assert.equal(requests,directTool?0:1);assert.equal(r.results[0].uncertain,true);assert.equal(r.results[0].terminal,true);assert.doesNotMatch(r.text,/Falso/);}
+ }
+});
+test('missing fields and subsequent successes cannot reuse a previous verified response',async()=>{
+ for(const second of [{ok:false,missing:['hora']},{ok:true}]){const r=await run([{tool:'first',args:{}},{tool:'second',args:{}},{tool:'reply',args:{text:'¿A qué hora?'}}],{first:'First',second:'Second',reply:'Reply'},async t=>t==='first'?{ok:true,verifiedText:'Anterior confirmado'}:second);assert.equal(r.text,'¿A qué hora?');}
+});
+test('tool results cannot override the executed tool identity',async()=>{const r=await run([{tool:'check',args:{}}],{check:'Check'},async()=>({ok:true,terminal:true,verifiedText:'Listo',tool:'admin'}));assert.equal(r.results[0].tool,'check');});
+test('invalid save leaves both previously valid copies unchanged',t=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path');const {store,inspect}=require('../commercial/recovery-store');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-storage-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const file=path.join(dir,'orders.json'),s=store(file);s.save();const copies=[file,file+'.last-good'],before=copies.map(f=>fs.readFileSync(f));s.db.next=0;assert.throws(()=>s.save());assert.throws(()=>s.assertWritable());copies.forEach((f,i)=>assert.deepEqual(fs.readFileSync(f),before[i]));assert.equal(inspect(file).primary.valid,true);assert.equal(inspect(file).backup.valid,true);});
+test('promotion closes only its own active draft and preserves a newer draft',()=>{const {openDrafts}=require('../commercial/draft-store');for(const superseded of [false,true]){const db={next:1,orders:{},active:{}},d=openDrafts(db),first=d.begin('chat','alias','A'),oldId=first.id,newer=superseded?d.begin('chat','alias','B'):null;d.promote(first);assert.equal(d.get(oldId),undefined);assert.equal(db.active.chat,newer?.id);d.promote(first);assert.equal(db.next,2);}});

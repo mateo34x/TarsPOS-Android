@@ -29,7 +29,7 @@ function store(file){const backup=file+'.last-good';let db;
  function assertWritable(){if(!writable)throw Error('Persistencia no disponible; reinicia y verifica los datos');}
  function save(){
   assertWritable();
-  try{const raw=JSON.stringify(db,null,2);atomic(file,raw);mirror(raw);}
+  try{const raw=JSON.stringify(db,null,2);parse(raw);atomic(file,raw);mirror(raw);}
   catch{writable=false;throw Error('Persistencia no confirmada; verifica los datos antes de reintentar');}
  }
  let interrupted=0;for(const o of Object.values(db.orders)){if(o.printStatus==='sending'){o.printStatus='uncertain';o.printRecoveryAt=Date.now();interrupted++;}}
