@@ -514,6 +514,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
   if(!validAgentPlan('pet',plan)){note('clarify');diagnostic('unanswered');await send(sock,jid,UNAVAILABLE);return true;}
   note('ai');
+  // Explicit natural rebooking must not be confused with cancellation by the model.
+  if(!/[?¿]/.test(text)&&commercialSpeech(text)==='statement'&&/^(?:por favor |quiero |quisiera |necesito |deseo )?(?:reagendar|reagenda|reprogramar|reprograma)\b/.test(n)&&!cancelCue&&!restartCue)plan={action:'REBOOK',message:'{{RESULT}}'};
   const operation=await cancellation(sock,jid,text,m,plan.action==='CANCEL');
   if(operation)return true;
   // Explicit consent binds to the actual pending offer, never to the model's guessed action.
@@ -943,6 +945,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    }
    if(agentExecution==='PATCH'||agentExecution==='DATA'&&d.stage==='correctionPet'){
     let extracted=extractIntake(body,db.settings.services,today(now()));
+    // A singular pet profile describes one member, not a reduction of an existing group.
+    if(d.count>1&&extracted.count===1&&extracted.patch.pet&&!extracted.correction)delete extracted.count;
     if(d.stage==='correctionPet'){
      extracted=d.pendingCorrection;
      const keepCount=extracted.count<d.members.length?extracted.count:1;
