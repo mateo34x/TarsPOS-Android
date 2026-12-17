@@ -18,7 +18,7 @@ async function runAgent({intelligence,kind,scope,message,history,state,tools,exe
   }
   let result;
   try{result=await execute(plan.tool,plan.args);}catch(e){result={ok:false,error:String(e.message).slice(0,240)};}
-  unresolved=result.ok===false;
+  unresolved=result.ok===false&&!Array.isArray(result.missing);
   results.push({tool:plan.tool,...result});
   if(result.verifiedText)verified=result.verifiedText;
   // Do not allow another write or a fabricated success after a terminal operation.
