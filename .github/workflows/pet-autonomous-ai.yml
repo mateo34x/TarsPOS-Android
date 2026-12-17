@@ -1,0 +1,26 @@
+name: TARS PET - Autonomous agent laboratory
+on:
+  push:
+    branches: [pet-autonomous-agent-lab]
+    paths: ['.github/workflows/pet-autonomous-ai.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tars-pet-autonomous-ai
+  cancel-in-progress: false
+jobs:
+  autonomous-pet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test independent autonomous booking agent
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node server/qa/autonomous-pet-live.cjs pet
