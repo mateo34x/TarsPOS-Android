@@ -42,14 +42,14 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for file in pet.js pet-management.js app-api.js usb-printer.js intelligence.js pet-booking.js pet-intake.js autonomous-agent.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
+for file in pet.js pet-management.js app-api.js usb-printer.js intelligence.js pet-booking.js pet-intake.js autonomous-agent.js autonomous-turn-metrics.js sqlite-preflight.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
 cp "$repo/server/installer/"{runtime.cjs,control.cjs} "$stage/new/"
 for f in "$stage/new/"*;do
  node --check "$f"
  name="${f##*/}"
  [[ ! -L "$root/$name" ]] || exit 1
  if [[ -f "$root/$name" ]];then cp -p "$root/$name" "$stage/old/"
- elif [[ ( "$name" == pet-management.js || "$name" == intelligence.js || "$name" == pet-booking.js || "$name" == pet-intake.js || "$name" == autonomous-agent.js ) && ! -e "$root/$name" ]];then touch "$stage/added-$name"
+ elif [[ ( "$name" == pet-management.js || "$name" == intelligence.js || "$name" == pet-booking.js || "$name" == pet-intake.js || "$name" == autonomous-agent.js || "$name" == autonomous-turn-metrics.js || "$name" == sqlite-preflight.js ) && ! -e "$root/$name" ]];then touch "$stage/added-$name"
  else exit 1;fi
 done
 was_runtime=0;was_control=0;changed=0;maintenance=0;done_ok=0
