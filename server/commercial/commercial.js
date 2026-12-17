@@ -1028,7 +1028,7 @@ async function autonomousPOS(m,s,body,chat,alias){
    // Use the original payment parser only as evidence for the model's chosen update.
    // A clearly specified transfer/cash amount must not be inverted by a tool argument.
    const evidence=analyzeOrder(body,PRODUCTS,{pending:[]});
-   const transferEvidence=evidence.mixedHint,cashEvidence=evidence.mixedCashHint;
+   const transferEvidence=evidence.mixedHint??require('./order-interpreter').mixedHint(body),cashEvidence=evidence.mixedCashHint;
    const prior=draft();
    let mixedHint=args.mixedHint,mixedCashHint=args.mixedCashHint;
    if(Number.isSafeInteger(transferEvidence)&&!Number.isSafeInteger(cashEvidence)){v.payment='mixed';mixedHint=transferEvidence;mixedCashHint=undefined;}
