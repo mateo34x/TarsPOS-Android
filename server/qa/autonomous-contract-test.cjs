@@ -70,3 +70,27 @@ test('a terminal rejection never reuses an earlier verified success',async()=>{
  const r=await run([{tool:'check',args:{}},{tool:'commit',args:{}}],{check:'Check',commit:'Commit'},async(t)=>t==='check'?{ok:true,verifiedText:'Anterior: aprobado'}:{ok:false,terminal:true,error:'Horario ocupado'});
  assert.doesNotMatch(r.text,/Anterior: aprobado/);assert.match(r.text,/Horario ocupado/);
 });
+
+
+test('uncertain tool failure stops the entire turn without retry or another write',async()=>{
+ let calls=0;const r=await run([{tool:'commit',args:{}},{tool:'commit',args:{again:true}}],{commit:'Commit'},async()=>{calls++;throw Error('private internal error');});
+ assert.equal(calls,1);assert.equal(r.results[0].uncertain,true);assert.match(r.text,/encargado debe revisar/);assert.doesNotMatch(r.text,/private internal error/);
+});
+test('malformed tool result fails closed and never tries another operation',async()=>{
+ let calls=0;const r=await run([{tool:'commit',args:{}},{tool:'commit',args:{again:true}}],{commit:'Commit'},async()=>{calls++;return undefined;});
+ assert.equal(calls,1);assert.equal(r.results[0].uncertain,true);
+});
+test('disabled intelligence blocks deterministic writes as well as model calls',async()=>{
+ let writes=0,requests=0;const routes=[];
+ const r=await runAgent({intelligence:{enabled:()=>false,noteRoute:(k,v)=>routes.push(v),autonomousTurn:async()=>{requests++;}},kind:'pos',scope:'synthetic',message:'confirmo',history:[],state:()=>({}),tools:{confirm:'Confirm'},directTool:'confirm',execute:async()=>{writes++;}});
+ assert.equal(writes,0);assert.equal(requests,0);assert.deepEqual(routes,['clarify']);assert.match(r.text,/no está disponible/);
+});
+test('one route metric per turn even with multiple model steps',async()=>{
+ const routes=[];let requests=0;
+ const r=await runAgent({intelligence:{enabled:()=>true,noteRoute:(k,v)=>routes.push(v),autonomousTurn:async()=>++requests===1?{tool:'store',args:{}}:{tool:'reply',args:{text:'Listo'}}},kind:'pet',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{store:'Store',reply:'Reply'},execute:async()=>({ok:true})});
+ assert.equal(r.text,'Listo');assert.equal(requests,2);assert.deepEqual(routes,['ai']);
+});
+test('provider exception does not escape the conversation handler',async()=>{
+ const r=await runAgent({intelligence:{autonomousTurn:async()=>{throw Error('private provider error');}},kind:'pet',scope:'synthetic',message:'test',history:[],state:()=>({}),tools:{reply:'Reply'},execute:async()=>assert.fail('no write')});
+ assert.match(r.text,/No pude completar/);assert.doesNotMatch(r.text,/private provider error/);
+});
