@@ -26,3 +26,5 @@ El asistente distingue automática, local y remota. La opción remota prepara la
 Última ejecución en Linux con Node 24.24.0, 107 pruebas Node incluyendo Central, transporte, instalación y contratos. npm test --prefix server completó sus verificaciones y 157 pruebas comerciales. Se superaron las pruebas de reinicio del proceso, supervisor simulado, omisión de IPv4 y preparación repetida de identidad. No sumar como casos únicos entre productos. Los archivos de prueba se crearon en directorios temporales.
 
 La prueba de interrupción corta el TCP del agente durante dos segundos. POS y PET recuperaron acceso sin cambiar la clave local ni la vinculación. Simulación en Linux, sin cambio de operador físico.
+
+Los asistentes Android e iOS y el recurso de Wi-Fi apuntan a f5af4b22e075acdbf8d89f0e5a97070c191b0b7e. Ver GUIA-TERMUX.md. Las órdenes de reanudación se probaron con un repositorio temporal.
