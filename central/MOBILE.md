@@ -1,5 +1,7 @@
 # Transporte móvil de integración
 
+**Actualización del 17 de diciembre.** Para las aplicaciones móviles de prueba sigue [QA-MOVIL.md](QA-MOVIL.md). El canal de prueba usa un Worker independiente. El resto de este documento describe el prototipo anterior integrado en Central, que debe permanecer desactivado.
+
 Deshabilitado de forma predeterminada. No desplegar en producción. No cambiar el Worker activo de Central. Las dos ramas tienen versiones distintas del registro de negocios. La de PET reconoce POS y PET. Antes de publicar hay que conciliarla con Central vigente y probar la conservación de registros.
 
 El agente central/mobile-agent.cjs abre una conexión saliente WSS a la dirección HTTPS del registro existente. El Worker requiere TARS_MOBILE_ENABLED=true en un entorno de prueba. Cada flujo usa dos WebSockets y transporta TLS hasta Termux. Solo después de la negociación TLS se conecta al supervisor en 127.0.0.1, puerto 8766 o 8866 según el producto. No se abre un puerto de Internet ni se modifica WhatsApp. No se asignan subdominios del equipo Access.

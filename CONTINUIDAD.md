@@ -28,3 +28,25 @@ El asistente distingue automática, local y remota. La opción remota prepara la
 La prueba de interrupción corta el TCP del agente durante dos segundos. POS y PET recuperaron acceso sin cambiar la clave local ni la vinculación. Simulación en Linux, sin cambio de operador físico.
 
 Los asistentes Android e iOS y el recurso de Wi-Fi apuntan a f5af4b22e075acdbf8d89f0e5a97070c191b0b7e. Ver GUIA-TERMUX.md. Las órdenes de reanudación se probaron con un repositorio temporal.
+
+## TARS POS · conexión por datos móviles
+
+[GitHub Actions 50113464007](https://github.com/mateo34x/TarsPOS-Android/actions/runs/50113464007) · commit `bd102697fa1ed76f7ad0d9a429f843acad694b17`. Android e iOS completados con éxito.
+
+La descarga de OkHttp devolvió HTTP 429 en Maven Central. El reintento exclusivo de Android completó la compilación y las pruebas sin modificar el código.
+
+### TARS-POS-mobile-debug.apk
+
+- Versión 1.0.14, compilación 45, 7,414,343 bytes.
+- Identificador `com.tars.pos.installer`. Mínimo Android API 23.
+- SHA-256 `690c2aad74fb1b2ed79644e66f8d5613520ffc7336753569401f4d8e4955f327`.
+
+### TARS-POS-mobile-unsigned.ipa
+
+- Versión 1.0.14, compilación 33, 827,623 bytes.
+- Identificador `com.tars.pos.ios.installer`. Mínimo iOS 16.0.
+- SHA-256 `a5cfbe5b1c2154135e573288ebf64dd4d4c9aa5d549e8bb95cb76ab8ba43203b`.
+
+Se verificaron los SHA-256 de los archivos descargados, el contenido ZIP y los metadatos de cada paquete. La validación local utilizó un Worker aislado en workerd, un agente saliente y un servidor con datos sintéticos. El cliente Java comprobó el rechazo de una huella incorrecta y el acceso HTTP 200 con la correcta. Se ejecutaron las pruebas de perfiles Swift y el proyecto se compiló en Xcode. Quedan pendientes el despliegue de QA y las pruebas físicas entre operadores. La conmutación entre los perfiles local y móvil es manual.
+
+[Procedimiento de prueba aislada](central/QA-MOVIL.md).
