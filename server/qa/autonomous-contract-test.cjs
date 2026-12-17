@@ -123,3 +123,5 @@ test('observed autonomous turn counts actual provider attempts, retries, tokens 
 test('metrics failures cannot block tool execution',async()=>{
  const r=await runAgent({intelligence:{beginAutonomousTurn:()=>({tool(){throw Error('metrics');},end(){throw Error('metrics');}})},kind:'pos',directTool:'check',tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})});assert.equal(r.text,'Listo');
 });
+
+test('production status never advertises experimental agent as active',()=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-mode-'));try{const ai=createIntelligence({home});assert.deepEqual(ai.status('pet').autonomous,{available:false,active:false,mode:'legacy',reason:'production_validation_pending'});assert.equal(createIntelligence({home,syntheticAutonomous:true}).status('pet').autonomous.active,false);}finally{fs.rmSync(home,{recursive:true,force:true});}});
