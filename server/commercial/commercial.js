@@ -998,7 +998,7 @@ async function autonomousPOS(m,s,body,chat,alias){
  const content=msgContent(m)||{};
  const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
  const tools={
-  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:pickup|delivery,name?:string,phone?:10 digits,address?:string,payment?:cash|transfer|mixed,observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
+  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
   confirm:'Use this tool when state.draft.awaitingConfirmation and state.customerConfirmed are both true. Commit the previously delivered review using original program rules. Args {}.',
   quote_delivery:'Use for a complete delivery draft with no quote. Args {}. With actual WhatsApp location use receive_location; otherwise request a location.',
@@ -1020,10 +1020,10 @@ async function autonomousPOS(m,s,body,chat,alias){
     if(!Array.isArray(args.items)||!args.items.length||args.items.length>PRODUCTS.length||args.items.some(x=>!x||!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(args.items.map(x=>x.i)).size!==args.items.length)return reject('Productos o cantidades inválidos');
     v.items=args.items.map(({i,q})=>({i,q}));
    }
-   if(args.delivery!==undefined){if(!['pickup','delivery'].includes(args.delivery)||profile()[args.delivery]===false)return reject('Tipo de entrega no disponible');v.delivery=args.delivery;}
+   if(args.delivery!==undefined){const value=typeof args.delivery==='string'?phrase(args.delivery):'';const type=({pickup:'pickup',recoger:'pickup',retiro:'pickup',para_recoger:'pickup','para recoger':'pickup',delivery:'delivery',domicilio:'delivery','a domicilio':'delivery',entrega:'delivery'})[value];if(!type||profile()[type]===false)return reject('Tipo de entrega no disponible. Usa pickup (recoger) o delivery (domicilio).');v.delivery=type;}
    for(const k of ['name','address','observations'])if(args[k]!==undefined){if(typeof args[k]!=='string'||!args[k].trim()||args[k].length>240)return reject('Dato inválido: '+k);v[k]=args[k].trim();}
    if(args.phone!==undefined){const phone=String(args.phone).replace(/[()\s+-]/g,'').replace(/^57(?=\d{10}$)/,'');if(!/^\d{10}$/.test(phone))return reject('Teléfono inválido');v.phone=phone;}
-   if(args.payment!==undefined){if(!['cash','transfer','mixed'].includes(args.payment))return reject('Pago inválido');v.payment=args.payment;}
+   if(args.payment!==undefined){const type=({cash:'cash',efectivo:'cash',transfer:'transfer',transferencia:'transfer',mixed:'mixed',mixto:'mixed',mixta:'mixed'})[typeof args.payment==='string'?phrase(args.payment):''];if(!type)return reject('Pago inválido. Usa cash, transfer o mixed.');v.payment=type;}
    for(const k of ['mixedHint','mixedCashHint'])if(args[k]!==undefined&&(!Number.isSafeInteger(args[k])||args[k]<=0||args[k]>99999999))return reject('Monto inválido');
    if(args.mixedHint!==undefined&&args.mixedCashHint!==undefined)return reject('Aclara el monto de uno de los dos medios');
    let o=draft();
@@ -1074,7 +1074,8 @@ async function autonomousPOS(m,s,body,chat,alias){
   }
   return reject('Herramienta no autorizada');
  };
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:session.history||[],state,tools,execute});
+ const offeredTools=draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:session.history||[],state,tools:offeredTools,execute});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
