@@ -656,8 +656,8 @@ function petLab(t,state,plan='CANCEL'){
  const provider={enabled:()=>true,agentTurn:async(_,raw)=>{
   calls++;
   if(state==='outage')return null;
-  const action=raw==='Hola'?'GREETING':raw==='Continuar'?'RESUME':plan;
-  return {action,message:action==='GREETING'?'Hola.':'{{RESULT}}'};
+  const action=raw==='Hola'?'GREETING':raw==='Continuar'?'RESUME':typeof plan==='function'?plan(raw):plan;
+  return {action,message:action==='GREETING'?'Hola.':action==='CLARIFY'?'Cuéntame un poco más.':'{{RESULT}}'};
  }};
  const make=()=>createPet({dir,now:()=>at,intelligence:provider,agentOnly:true,sendMessage:async(_,j,text)=>{
   const id='out-'+sent.length;sent.push({j,text,id});return {key:{id}};
@@ -737,4 +737,22 @@ test('PET group correction preserves schedule until target pet is selected',asyn
  assert.equal(after.date,before.date);assert.equal(after.hour,before.hour);
  assert.ok(after.pendingCorrection);
  lab.restart();assert.deepEqual(lab.read().drafts[lab.jid],after);
+});
+
+test('PET exact live conversation preserves Lucas, golden, species, count and tomorrow',async t=>{
+ for(const action of ['DATA','BOOK','CLARIFY']){
+  const lab=petLab(t,'appointment',raw=>raw.includes('agendar')?'BOOK':action);
+  await lab.send('Hola');
+  await lab.send('Quiero agendar una cita para mañana');
+  assert.equal(lab.read().drafts[lab.jid].stage,'count');
+  await lab.send('Quiero para un perro golden se llama Lucas');
+  lab.restart();
+  const draft=lab.read().drafts[lab.jid];
+  assert.equal(draft.count,1);assert.equal(draft.pet,'Lucas');
+  assert.equal(draft.breed,'golden');assert.equal(draft.species,'dog');
+  assert.equal(draft.plan.date,'2026-12-17');assert.equal(draft.stage,'intake');
+  assert.doesNotMatch(lab.sent.at(-1).text,/cuántas mascotas|1 al 6/i);
+  assert.equal(Object.keys(lab.read().appointments).length,2);
+  assert.equal(lab.calls(),3);
+ }
 });
