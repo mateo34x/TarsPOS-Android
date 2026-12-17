@@ -2,7 +2,7 @@ name: TARS POS autonomous LAB - ANDROID
 on:
   push:
     branches: [pos-autonomous-agent-lab]
-    paths: ['.github/workflows/autonomous-lab-android.yml']
+    paths: ['.github/workflows/autonomous-lab-android.yml', 'server/**', 'central/**', 'app/**', 'build.gradle', 'settings.gradle', 'gradle/**']
   workflow_dispatch:
 jobs:
   apk:

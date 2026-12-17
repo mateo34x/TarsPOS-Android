@@ -53,3 +53,20 @@ test('autonomous format error retries only once, HTTP limit never retries',async
   assert.equal(await ai2.autonomousTurn('pet',payload),null);assert.equal(limited,1);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
+
+
+test('exact trusted intent executes the same guarded tool without AI requests',async()=>{
+ let calls=0,writes=0;
+ const r=await runAgent({intelligence:{autonomousTurn:async()=>{calls++;throw Error('AI unavailable');}},kind:'pos',scope:'synthetic',message:'mi pago',history:[],state:()=>({}),tools:{status:'Read status'},directTool:'status',execute:async(t,args)=>{writes++;assert.equal(t,'status');assert.deepEqual(args,{});return {ok:true,terminal:true,verifiedText:'Transferencia verificada'};}});
+ assert.equal(calls,0);assert.equal(writes,1);assert.equal(r.text,'Transferencia verificada');
+});
+test('direct operation cannot bypass tool authorization or report rejected writes as successful',async()=>{
+ let writes=0;
+ const base={intelligence:{autonomousTurn:async()=>assert.fail('AI must not be called')},kind:'pet',scope:'synthetic',message:'confirmo',history:[],state:()=>({}),tools:{confirm:'Confirm'},execute:async()=>{writes++;return {ok:false,terminal:true,verifiedText:'Cita confirmada'};}};
+ const denied=await runAgent({...base,directTool:'admin'});assert.equal(writes,0);assert.match(denied.text,/No pude/);
+ const rejected=await runAgent({...base,directTool:'confirm'});assert.equal(writes,1);assert.doesNotMatch(rejected.text,/Cita confirmada/);
+});
+test('a terminal rejection never reuses an earlier verified success',async()=>{
+ const r=await run([{tool:'check',args:{}},{tool:'commit',args:{}}],{check:'Check',commit:'Commit'},async(t)=>t==='check'?{ok:true,verifiedText:'Anterior: aprobado'}:{ok:false,terminal:true,error:'Horario ocupado'});
+ assert.doesNotMatch(r.text,/Anterior: aprobado/);assert.match(r.text,/Horario ocupado/);
+});

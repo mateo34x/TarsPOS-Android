@@ -5,7 +5,8 @@ on:
     paths:
       - '.github/workflows/autonomous-upgrade-safety.yml'
       - 'server/installer/**'
-      - 'pet/**'
+      - 'server/commercial/autonomous-agent.js'
+      - 'server/qa/autonomous-contract-test.cjs'
 permissions:
   contents: read
 jobs:

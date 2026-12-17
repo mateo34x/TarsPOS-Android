@@ -2,8 +2,16 @@
 // Bounded tool loop. The model owns dialogue; tools own authorization and writes.
 // Only synthetic data is currently enabled by the caller's isolated laboratory.
 const MAX_STEPS=4;
-async function runAgent({intelligence,kind,scope,message,history,state,tools,execute}){
+async function runAgent({intelligence,kind,scope,message,history,state,tools,execute,directTool}){
  const results=[];
+ // Only the caller's exact, validated intent may bypass the model; the same tool guards still run.
+ if(directTool!==undefined){
+  if(!Object.hasOwn(tools,directTool)||directTool==='reply')return {text:'No pude completar la consulta en este momento. Intenta nuevamente.',results};
+  let result;
+  try{result=await execute(directTool,{});}catch(e){result={ok:false,error:'No se pudo ejecutar la operación'};}
+  results.push({tool:directTool,...result});
+  return {text:result.ok===true&&result.terminal&&result.verifiedText?result.verifiedText:'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
+ }
  let verified=null,unresolved=false;
  const attempted=new Set();
  const keyOf=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(keyOf).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+keyOf(v[k])).join(',')+'}'):JSON.stringify(v);
@@ -24,12 +32,12 @@ async function runAgent({intelligence,kind,scope,message,history,state,tools,exe
   attempted.add(key);
   let result;
   try{result=await execute(plan.tool,plan.args);}catch(e){result={ok:false,error:String(e.message).slice(0,240)};}
-  if(result.ok===false&&!Array.isArray(result.missing))unresolved=true;
+  if(result.ok===false&&!Array.isArray(result.missing)){unresolved=true;verified=null;}
   else if(result.ok===true)unresolved=false;
   results.push({tool:plan.tool,...result});
-  if(result.verifiedText)verified=result.verifiedText;
+  if(result.ok===true&&result.verifiedText)verified=result.verifiedText;
   // Do not allow another write or a fabricated success after a terminal operation.
-  if(result.terminal)return {text:verified||result.error||'No fue posible realizar la operación.',results};
+  if(result.terminal)return {text:result.ok===true?(result.verifiedText||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};
  }
  return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }

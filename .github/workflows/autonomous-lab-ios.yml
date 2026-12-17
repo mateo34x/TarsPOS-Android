@@ -2,7 +2,7 @@ name: TARS POS autonomous LAB - IOS
 on:
   push:
     branches: [pos-autonomous-agent-lab]
-    paths: ['.github/workflows/autonomous-lab-ios.yml']
+    paths: ['.github/workflows/autonomous-lab-ios.yml', 'server/**', 'central/**', 'ios/**']
   workflow_dispatch:
 permissions:
   contents: read

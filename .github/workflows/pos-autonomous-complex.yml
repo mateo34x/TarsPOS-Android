@@ -2,7 +2,7 @@ name: TARS POS - Autonomous complex scenarios
 on:
   push:
     branches: [pos-autonomous-agent-lab]
-    paths: ['.github/workflows/pos-autonomous-complex.yml']
+    paths: ['.github/workflows/pos-autonomous-complex.yml', 'server/commercial/autonomous-agent.js', 'server/commercial/commercial.js', 'server/commercial/intelligence.js', 'server/qa/autonomous-pos-complex.cjs']
 permissions:
   contents: read
 concurrency:
