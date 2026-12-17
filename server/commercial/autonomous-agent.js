@@ -58,7 +58,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   else unresolved=false;
   results.push({...result,tool:plan.tool});
   // Do not allow another write or a fabricated success after a terminal operation.
-  if(result.terminal){observe(result.ok===true&&verified?'verified':'failed');return {text:result.ok===true?(verified||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(result.error||'')),results};}
+  if(result.terminal){observe(result.ok===true&&verified?'verified':'failed');return {text:result.ok===true?(verified||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(typeof result.error==='string'&&result.error.length<=240?result.error:'')),results};}
  }
  observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
