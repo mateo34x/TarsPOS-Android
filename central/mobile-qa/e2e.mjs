@@ -2,6 +2,7 @@ import {Miniflare} from 'miniflare';
 import assert from 'node:assert/strict';
 import WS,{createWebSocketStream} from 'ws';
 import tls from 'node:tls';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import {once} from 'node:events';
@@ -15,7 +16,17 @@ const dir=repo+'/central/cloudflare',certDir=root+'/mobile-tls';
 const admin='a'.repeat(64),key=fs.readFileSync(root+'/.setup-iphone-key','utf8');
 fs.mkdirSync(keyDir);
 const mf=new Miniflare({modules:true,modulesRoot:dir,scriptPath:dir+'/worker.mjs',compatibilityDate:'2026-07-01',host:'127.0.0.1',https:true,httpsCertPath:home+'/edge.crt',httpsKeyPath:home+'/edge.key',bindings:{TARS_MOBILE_ENABLED:'true',TARS_CENTRAL_ADMIN_KEY:admin},durableObjects:{CENTRAL:{className:'CentralStore',useSQLite:true}}});
-let stop;
+let stop,offline=false;
+const sockets=new Set();
+const proxy=net.createServer(client=>{
+ if(offline){client.destroy();return;}
+ const upstream=net.connect(Number(edge.port),'127.0.0.1');
+ sockets.add(client);
+ const end=()=>{client.destroy();upstream.destroy();sockets.delete(client);};
+ for(const s of [client,upstream]){s.on('error',end);s.on('close',end);}
+ client.pipe(upstream).pipe(client);
+});
+let edge;
 try{
  const origin=(await mf.ready).origin;
  const post=async(route,body)=>{
@@ -24,12 +35,15 @@ try{
  };
  const enrollment=await post('businesses',{name:'Prueba',product});
  const cfg=await post(pet?'enroll/pet':'enroll',{code:enrollment.code});
- fs.writeFileSync(keyDir+'/config.json',JSON.stringify({...cfg,origin}));
+ edge=new URL(origin);
+ proxy.listen(0,'127.0.0.1');await once(proxy,'listening');
+ const config=JSON.stringify({...cfg,origin:'https://127.0.0.1:'+proxy.address().port});
+ fs.writeFileSync(keyDir+'/config.json',config);
  stop=agent.start(root,home);
  const url=origin.replace('https:','wss:')+'/v1/mobile/'+cfg.id+'/client';
  async function request(auth){
   let ws;
-  for(let i=0;i<20;i++){
+  for(let i=0;i<55;i++){
    ws=new WS(url,{headers:{Authorization:'Bearer '+agent.token(key,cfg.id)}});
    try{await once(ws,'open');break;}catch(e){if(i===19)throw e;await sleep(200);}
   }
@@ -42,7 +56,14 @@ try{
  }
  assert.match(await request('0'.repeat(64)),/^HTTP\/1.1 401/);
  for(let i=0;i<2;i++){
+  if(i===1){
+   await sleep(500);assert.ok(sockets.size>0);
+   offline=true;for(const socket of sockets)socket.destroy();
+   await sleep(2000);offline=false;
+  }
   const res=await request(key);assert.match(res,/^HTTP\/1.1 200/);assert.match(res,pet?/"owners"/:/"catalogRevision"/);
  }
- console.log(product,'WSS + TLS + runtime: 401, 200, 200');
-}finally{stop?.();await mf.dispose();}
+ assert.equal(fs.readFileSync(keyDir+'/config.json','utf8'),config);
+ assert.equal(fs.readFileSync(root+'/.setup-iphone-key','utf8'),key);
+ console.log(product,'WSS + TLS + runtime: 401, 200, outage, auto-reconnect 200');
+}finally{stop?.();for(const socket of sockets)socket.destroy();proxy.close();await mf.dispose();}

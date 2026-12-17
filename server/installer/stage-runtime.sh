@@ -40,7 +40,26 @@ verify_snapshot() {
   cd "$backup"
   tar -tf "$archive" >/dev/null || exit 1
   tar -df "$archive" -C "$root" || exit 1
+  local f
+  local -a candidates=(.tars-intelligence/config.json) private=()
+  case "$archive" in
+   pos.tar) candidates+=(.tars-central-agent/config.json .tars-private/cert.pem .tars-private/key.pem .tars-tunnel/token) ;;
+   pet.tar) candidates+=(.tars-pet-central-agent/config.json) ;;
+   *) exit 1 ;;
+  esac
+  for f in "${candidates[@]}";do
+   [[ ! -L "$HOME/${f%/*}" && ! -L "$HOME/$f" ]] || exit 1
+   [[ -e "$HOME/$f" ]] || continue
+   [[ -f "$HOME/$f" ]] || exit 1
+   private+=("$f")
+  done
   set -- "$archive"
+  if (( ${#private[@]} ));then
+   tar -C "$HOME" -cf private.tar -- "${private[@]}" || exit 1
+   chmod 600 private.tar || exit 1
+   tar -df private.tar -C "$HOME" || exit 1
+   set -- "$@" private.tar
+  fi
   if [[ -f "$stage/driver.new" ]]; then
    cp -p "$driver" printer_dynamic.previous
    set -- "$@" printer_dynamic.previous
