@@ -1,0 +1,36 @@
+name: TARS - Live AI Lab
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tars-live-ai-lab
+  cancel-in-progress: false
+jobs:
+  conversations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - product: pet
+            ref: pet-live-ai-lab
+          - product: pos
+            ref: pos-live-ai-lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix server
+      - run: node --check server/qa/live-ai-lab.cjs
+      - name: Real AI conversation (synthetic data only)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node server/qa/live-ai-lab.cjs ${{ matrix.product }}
