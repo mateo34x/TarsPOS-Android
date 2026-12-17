@@ -72,7 +72,7 @@ MOCK_BOOT
    ;;
  esac
  if [[ "$scenario" == success ]];then
-  for module in autonomous-turn-metrics sqlite-preflight;do
+  for module in autonomous-turn-metrics sqlite-preflight inbound-ledger;do
    cmp "$repo/server/commercial/$module.js" "$root/$module.js"
   done
   node - "$root" <<'NODE'
@@ -85,7 +85,7 @@ assert.equal(checkStorage(root+'/runtime.cjs').ok,false);
 assert.deepEqual(fs.readdirSync(root),before);
 NODE
  else
-  [[ ! -e "$root/autonomous-turn-metrics.js" && ! -e "$root/sqlite-preflight.js" ]]
+  [[ ! -e "$root/autonomous-turn-metrics.js" && ! -e "$root/sqlite-preflight.js" && ! -e "$root/inbound-ledger.js" ]]
  fi
  sha256sum -c "$HOME/before.sha"
  backup=( "$HOME"/tars-respaldos/pre-r5.* )

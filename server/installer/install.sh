@@ -46,7 +46,7 @@ case "$cmd" in
   phone='' # Contacto comercial opcional: se configura en la aplicación.
   stage="$(mktemp -d "$HOME/.tars-setup.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
-  for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer intelligence autonomous-agent autonomous-turn-metrics sqlite-preflight; do cp "$repo/server/commercial/$n.js" "$stage/"; done
+  for n in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer intelligence autonomous-agent autonomous-turn-metrics sqlite-preflight inbound-ledger; do cp "$repo/server/commercial/$n.js" "$stage/"; done
   cp "$here/"{config.cjs,runtime.cjs,control.cjs,recover-control.sh} "$stage/"
   cp "$here/"{central-enroll.sh,supervisor-ready.sh} "$stage/"
   cp "$repo/central/agent.mjs" "$stage/pos-central-agent.mjs"
