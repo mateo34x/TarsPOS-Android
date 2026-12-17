@@ -1,0 +1,26 @@
+name: TARS PET - Live AI safety and stress scenarios
+on:
+  push:
+    branches: [pet-live-ai-lab]
+    paths: ['.github/workflows/pet-live-ai-safety.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tars-pet-live-ai-safety
+  cancel-in-progress: false
+jobs:
+  live-pet-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate recurring clients and adversarial conversations
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node server/qa/live-ai-safety-lab.cjs pet
