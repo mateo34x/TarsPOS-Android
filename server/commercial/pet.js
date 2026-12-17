@@ -686,7 +686,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    review_booking:'Validate all members, date and hour; return missing fields or create a review proposal. Args {}.',
    review_cancel:'Propose cancellation of owned appointments: {ids:[internal appointment IDs]}. No cancellation yet.',
    review_rebook:'Propose move of owned confirmed appointment: {id,date,hour}. Original reservation remains.',
-   confirm:'Commit the previous reviewed proposal only after explicit customer consent. Args {}.',
+   confirm:'When state.pending.offered and state.customerConfirmed are true, commit the previous reviewed proposal. Args {}. Do not repeat the review or change the draft on explicit confirmation.',
    discard_draft:'Discard only unconfirmed draft, after explicit request. Args {}.',
    handoff:'Request human attention. Args {}.',
    reply:'Respond naturally without tool call: {text}. Never invent prices, slots, confirmations or history.'
@@ -699,7 +699,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    return {today:today(now()),timezone:ZONE,profile:businessProfile()?.name||'TARS Pet',catalog:db.settings.services,prices:db.priceCatalog,info:db.botInfo,media:mediaKind(media),
     owner:own?{name:own.name,phone:own.phone}:null,pets:own?Object.values(db.pets).filter(p=>p.ownerUid===own.uid).map(({uid,name,breed,species,sex,size})=>({uid,name,breed,species,sex,size})):[],
     appointments:owned().slice(-30).map(a=>({id:a.id,code:appointmentCode(a),pet:a.pet,service:a.service,status:a.status,date:a.date,hour:clock(a.start),price:a.price})),
-    draft:d?structuredClone(d):null,pending:session().pending||null};
+    draft:d?structuredClone(d):null,pending:session().pending?{kind:session().pending.kind,offered:!!session().pending.offerId}:null,customerConfirmed:bookingConsent(body)};
   };
   const reject=error=>({ok:false,error});
   const persistDraft=d=>write(()=>{db.drafts[jid]=d;const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
@@ -753,7 +753,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const b=await downloadPhoto(m,sock,1000000);if(!Buffer.isBuffer(b)||b.length<4||b.length>1000000||b[0]!==255||b[1]!==216||b.at(-2)!==255||b.at(-1)!==217)return reject('Foto inválida');
     const member=d.members[args.index],digest=crypto.createHash('sha256').update(b).digest('hex');
     if(member.photoDigest!==digest){member.photo=crypto.randomUUID()+'.jpg';member.photoDigest=digest;fs.writeFileSync(path.join(photos,member.photo),b,{flag:'wx',mode:0o600});}
-    d.updated=now();persistDraft(d);return {ok:true,index:args.index,photoStored:true};
+    d.updated=now();persistDraft(d);return {ok:true,index:args.index,photoStored:true,...(!text.trim()?{terminal:true,verifiedText:'¡Gracias! Guardé la foto de '+member.pet+'.'}:{})};
    }
    if(tool==='review_booking'){
     const d=structuredClone(db.drafts[jid]);if(!d)return reject('No existe solicitud');
