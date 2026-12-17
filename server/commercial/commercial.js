@@ -996,7 +996,10 @@ async function autonomousPOS(m,s,body,chat,alias){
  const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
  const draft=()=>draftStore.get(db.active[chat]);
  const content=msgContent(m)||{};
- const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
+ const ownedOrders=()=>draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&['confirmed','cancelled'].includes(o.stage)).sort((a,b)=>(b.confirmedAt||b.createdAt)-(a.confirmedAt||a.createdAt));
+ const paymentLabel=o=>hasTransfer(o)?(o.verified?'Transferencia verificada':o.proof?'Comprobante recibido; pendiente de verificación':'Comprobante pendiente'):(o.cashCollectedAt?'Efectivo recibido':'Efectivo pendiente de recibir');
+ const customerOrder=o=>({id:o.id,stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),...pendingSplit(o,total(o)),items:o.items.map(i=>({i:i.i,name:PRODUCTS[i.i].name,q:i.q})),delivery:o.delivery});
+ const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?{...projectOrder(draft()),reviewReady:draft().reviewReady===true,awaitingConfirmation:draft().stage==='accept_total'&&draft().reviewReady===true}:null,media:mediaKind(content),customerConfirmed:yes(phrase(body))&&!/[?¿]/.test(body),missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(customerOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null});
  const tools={
   update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and state.customerConfirmed, use confirm, not review_order.',
@@ -1006,6 +1009,8 @@ async function autonomousPOS(m,s,body,chat,alias){
   set_mixed_amount:'Enter transfer portion after customer confirms order and original state is mixed_amount. Args {amount:integer}.',
   receive_proof:'When state.media is image/document and draft.stage is proof, call this with {}. Never verify bank payment yourself.',
   set_cash_amount:'For draft.stage cash, record cash offered by customer {amount:integer}, then review total again.',
+  order_status:'Read authoritative current order and payment status. Args {id?:string}. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
+  send_menu:'Send the configured business menu using the original menu function. Args {}.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
   reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
  };
@@ -1081,14 +1086,23 @@ async function autonomousPOS(m,s,body,chat,alias){
    const o=draft();if(!o||o.stage!=='cash'||!Number.isSafeInteger(args.amount)||args.amount<total(o)||args.amount>99999999)return reject('Monto en efectivo inválido');
    o.cash=args.amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
   }
+  if(tool==='order_status'){
+   const rows=ownedOrders(),o=args.id?rows.find(x=>x.id===String(args.id)):rows[0];
+   if(!o){const d=draft();return {ok:true,terminal:true,verifiedText:d?'Tu solicitud todavía no es un pedido confirmado. '+paymentLabel(d)+'.':'No encuentro un pedido registrado para tu cuenta.'};}
+   const labels={pending:'Pendiente',preparing:'En preparación',dispatched:'En reparto',delivered:'Entregado',cancelled:'Cancelado'};
+   const p=customerOrder(o),payment=p.paymentStatus+(o.payment==='mixed'?' · Transferencia '+cop(p.transferAmount)+' · Efectivo '+cop(p.cashAmount):'');
+   return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' · '+(o.stage==='cancelled'?'Cancelado':labels[p.fulfillment]||'Estado: '+p.status)+'\n'+payment+'\nTotal: '+cop(p.total)};
+  }
+  if(tool==='send_menu'){await draftFlow.sendMenu(s,chat);sentByTool=true;return {ok:true,terminal:true,verifiedText:'Menú enviado.'};}
   if(tool==='discard_draft'){
    const o=draft();if(!o||!cancelIntent(phrase(body))||!closeDraft(o,'customer'))return reject('No se puede cerrar sin solicitud expresa o con pago en curso');
    return {ok:true,terminal:true,verifiedText:'Solicitud cerrada. Los pedidos registrados se mantienen.'};
   }
   return reject('Herramienta no autorizada');
  };
- const offeredTools=draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:session.history||[],state,tools:offeredTools,execute});
+ const statusQuery=statusIntent(phrase(body))||/^(?:mi transferencia|mi pago|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa])$/.test(phrase(body));
+ const offeredTools=statusQuery?{order_status:tools.order_status}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
