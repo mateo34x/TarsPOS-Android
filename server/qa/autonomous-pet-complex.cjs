@@ -54,6 +54,16 @@ async function main(){
   assert.ok(created.every(a=>read().appointments[a.id].status==='review'));
   await send('Sí, confirmo');assert.ok(created.every(a=>read().appointments[a.id].status==='cancelled'));
   assert.equal(read().appointments['PET-CCCCCCCC'].status,'confirmed');
+ }else if(mode==='quote'){
+  const id='PET-EEEEEEEE';
+  const db=read();db.appointments[id]=row(id,jid,'Lucas','2026-12-18','13:00','quoted',{ownerUid:'CLI-TEST',petUid:'PET-LUCAS',price:50000,expiresAt:now+86400000});
+  fs.writeFileSync(file,JSON.stringify(db),{mode:0o600});bot=make();
+  await send('Quiero aceptar la cotización de 50000 del baño de Lucas');
+  assert.equal(pending()?.kind,'quote');assert.equal(read().appointments[id].status,'quoted');
+  await send('Sí, confirmo');
+  assert.equal(read().appointments[id].status,'confirmed');
+  await send('Mis citas');assert.match(replies.at(-1),/Confirmada/);assert.match(replies.at(-1),/Lucas/);
+  assert.equal(read().appointments['PET-CCCCCCCC'].status,'confirmed');
  }else if(mode==='rebook'){
   const original=read().appointments['PET-DDDDDDDD'].start;
   await send('Quiero reagendar la cita de Lucas del viernes para mañana a las 11 de la mañana');
