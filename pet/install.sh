@@ -108,12 +108,8 @@ echo 'Android: 127.0.0.1 (TARS Pet usa puerto 8866). Clave individual privada:'
 cat "$root/.setup-android-key";printf '\n'
 echo '4/5 · Configuración de conexión'
 read -r -p '¿Configurar iPhone por Wi-Fi local con TLS? [s/N] ' lan
-if [[ "$lan" == s || "$lan" == S ]];then
- while true;do
-  read -r -p 'IPv4 Wi-Fi actual del Android servidor: ' ip
-  if node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip";then break;fi
-  echo 'IPv4 incompleta o inválida. Introduce los cuatro números (ej. 192.168.1.20).'
- done
+source "$here/../server/installer/connection.sh"
+if [[ "$lan" == s || "$lan" == S ]] && ip="$(tars_lan_address)";then
  mkdir -p -m 700 "$root/tls"
  if [[ ! -e "$root/tls/cert.pem" && ! -e "$root/tls/key.pem" ]];then
   openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$ip" -addext "subjectAltName=IP:$ip" -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth" -keyout "$root/tls/key.pem" -out "$root/tls/cert.pem"

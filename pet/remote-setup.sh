@@ -14,8 +14,8 @@ exec 8>"$root/.remote.lock";flock -n 8
 source "$here/../server/installer/supervisor-ready.sh"
 command -v cloudflared >/dev/null || { echo 'Instala cloudflared desde Termux antes de continuar.';exit 1; }
 [[ -L "$SVDIR/tars-pet-tls" && "$(readlink "$SVDIR/tars-pet-tls")" == "$state/tars-pet-tls" ]] || exit 1
-read -r -p 'IPv4 Wi-Fi reservada del servidor Pet: ' ip
-node -e 'const h=process.argv[1],v=h.split(".").map(Number);if(!require("net").isIPv4(h)||!(v[0]===10||(v[0]===172&&v[1]>=16&&v[1]<=31)||(v[0]===192&&v[1]===168)))process.exit(1)' "$ip"
+source "$here/../server/installer/connection.sh"
+ip="$(tars_lan_address)" || { echo 'Acceso por IP omitido. PET local se conserva.';exit 2; }
 openssl x509 -in "$root/tls/cert.pem" -noout -checkip "$ip" | grep -F 'does match certificate'
 openssl x509 -in "$root/tls/cert.pem" -noout -checkend 86400
 node "$here/verify-tls.cjs" "$root" "$ip"

@@ -2,6 +2,7 @@
 # Upgrade only the PET runtime. Never touch POS, agent, tunnel, TLS, or credentials.
 set -euo pipefail
 umask 077
+export npm_config_cache="${npm_config_cache:-$HOME/.npm}"
 here="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$here/.." && pwd -P)"
 root="$HOME/.tars-pet"
@@ -28,11 +29,13 @@ const fs=require('fs'),root=process.argv[2],key=fs.readFileSync(root+'/.setup-an
 (async()=>{
  for(const mode of ['real','test']){const file=root+'/data-pet/'+mode+'/agenda.json';if(fs.existsSync(file)){const d=JSON.parse(fs.readFileSync(file));if(d.version!==1||!d.appointments||!d.settings||!d.outbox)throw Error('Agenda incompatible');if(Object.values(d.appointments).some(a=>a.printStatus==='sending'))throw Error('Impresión en curso; comprueba papel');}}
  if(require(root+'/access').identify(root,'Bearer '+key)?.role!=='admin')throw Error('Clave local inválida');
- const response=await fetch('http://127.0.0.1:8866/api/server-control?mode=test',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(8000)});
+ const response=await fetch('http://127.0.0.1:8866/api/server-control?mode=test',{headers:{Authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('Supervisor no confirmado');const d=await response.json();if(d.job?.state==='running')throw Error('Hay una operación en curso');
 })().catch(e=>{console.error(e.message);process.exitCode=1});
 JS
 stage="$(mktemp -d "$HOME/.tars-pet-upgrade.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+source "$repo/server/installer/stage-runtime.sh"
 mkdir "$stage/new" "$stage/old"
 driver="$HOME/TarsPet/printer_dynamic"
 driver_changed=0
@@ -42,28 +45,37 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for file in pet.js pet-management.js app-api.js usb-printer.js intelligence.js pet-booking.js pet-intake.js autonomous-agent.js autonomous-turn-metrics.js sqlite-preflight.js inbound-ledger.js;do cp "$repo/server/commercial/$file" "$stage/new/";done
-cp "$repo/server/installer/"{runtime.cjs,control.cjs} "$stage/new/"
+cp "$repo/server/commercial/"*.js "$stage/new/"
+cp "$repo/server/installer/"{runtime.cjs,control.cjs,config.cjs} "$stage/new/"
+for f in "$stage/new/"*.js "$stage/new/"*.cjs;do node --check "$f";done
+for f in "$here/"{central-setup.sh,upgrade-agent.sh,upgrade-central.sh};do bash -n "$f";done
+for f in "$here/"{central-agent.mjs,central-check.mjs};do node --check "$f";done
+prepare_runtime
 for f in "$stage/new/"*;do
- node --check "$f"
  name="${f##*/}"
- [[ ! -L "$root/$name" ]] || exit 1
+ [[ ! -L "$root/$name" && ( ! -e "$root/$name" || -f "$root/$name" ) ]] || exit 1
  if [[ -f "$root/$name" ]];then cp -p "$root/$name" "$stage/old/"
- elif [[ ( "$name" == pet-management.js || "$name" == intelligence.js || "$name" == pet-booking.js || "$name" == pet-intake.js || "$name" == autonomous-agent.js || "$name" == autonomous-turn-metrics.js || "$name" == sqlite-preflight.js || "$name" == inbound-ledger.js ) && ! -e "$root/$name" ]];then touch "$stage/added-$name"
- else exit 1;fi
+ else touch "$stage/added-$name";fi
 done
 was_runtime=0;was_control=0;changed=0;maintenance=0;done_ok=0
-sv status "$runtime" | grep -q '^run:' && was_runtime=1 || true
-sv status "$control" | grep -q '^run:' && was_control=1 || true
+case "$(sv status "$runtime")" in
+ run:*) was_runtime=1 ;;
+ down:*) ;;
+ *) echo 'Estado PET desconocido. Revisa el supervisor antes de actualizar.' >&2;exit 1 ;;
+esac
+[[ "$(sv status "$control")" == run:* ]] || { echo 'Supervisor PET no disponible' >&2;exit 1; }
+was_control=1
 finish(){
  code=$?;trap - EXIT;set +e
+ rollback_failed(){ echo "Recuperación incompleta. Conserva $stage y $backup" >&2;exit 1; }
  if [[ "$maintenance" == 1 && "$done_ok" == 0 ]];then
-  if [[ "${driver_changed:-0}" == 1 ]];then install -m 700 "$stage/driver.old" "$driver.restore" && mv -T "$driver.restore" "$driver";fi
+  if [[ "${driver_changed:-0}" == 1 ]];then install -m 700 "$stage/driver.old" "$stage/driver.restore" && mv -T "$stage/driver.restore" "$driver" || rollback_failed;fi
   echo 'Actualización no confirmada. Restaurando código anterior, sin borrar datos.' >&2
   if [[ "$changed" == 1 ]];then
    sv -w 30 stop "$control";sv -w 30 stop "$runtime"
-   for f in "$stage/old/"*;do install -m 600 "$f" "$root/${f##*/}.restore" && mv -T "$root/${f##*/}.restore" "$root/${f##*/}";done
-   for added in "$stage"/added-*;do [[ ! -f "$added" ]] || rm -f "$root/${added##*/added-}";done
+   for f in "$stage/old/"*;do install -m 600 "$f" "$stage/code.restore" && mv -T "$stage/code.restore" "$root/${f##*/}" || rollback_failed;done
+   restore_dependencies || { echo "Error recuperando dependencias. Conserva $stage y $backup" >&2; exit 1; }
+   for added in "$stage"/added-*;do [[ ! -f "$added" ]] || rm -f "$root/${added##*/added-}" || rollback_failed;done
   fi
   [[ "$was_runtime" == 1 ]] && sv -w 20 start "$runtime"
   [[ "$was_control" == 1 ]] && sv -w 20 start "$control"
@@ -73,27 +85,28 @@ finish(){
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 maintenance=1
 sv -w 30 stop "$control";sv -w 30 stop "$runtime"
 mkdir -p -m 700 "$HOME/tars-pet-respaldos"
 backup="$(mktemp -d "$HOME/tars-pet-respaldos/pre-runtime.XXXXXX")"
 flock -n "$root/.lock" tar --exclude=node_modules --exclude=.lock --exclude=.access-lock -C "$root" -cf "$backup/pet.tar" .
-(cd "$backup";sha256sum pet.tar > SHA256SUMS;sha256sum -c SHA256SUMS)
+verify_snapshot pet.tar
 if [[ -f "$stage/driver.new" ]];then
- cp -p "$driver" "$backup/printer_dynamic.previous"
  cp -p "$driver" "$stage/driver.old"
- install -m 700 "$stage/driver.new" "$driver.new";mv -T "$driver.new" "$driver";driver_changed=1
+ install -m 700 "$stage/driver.new" "$stage/driver.install";mv -T "$stage/driver.install" "$driver";driver_changed=1
 fi
 echo "Respaldo privado verificado: $backup"
 changed=1
-for f in "$stage/new/"*;do install -m 600 "$f" "$root/${f##*/}.new";mv -T "$root/${f##*/}.new" "$root/${f##*/}";done
+activate_dependencies
+for f in "$stage/new/"*;do install -m 600 "$f" "$stage/code.new";mv -T "$stage/code.new" "$root/${f##*/}";done
 node "$root/runtime.cjs" --check
 if [[ "$was_runtime" == 1 ]];then sv -w 20 start "$runtime";fi
 if [[ "$was_control" == 1 ]];then sv -w 20 start "$control";fi
 if [[ "$was_runtime" == 1 && "$was_control" == 1 ]];then
  node - "$root" <<'JS'
 const fs=require('fs'),key=fs.readFileSync(process.argv[2]+'/.setup-android-key','utf8');
-(async()=>{for(let i=0;i<30;i++){try{const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"management"}',signal:AbortSignal.timeout(2000)});if(r.ok&&Array.isArray((await r.json()).owners))return;}catch{}await new Promise(r=>setTimeout(r,1000));}throw Error('Agenda no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1});
+(async()=>{for(let i=0;i<30;i++){try{const r=await fetch('http://127.0.0.1:8866/api/pet-agenda?mode=test',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:'{"action":"management"}',redirect:'error',signal:AbortSignal.timeout(2000)});if(r.ok&&Array.isArray((await r.json()).owners))return;}catch{}await new Promise(r=>setTimeout(r,1000));}throw Error('Agenda no confirmada');})().catch(e=>{console.error(e.message);process.exitCode=1});
 JS
 fi
 done_ok=1

@@ -42,6 +42,9 @@ for scenario in success check-failure;do
  printf '{"version":1,"appointments":{},"settings":{},"outbox":{}}' > "$root/data-pet/test/agenda.json"
  printf '{"registered":true,"fixture":true}' > "$root/baileys_auth_info/creds.json"
  printf '{"fixture":"central"}' > "$root/central-config.json"
+ mkdir -p "$root/node_modules"
+ touch "$root/node_modules/previous"
+ printf 'old lock' > "$root/package-lock.json"
  sha256sum "$root/data-pet/"{real,test}/agenda.json "$root/baileys_auth_info/creds.json" "$root/.setup-android-key" "$root/central-config.json" > "$HOME/before.sha"
  if [[ "$scenario" == success ]];then
   bash "$repo/pet/upgrade-runtime.sh" --locked-upgrade
@@ -70,6 +73,13 @@ assert.deepEqual(fs.readdirSync(root),before);
 NODE
  else
   [[ ! -e "$root/autonomous-turn-metrics.js" && ! -e "$root/sqlite-preflight.js" && ! -e "$root/inbound-ledger.js" ]]
+ fi
+ if [[ "$scenario" == success ]];then
+  [[ -f "$root/node_modules/pino/package.json" && ! -e "$root/node_modules/previous" ]]
+  cmp "$root/package-lock.json" "$repo/server/installer/runtime-deps/package-lock.json"
+ else
+  [[ -f "$root/node_modules/previous" ]]
+  grep -q 'old lock' "$root/package-lock.json"
  fi
  sha256sum -c "$HOME/before.sha"
  backup=( "$HOME"/tars-pet-respaldos/pre-runtime.* )
