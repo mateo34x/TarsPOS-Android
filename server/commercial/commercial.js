@@ -204,7 +204,7 @@ const {preparePrinter,startUsbMonitor,printer}=require('./usb-printer');
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,agentOnly=false,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,agentOnly=false,autonomousLab=false,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 if(DYNAMIC){if(!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');catalog.validate(db.catalog);PRODUCTS.splice(0,PRODUCTS.length,...db.catalog.slots);}
 const business=DYNAMIC?openBusiness(dir,()=>db.deliveryMode==='auto'?'auto':'manual'):null;
 const profile=()=>business?.profile()??{name:BUSINESS,address:ADDRESS,whatsapp:process.env.POS_PUBLIC_PHONE||'',pickup:true,delivery:true};
@@ -987,6 +987,72 @@ async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)ret
 function stagePrompt(o){if(!o)return menu();if(draftStore.isDraft(o))return draftFlow.prompt(o);switch(o.stage){case 'items':return menu();case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'mixed_amount':return '¿Cuánto transferirás?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu();}}
 const closedDefault=()=> 'Gracias por comunicarte con '+profile().name+'. En este momento estamos fuera de servicio.';
 function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||closedDefault()};}
+
+// Synthetic-only autonomous entry point. Existing draft and payment functions remain authoritative.
+async function autonomousPOS(m,s,body,chat,alias){
+ const {runAgent}=require('./autonomous-agent');
+ const unavailable=()=>s.sendMessage(chat,{text:UNAVAILABLE});
+ if(!/^1000000000[1-9]@lid$/.test(chat)||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
+ const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
+ const draft=()=>draftStore.get(db.active[chat]);
+ const state=()=>({business:profile().name,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:draft()?projectOrder(draft()):null,missing:draft()?draftFlow.missing(draft()):[],orders:draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&o.stage==='confirmed').slice(-15).map(projectOrder)});
+ const tools={
+  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:pickup|delivery,name?:string,phone?:10 digits,address?:string,payment?:cash|transfer|mixed,observations?:string,mixedHint?:integer,mixedCashHint?:integer}. items is the whole desired cart, with exact catalog IDs. Omit unknown fields, never invent.',
+  review_order:'Review the current complete cart and verified total. Args {}. No order is committed.',
+  confirm:'Confirm a previously delivered order review only with express consent. Args {}.',
+  discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
+  reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
+ };
+ let sentByTool=false;
+ const reject=error=>({ok:false,error});
+ const execute=async(tool,args)=>{
+  if(tool==='update_draft'){
+   const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
+   if(!Object.keys(args).length||Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos inválidos');
+   const v={};
+   if(args.items!==undefined){
+    if(!Array.isArray(args.items)||!args.items.length||args.items.length>PRODUCTS.length||args.items.some(x=>!x||!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(args.items.map(x=>x.i)).size!==args.items.length)return reject('Productos o cantidades inválidos');
+    v.items=args.items.map(({i,q})=>({i,q}));
+   }
+   if(args.delivery!==undefined){if(!['pickup','delivery'].includes(args.delivery)||profile()[args.delivery]===false)return reject('Tipo de entrega no disponible');v.delivery=args.delivery;}
+   for(const k of ['name','address','observations'])if(args[k]!==undefined){if(typeof args[k]!=='string'||!args[k].trim()||args[k].length>240)return reject('Dato inválido: '+k);v[k]=args[k].trim();}
+   if(args.phone!==undefined){const phone=String(args.phone).replace(/[()\s+-]/g,'').replace(/^57(?=\d{10}$)/,'');if(!/^\d{10}$/.test(phone))return reject('Teléfono inválido');v.phone=phone;}
+   if(args.payment!==undefined){if(!['cash','transfer','mixed'].includes(args.payment))return reject('Pago inválido');v.payment=args.payment;}
+   for(const k of ['mixedHint','mixedCashHint'])if(args[k]!==undefined&&(!Number.isSafeInteger(args[k])||args[k]<=0||args[k]>99999999))return reject('Monto inválido');
+   if(args.mixedHint!==undefined&&args.mixedCashHint!==undefined)return reject('Aclara el monto de uno de los dos medios');
+   let o=draft();
+   if(o&&!cancellableDraft(o))return reject('La solicitud ya no permite edición directa');
+   if(!o)o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
+   if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint:args.mixedHint,mixedCashHint:args.mixedCashHint}))return reject('Cambio no permitido');
+   o.stage='collect_details';o.stateRevision=(o.stateRevision||0)+1;trackDraft(o);save();
+   return {ok:true,draft:projectOrder(o),missing:draftFlow.missing(o)};
+  }
+  if(tool==='review_order'){
+   const o=draft();if(!o||!o.delivery||draftFlow.missing(o).length)return reject('Faltan datos del pedido');
+   if(o.delivery==='delivery'&&!o.deliveryPricingMode)return reject('Se requiere cotización de domicilio; esta herramienta aún no está integrada al laboratorio autónomo');
+   if(o.items.some(x=>!activeProduct(x.i)))return reject('Producto no disponible');
+   await draftFlow.offer(s,o);sentByTool=true;
+   return {ok:true,terminal:true,verifiedText:o.reviewSummary};
+  }
+  if(tool==='confirm'){
+   const o=draft();
+   if(!o||o.stage!=='accept_total'||!yes(phrase(body))||/[?¿]/.test(body)||!o.reviewReady||!currentConfirmation(m,o.offerAt,o.offerMessageId))return reject('Confirmación explícita de la revisión vigente requerida');
+   await draftFlow.confirmReviewed(s,o,m);sentByTool=true;
+   return {ok:true,terminal:true,verifiedText:'Revisión procesada por la función de confirmación original.'};
+  }
+  if(tool==='discard_draft'){
+   const o=draft();if(!o||!cancelIntent(phrase(body))||!closeDraft(o,'customer'))return reject('No se puede cerrar sin solicitud expresa o con pago en curso');
+   return {ok:true,terminal:true,verifiedText:'Solicitud cerrada. Los pedidos registrados se mantienen.'};
+  }
+  return reject('Herramienta no autorizada');
+ };
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:String(body).slice(0,1500),history:session.history||[],state,tools,execute});
+ if(!sentByTool)await s.sendMessage(chat,{text:result.text});
+ session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
+ console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
+ return true;
+}
+
 let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remoteJid;if(!chat)return false;if(chat.endsWith('@g.us'))return groupHandle(m,s,body);if(!(/@(?:s\.whatsapp\.net|lid)$/.test(chat)))return false;let own=!!m.key.fromMe;let selfIds=[s.user?.id,s.user?.lid].map(jidNorm).filter(Boolean);let self=[chat,m.key.remoteJidAlt].map(jidNorm).some(j=>selfIds.includes(j));const alias=inboundAlias(m.key,chat);
 const matches=own?[]:draftStore.all().filter(o=>sameCustomer(o,chat,alias));
 const drafts=matches.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
@@ -996,7 +1062,7 @@ if(!own&&drafts.length>1&&!drafts.every(o=>o.id===active?.id)){
 }
 const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sameCustomer(draftStore.get(humanChats()[k].order),chat,null):matches.some(o=>o.id===humanChats()[k].order));
 let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
-let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;let turnPlan=null,agentPlan=null;
+let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&!admin&&autonomousLab){if(humanKey)return humanIncoming(m,s,humanKey,body);return autonomousPOS(m,s,body,chat,alias);}if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;let turnPlan=null,agentPlan=null;
 const router=createTurnRouter(intelligence,'pos',{scope:active?.chat||chat,stage:active?.stage||'idle',media:mediaKind(msgContent(m)||{}),test:own||admin||!!active?.test});
 async function askAI(control=false){if(agentPlan)return null;turnPlan=await router.ask(body,{control});if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
 try{
