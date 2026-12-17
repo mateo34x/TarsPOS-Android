@@ -20,3 +20,5 @@ test('paid order and unrelated order cannot be cancelled by agent',async t=>{
  const f=fixture(t,{payment:'transfer',verified:true});await f.send('Quiero cancelar el pedido 0002');assert.equal(f.read().orders['0002'].stage,'confirmed');
  await f.send('Quiero cancelar mi pedido');assert.equal(f.read().orders['0001'].stage,'confirmed');assert.ok(f.read().humanChats[f.jid]);assert.equal(f.read().autonomousSessions[f.jid].cancelProposal,undefined);assert.equal(f.prints(),0);
 });
+
+test('human handoff remains authoritative in autonomous laboratory',async t=>{const f=fixture(t,{payment:'transfer',verified:true});await f.send('Quiero cancelar mi pedido');assert.ok(f.read().humanChats[f.jid]);await f.send('Necesito hablar con el encargado');assert.equal(f.read().orders['0001'].stage,'confirmed');assert.ok(f.read().humanChats[f.jid]);assert.equal(f.prints(),0);});
