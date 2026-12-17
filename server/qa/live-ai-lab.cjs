@@ -1,0 +1,56 @@
+'use strict';
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
+const {createIntelligence}=require('../commercial/intelligence');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'tars-live-ai-'));
+const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
+const kind=process.argv[2];
+const calls=[];let requests=0;
+async function main(){
+ assert.match(account||'',/^[a-f0-9]{32}$/i,'Account ID missing or invalid');
+ assert.ok(token&&/^[A-Za-z0-9_-]{20,200}$/.test(token),'Token missing or invalid');
+ const configDir=path.join(root,'home','.tars-intelligence');
+ fs.mkdirSync(configDir,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(configDir,'config.json'),JSON.stringify({account,token,enabled:true,verified:true,freePlanConfirmed:true}),{mode:0o600});
+ const intelligence=createIntelligence({home:path.join(root,'home'),fetcher:async(url,options)=>{
+  assert.equal(new URL(url).hostname,'api.cloudflare.com');
+  if(++requests>24)throw Error('Lab request budget exceeded');
+  return fetch(url,options);
+ }});
+ const original=intelligence.agentTurn;
+ intelligence.agentTurn=async(...args)=>{
+  const plan=await original(...args);
+  calls.push(plan?.action||'NO_VALID_PLAN');
+  console.log(JSON.stringify({turn:calls.length,stage:args[2]?.stage,action:plan?.action||'NO_VALID_PLAN'}));
+  return plan;
+ };
+ const dbdir=path.join(root,'business');
+ fs.mkdirSync(dbdir,{mode:0o700});
+ const jid='10000000001@lid';
+ let seq=0, messages=[];
+ const socket={user:{id:'10000000003@s.whatsapp.net'},async sendMessage(j,content){if(j===jid&&content.text){messages.push(content.text);console.log(JSON.stringify({bot:content.text}));}return {key:{id:'out-'+ ++seq}};}};
+ const {createPet,instant,defaults}=require('../commercial/pet');
+ const now=instant('2026-12-16','08:00');
+ let bot;const make=()=>createPet({dir:dbdir,now:()=>now,intelligence,agentOnly:true,downloadPhoto:async()=>Buffer.from([255,216,255,217]),sendMessage:async(_,j,text)=>socket.sendMessage(j,{text})});
+ bot=make();bot.admin({action:'settings',settings:{...defaults,enabled:true}});
+ const read=()=>JSON.parse(fs.readFileSync(path.join(dbdir,'agenda.json'),'utf8'));
+ const send=async(body,image=false)=>{console.log(JSON.stringify({customer:body||'[foto ficticia]'}));await bot.handle({key:{remoteJid:jid,id:'in-'+ ++seq},message:image?{imageMessage:{}}:{conversation:body},messageTimestamp:Math.floor(now/1000)},socket,body);};
+ await send('Buenas noches');await send('Quiero agendar una cita para mañana');await send('Quiero para un perro golden se llama Lucas');
+ let d=read().drafts[jid];assert.ok(d,'Missing draft');assert.equal(d.count,1);assert.equal(d.pet,'Lucas');assert.equal(d.breed.toLowerCase(),'golden');assert.equal(d.species,'dog');assert.equal(d.plan.date,'2026-12-17');assert.doesNotMatch(messages.at(-1)||'',/cuántas mascotas|1 al 6/i);
+ bot=make();
+ await send('Mi nombre es Ana Prueba, teléfono: 3000000001');
+ await send('Es macho grande, quiero solo baño');
+ d=read().drafts[jid];assert.equal(d.owner,'Ana Prueba');assert.equal(d.phone,'3000000001');assert.equal(d.sex,'M');assert.equal(d.size,'Grande');assert.equal(d.service.name,'Baño');
+ assert.equal(Object.keys(read().appointments).length,0,'Premature booking');
+ if(d.stage==='photo')await send('',true);
+ d=read().drafts[jid];if(d.stage==='observations')await send('Sin observaciones');
+ d=read().drafts[jid];if(d.stage==='date')await send('Mañana');
+ d=read().drafts[jid];if(d.stage==='hour')await send('10:00');
+ d=read().drafts[jid];assert.equal(d.stage,'confirm','Booking should be ready for review');
+ assert.equal(Object.keys(read().appointments).length,0);
+ await send('Sí, confirmo');
+ assert.equal(Object.keys(read().appointments).length,1,'Exactly one booking after consent');
+ const metrics=intelligence.status(kind).metrics;
+ assert.ok(requests>0,'No live provider calls');assert.equal(metrics.failed,0);
+ console.log(JSON.stringify({result:'PASS',kind,requests,actions:calls,metrics}));
+}
+main().catch(e=>{console.error('LIVE LAB FAILED:',String(e.message).split(token||'__missing__').join('[REDACTED]'));process.exitCode=1;}).finally(()=>fs.rmSync(root,{recursive:true,force:true}));
