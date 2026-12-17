@@ -116,7 +116,12 @@ async function connect(){
  assert.equal(inspect(path.join(root,'data-pos','orders.json')).primary.valid,true,'Base inválida');
  lib=await import('@whiskeysockets/baileys');
  assert.equal(typeof lib.default,'function');
- if(check){assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
+ if(check){
+  require('./intelligence').createIntelligence();
+  const storage=require('./sqlite-preflight').checkStorage(root);
+  if(storage.ok)console.log('SQLite OK · WAL, reapertura y control de duplicados verificados.');
+  else console.warn('SQLite no verificado. El registro autónomo sigue desactivado.');
+  assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){
   if(hasLinkedAuth())throw Error('Sesión ya vinculada; no se reemplaza.');
   // Refuse corrupted or partially unreadable existing credentials instead of overwriting.
