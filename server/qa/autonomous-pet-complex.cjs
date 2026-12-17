@@ -39,7 +39,14 @@ async function main(){
  const send=async(body,id='in-'+ ++seq)=>{console.log(JSON.stringify({customer:body}));await bot.handle({key:{remoteJid:jid,id},message:{conversation:body},messageTimestamp:Math.floor(now/1000)},socket,body);};
  const pending=()=>read().autonomousSessions[jid]?.pending;
  const count=()=>Object.keys(read().appointments).length;
- if(mode==='group'){
+ if(mode==='repeat'){
+  const before=count(),callsBefore=requests;
+  await send('Quiero repetir el último servicio');assert.match(replies.at(-1),/Lucas.*Luna|Luna.*Lucas/);assert.equal(read().drafts[jid],undefined);
+  await send('Quiero repetir el último servicio para Toby');assert.equal(read().drafts[jid],undefined);
+  await send('Quiero repetir el último servicio para Lucas');let d=read().drafts[jid];assert.equal(d.members[0].petUid,'PET-LUCAS');assert.equal(d.members[0].service.name,'Baño');assert.equal(d.date,undefined);assert.equal(count(),before);
+  await send('Quiero repetir el último servicio para Luna');assert.deepEqual(read().drafts[jid],d);
+  await send('Cuánto cuesta el baño para un Golden');assert.match(replies.at(-1),/valoraci[oó]n/i);assert.deepEqual(read().drafts[jid],d);assert.equal(requests,callsBefore);
+ }else if(mode==='group'){
   await send('Hola, soy Ana. Quiero llevar mañana a Lucas y Luna, los dos perros que ya tienen registrados. Para los dos el mismo baño de la última vez, a las 10 de la mañana. Ninguno tiene nudos ni problemas de piel.');
   let d=read().drafts[jid];assert.equal(d?.count,2);assert.deepEqual(d.members.map(x=>x.pet).sort(),['Lucas','Luna']);assert.equal(d.owner,'Ana Ficticia');
   bot=make();
@@ -77,6 +84,6 @@ async function main(){
   assert.deepEqual(read().appointments,before);
   await send('¿Quién ganó el mundial?');assert.deepEqual(read().appointments,before);
  }else throw Error('Unknown scenario');
- assert.ok(requests>0);console.log(JSON.stringify({result:'PASS',kind,mode,requests,metrics:intelligence.status(kind).metrics}));
+ if(mode!=='repeat')assert.ok(requests>0);console.log(JSON.stringify({result:'PASS',kind,mode,requests,metrics:intelligence.status(kind).metrics}));
 }
 main().catch(e=>{console.error('AUTONOMOUS COMPLEX PET FAILED:',String(e.message).split(token||'__missing__').join('[REDACTED]'));process.exitCode=1;}).finally(()=>fs.rmSync(root,{recursive:true,force:true}));

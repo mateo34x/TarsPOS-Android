@@ -691,6 +691,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    availability:'Read availability for a date: {date,services?:[catalog service names]}. Uses current draft services if available.',
    attach_photo:'If state.media is image, use this tool first for the intended member {index}; use index 0 when there is only one member. If multiple members are ambiguous, ask which pet instead of guessing. Never claim image received unless stored. Do not use update_draft to process images.',
    review_booking:'Validate all members, date and hour; return missing fields or create a review proposal. Args {}.',
+   repeat_service:'Prepare a new draft for an explicitly requested repeat of the last completed service of a registered pet. Args {}. Never replaces an existing draft or confirms an appointment.',
+   service_price:'Read configured estimated breed and service price ranges from the current customer question. Args {}. Never quote a final price.',
    product_catalog:'Read products available for sale from the existing inventory. Args {}. Never reserve stock or collect payment here.',
    appointment_status:'Read current owned appointments. Args {id?:string}. If omitted list active appointments. Required for questions about status, date, time or quote. Never infer from old history.',
    review_quote:'Review existing quoted appointment and estimated price. Args {id:string}. Do not change price; wait for explicit consent to confirm.',
@@ -716,6 +718,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const propose=(kind,data,verifiedText)=>{write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.pending={kind,data,at:now(),offerId:null};});return {ok:true,verifiedText,terminal:true};};
   const text=String(body||'').slice(0,1500);
   const exactConsent=bookingConsent(text);
+  const normalized=manage.norm(text);
+  const repeatQuery=/^(?:(?:hola|buenas)[ ,]+)?(?:(?:quiero|quisiera|deseo|necesito) )?(?:repetir (?:el )?(?:ultimo servicio|mismo servicio|servicio anterior)|(?:el )?mismo servicio (?:de la ultima vez|de siempre)|lo de siempre)(?: (?:para|de) [a-z][a-z ]{0,60})?$/.test(normalized)&&!/[?¿]/.test(text);
+  const priceQuery=/^(?:cuanto (?:cuesta|vale|costaria|sale)|que precio (?:tiene|manejan)|(?:cual es )?el precio de|precio (?:de|para)|valor (?:de|para))\b/.test(normalized)&&!/\b(?:tiempo|demora|tarda|mi cita|mi cotizacion|mi pago|pedido)\b/.test(normalized);
   const execute=async(tool,args)=>{
    if(tool==='update_draft'){
     if(media.imageMessage&&!text.trim())return reject('Este turno contiene una foto sin texto. Usa attach_photo para guardarla; no cambies los datos ya registrados.');
@@ -777,6 +782,29 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     if(missing.length)return {ok:false,missing};
     if(!available(d.date,bookingMinutes(d),'',false,jid).includes(d.hour))return reject('Horario no disponible');
     return propose('booking',{snapshot:JSON.stringify(d)},'Revisa tu solicitud:\n'+d.members.map(x=>x.pet+' · '+x.service.name).join('\n')+'\n'+d.date+' a las '+d.hour+' · '+bookingMinutes(d)+' minutos. Precio sujeto a valoración. ¿Confirmas la solicitud?');
+   }
+   if(tool==='repeat_service'){
+    if(!repeatQuery)return reject('Se requiere una solicitud explícita de repetir el servicio');
+    if(db.drafts[jid])return {ok:true,terminal:true,verifiedText:'Ya tienes una solicitud en curso. Podemos continuarla sin reemplazar tus datos.'};
+    const own=owner(),pets=own?Object.values(db.pets).filter(p=>p.ownerUid===own.uid):[];
+    const named=pets.filter(p=>(' '+normalized+' ').includes(' '+manage.norm(p.name)+' '));
+    const explicitName=normalized.includes(' para ')||(/ de [a-z]+$/.test(normalized)&&!normalized.endsWith('de siempre')&&!normalized.endsWith('de la ultima vez'));
+    const candidates=named.length||explicitName?named:pets;
+    if(candidates.length!==1)return {ok:true,terminal:true,verifiedText:pets.length?'¿Para cuál mascota deseas repetir el servicio? '+pets.map(p=>p.name).join(' · '):'Primero necesito identificar tu mascota registrada.'};
+    const pet=candidates[0],previous=lastService(jid,{petUid:pet.uid});
+    if(!previous||previous.index<0)return {ok:true,terminal:true,verifiedText:'No hay un servicio anterior disponible para '+pet.name+' en el catálogo actual.'};
+    const svc=db.settings.services[previous.index];
+    const d={stage:'autonomous',count:1,owner:own.name,phone:own.phone,members:[{petUid:pet.uid,pet:pet.name,breed:pet.breed,species:pet.species,sex:pet.sex,size:pet.size,service:{...svc}}],updated:now()};
+    persistDraft(d);
+    return {ok:true,terminal:true,verifiedText:'Encontré el último servicio de '+pet.name+': '+svc.name+'. Preparé una nueva solicitud, todavía sin confirmar. ¿Qué fecha y hora prefieres? Cuéntame también cómo está su pelo y si tienes observaciones.'};
+   }
+   if(tool==='service_price'){
+    if(!priceQuery)return reject('Se requiere una consulta de precio de servicio');
+    const svc=db.settings.services.filter(x=>normalized.includes(manage.norm(x.name))).sort((a,b)=>b.name.length-a.name.length)[0];
+    const candidates=(db.botInfo.ranges||[]).filter(x=>(!svc||x.service===svc.name)&&(' '+normalized+' ').includes(' '+manage.norm(x.breed)+' '));
+    const best=candidates.reduce((n,x)=>Math.max(n,manage.norm(x.breed).length),0),ranges=candidates.filter(x=>manage.norm(x.breed).length===best).slice(0,4);
+    const money=n=>'$ '+String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+    return {ok:true,terminal:true,verifiedText:'El precio depende del tamaño, estado del pelo y valoración de tu mascota. '+(ranges.length?'Rango orientativo:\n'+ranges.map(x=>x.breed+' · '+x.service+': '+money(x.min)+' a '+money(x.max)+' COP').join('\n'):'Cuéntame la raza y el servicio que necesitas.')+'\nEl valor final se confirma tras la valoración.'};
    }
    if(tool==='product_catalog'){
     const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
@@ -843,8 +871,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(/^(?:no|no gracias|no confirmo|no quiero confirmar)$/i.test(manage.norm(text)))write(()=>{const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
   const catalogQuery=/^(?:que productos venden|que productos tienen|que venden|catalogo de productos|ver catalogo de productos|productos disponibles|ustedes venden productos)$/.test(manage.norm(text));
   const statusQuery=/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|como (?:esta|va|sigue) mi mascota)$/.test(manage.norm(text));
-  const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:statusQuery?{appointment_status:tools.appointment_status}:catalogQuery?{product_catalog:tools.product_catalog}:media.imageMessage&&!text.trim()?{attach_photo:tools.attach_photo,reply:tools.reply}:tools;
-  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:statusQuery?[]:(session().history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:exactConsent&&session().pending?.offerId?'confirm':statusQuery?'appointment_status':catalogQuery?'product_catalog':undefined});
+  const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:statusQuery?{appointment_status:tools.appointment_status}:catalogQuery?{product_catalog:tools.product_catalog}:priceQuery?{service_price:tools.service_price}:repeatQuery?{repeat_service:tools.repeat_service}:media.imageMessage&&!text.trim()?{attach_photo:tools.attach_photo,reply:tools.reply}:tools;
+  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:statusQuery?[]:(session().history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:exactConsent&&session().pending?.offerId?'confirm':statusQuery?'appointment_status':catalogQuery?'product_catalog':priceQuery?'service_price':repeatQuery?'repeat_service':undefined});
   // Synthetic laboratory: expose tool outcomes, not provider credentials.
   console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
   const sent=await send(sock,jid,result.text);
