@@ -40,6 +40,16 @@ function extractIntake(raw,services,today){
  const corrected=affirmative.join(', ');
  for(const part of affirmative){
   const partNorm=norm(part),tokens=words(part);
+  // Explicit singular animal + breed + name in one conversational clause.
+  const profile=part.match(/^(?:(?:quiero|quisiera|necesito|deseo)(?: (?:agendar|reservar|solicitar))?(?: (?:una cita|un turno|un servicio))?\s+(?:para\s+)?|(?:es )?para\s+)?(?:un|una|mi|el|la)\s+(perr[oa]|perrit[oa]|gat[oa]|gatit[oa])(?:\s+(?:de raza\s+)?([\p{L}][\p{L} -]{0,49}?))?\s+(?:(?:y|que)\s+)?se llama\s+([\p{L}][\p{L} .’'-]{1,79})$/iu);
+  if(profile){
+   set('species',species[norm(profile[1])]);
+   if(profile[2])named('breed',profile[2]);
+   named('pet',profile[3]);
+   if(!result.count)result.count=1;
+   continue;
+  }
+
   const selected=part.match(/^(?:mejor |cambia(?:lo)? )?(?:es )?para ([\p{L}][\p{L} .’'-]{1,79})$/iu);
   if(selected&&!/\b(?:manana|hoy|pasado|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(norm(selected[1]))){
    named('pet',selected[1]);result.replacement=rejectedPets||!!patch.pet;continue;
