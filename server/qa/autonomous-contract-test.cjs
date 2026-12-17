@@ -107,3 +107,16 @@ test('missing fields and subsequent successes cannot reuse a previous verified r
 test('tool results cannot override the executed tool identity',async()=>{const r=await run([{tool:'check',args:{}}],{check:'Check'},async()=>({ok:true,terminal:true,verifiedText:'Listo',tool:'admin'}));assert.equal(r.results[0].tool,'check');});
 test('invalid save leaves both previously valid copies unchanged',t=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path');const {store,inspect}=require('../commercial/recovery-store');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tars-storage-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const file=path.join(dir,'orders.json'),s=store(file);s.save();const copies=[file,file+'.last-good'],before=copies.map(f=>fs.readFileSync(f));s.db.next=0;assert.throws(()=>s.save());assert.throws(()=>s.assertWritable());copies.forEach((f,i)=>assert.deepEqual(fs.readFileSync(f),before[i]));assert.equal(inspect(file).primary.valid,true);assert.equal(inspect(file).backup.valid,true);});
 test('promotion closes only its own active draft and preserves a newer draft',()=>{const {openDrafts}=require('../commercial/draft-store');for(const superseded of [false,true]){const db={next:1,orders:{},active:{}},d=openDrafts(db),first=d.begin('chat','alias','A'),oldId=first.id,newer=superseded?d.begin('chat','alias','B'):null;d.promote(first);assert.equal(d.get(oldId),undefined);assert.equal(db.active.chat,newer?.id);d.promote(first);assert.equal(db.next,2);}});
+
+
+test('POS payment evidence rejects invented, ambiguous or swapped amounts',()=>{
+ const {autonomousPaymentAmount:p}=require('../commercial/order-interpreter');
+ assert.equal(p('Voy a transferir 30000 pesos y el resto en efectivo','mixed_amount',63000),30000);
+ assert.equal(p('30.000','mixed_amount',63000),30000);
+ assert.equal(p('Transfiero 30 mil','mixed_amount',63000),30000);
+ assert.equal(p('Pago 30000 por transferencia','mixed_amount',63000),30000);
+ assert.equal(p('Pago con 70 mil','cash',63000),70000);
+ assert.equal(p('exacto','cash',63000),63000);
+ for(const raw of ['30000 o 40000','no transfiero 30000','¿30000?','30000 en efectivo','pago con 30000','63000','exacto','mi teléfono es 3000000001'])assert.equal(p(raw,'mixed_amount',63000),null,raw);
+ for(const raw of ['pago 70000 por transferencia','60000','70000 o 80000','no pago con 70000'])assert.equal(p(raw,'cash',63000),null,raw);
+});

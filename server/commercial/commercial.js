@@ -7,7 +7,7 @@ const readModel=require('./read-model');
 const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
-const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection}=require('./order-interpreter');
+const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection,autonomousPaymentAmount}=require('./order-interpreter');
 const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
@@ -1007,9 +1007,9 @@ async function autonomousPOS(m,s,body,chat,alias){
   confirm:'Use this tool when state.draft.awaitingConfirmation and state.customerConfirmed are both true. Commit the previously delivered review using original program rules. Args {}.',
   quote_delivery:'Use for a complete delivery draft with no quote. Args {}. With actual WhatsApp location use receive_location; otherwise request a location.',
   receive_location:'Process the location attached to this message or explicit sin ubicación request. Args {}. Uses original route quotation.',
-  set_mixed_amount:'Enter transfer portion after customer confirms order and original state is mixed_amount. Args {amount:integer}.',
+  set_mixed_amount:'Enter the explicit transfer portion after confirmation. Args {amount?:integer}; local evidence must match. If unclear ask the customer for a single amount.',
   receive_proof:'When state.media is image/document and draft.stage is proof, call this with {}. Never verify bank payment yourself.',
-  set_cash_amount:'For draft.stage cash, record cash offered by customer {amount:integer}, then review total again.',
+  set_cash_amount:'For draft.stage cash, record the exact cash offered by customer {amount?:integer}; local evidence must match, then review total again.',
   order_status:'Read authoritative current order and payment status. Args {id?:string}. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
   send_menu:'Send the configured business menu using the original menu function. Args {}.',
   handoff:'Request authorized staff help, including cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
@@ -1082,16 +1082,16 @@ async function autonomousPOS(m,s,body,chat,alias){
    return {ok:true,terminal:true,verifiedText:o.stage==='quote'?'El encargado está revisando la tarifa.':'Compártenos tu ubicación fija desde WhatsApp para cotizar el domicilio.'};
   }
   if(tool==='set_mixed_amount'){
-   const o=draft();if(!o||o.stage!=='mixed_amount'||!Number.isSafeInteger(args.amount)||args.amount<=0||args.amount>=total(o))return reject('Monto de transferencia inválido');
-   await draftFlow.setMixedAmount(s,o,String(args.amount));sentByTool=true;return {ok:true,terminal:true,verifiedText:'Monto registrado; comprobante pendiente.'};
+   const o=draft(),amount=o&&autonomousPaymentAmount(body,'mixed_amount',total(o));if(!o||o.stage!=='mixed_amount'||amount==null||(args.amount!==undefined&&args.amount!==amount))return reject('Indica explícitamente cuánto transferirás; no usaré un monto supuesto');
+   await draftFlow.setMixedAmount(s,o,String(amount));sentByTool=true;return {ok:true,terminal:true,verifiedText:'Monto registrado; comprobante pendiente.'};
   }
   if(tool==='receive_proof'){
    const o=draft();if(!o||o.stage!=='proof'||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf'))return reject('Se requiere comprobante real adjunto y pago pendiente');
    await draftFlow.acceptProof(s,o,content,m.key?.id,m);sentByTool=true;return {ok:true,terminal:true,verifiedText:'Comprobante recibido; verificación bancaria pendiente.'};
   }
   if(tool==='set_cash_amount'){
-   const o=draft();if(!o||o.stage!=='cash'||!Number.isSafeInteger(args.amount)||args.amount<total(o)||args.amount>99999999)return reject('Monto en efectivo inválido');
-   o.cash=args.amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
+   const o=draft(),amount=o&&autonomousPaymentAmount(body,'cash',total(o));if(!o||o.stage!=='cash'||amount==null||(args.amount!==undefined&&args.amount!==amount))return reject('Indica explícitamente con cuánto efectivo pagarás');
+   o.cash=amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
   }
   if(tool==='order_status'){
    const rows=ownedOrders(),o=args.id?rows.find(x=>x.id===String(args.id)):draft()?null:rows[0];
@@ -1126,8 +1126,9 @@ async function autonomousPOS(m,s,body,chat,alias){
   return reject('Herramienta no autorizada');
  };
  const statusQuery=statusIntent(phrase(body))||/^(?:mi transferencia|mi pago|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa])$/.test(phrase(body));
- const offeredTools=statusQuery?{order_status:tools.order_status}:humanIntent(phrase(body))||((cancelIntent(phrase(body))||changeOrderIntent(phrase(body))||locationChangeIntent(phrase(body)))&&(!draft()||!cancellableDraft(draft())))?{handoff:tools.handoff}:closed&&draft()?.stage!=='proof'?{handoff:tools.handoff,order_status:tools.order_status,reply:tools.reply}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:statusQuery?'order_status':Object.keys(offeredTools).length===1?['confirm','receive_location','receive_proof'].find(t=>Object.hasOwn(offeredTools,t)):undefined});
+ const amountStage=draft()?.stage,localAmount=['cash','mixed_amount'].includes(amountStage)&&autonomousPaymentAmount(body,amountStage,total(draft()))!==null;
+ const offeredTools=statusQuery?{order_status:tools.order_status}:humanIntent(phrase(body))||((cancelIntent(phrase(body))||changeOrderIntent(phrase(body))||locationChangeIntent(phrase(body)))&&(!draft()||!cancellableDraft(draft())))?{handoff:tools.handoff}:closed&&draft()?.stage!=='proof'?{handoff:tools.handoff,order_status:tools.order_status,reply:tools.reply}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:localAmount?(amountStage==='cash'?{set_cash_amount:tools.set_cash_amount}:{set_mixed_amount:tools.set_mixed_amount}):tools;
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:statusQuery?'order_status':Object.keys(offeredTools).length===1?['confirm','receive_location','receive_proof','set_cash_amount','set_mixed_amount'].find(t=>Object.hasOwn(offeredTools,t)):undefined});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));

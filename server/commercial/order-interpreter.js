@@ -274,6 +274,25 @@ function cashAmount(text,total) {
   return /^(?:\d{1,8}|\d{1,3}(?:[., ]\d{3}){1,2})$/.test(digits)?Number(digits.replace(/[., ]/g,'')):null;
 }
 
+// A money-changing tool must be backed by one explicit, unambiguous customer amount.
+function autonomousPaymentAmount(raw,stage,total){
+ if(typeof raw!=='string'||raw.length>160||/[?¿\n\r]/.test(raw)||!['cash','mixed_amount'].includes(stage))return null;
+ const n=normalize(raw).trim().replace(/[!¡]+$/g,'').trim();
+ if(/\b(?:no|quizas|tal vez|o|entre|aproximadamente|menos|mas o menos)\b/.test(n))return null;
+ let v=cashAmount(n,total);
+ if(stage==='mixed_amount'){
+  if(/^(?:exacto|justo|lo justo|valor exacto)$/.test(n))return null;
+  const m=n.match(/^(?:(?:voy a )?transferir|transfiero|transferire|(?:voy a )?pagar|pago|pagare)\s+(.+?)(?:\s+(?:por|en|con) (?:transferencia|nequi|daviplata|bancolombia))?(?:\s+y (?:el|lo) (?:resto|restante|que falta) en efectivo)?$/);
+  if(m){const transferVerb=/^(?:(?:voy a )?transferir|transfiero|transferire)\b/.test(n);const namedTransfer=/\b(?:por|en|con) (?:transferencia|nequi|daviplata|bancolombia)\b/.test(n);if(!transferVerb&&!namedTransfer)return null;v=cashAmount(m[1],total);}
+  else if(/\b(?:efectivo|pago con|pagare con|voy a pagar con|te pago con|tengo|con)\b/.test(n))return null;
+  return Number.isSafeInteger(v)&&v>0&&v<total?v:null;
+ }
+ if(/\b(?:transferencia|nequi|daviplata|bancolombia|transferir|transfiero)\b/.test(n))return null;
+ const m=n.match(/^(?:(?:voy a )?pagar|pago|pagare|tengo)\s+(?:con\s+)?(.+?)\s+en efectivo$/);
+ if(m)v=cashAmount(m[1],total);
+ return Number.isSafeInteger(v)&&v>=total&&v<=99999999?v:null;
+}
+
 function cancelsEdit(text) {
   return /^(?:nada|ninguno|ninguna|no quiero cambiar nada|dejalo asi|mejor no|ya no quiero modificar|cancelar cambio|continuar con mi pedido|esta bien como esta)(?: (?:por favor|gracias))?$/.test(intentPhrase(text));
 }
@@ -314,4 +333,4 @@ function orderProjection(input,catalog){
  if(q!==null||!pairs.length||pairs.length>6)return null;
  return {text:out.join(' '),pairs};
 }
-module.exports={orderProjection,mixedHint,cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,intentPhrase,conversationalIntent};
+module.exports={orderProjection,mixedHint,cancelsEdit,productParser,analyzeOrder,normalize,deliveryType,cashAmount,autonomousPaymentAmount,intentPhrase,conversationalIntent};
