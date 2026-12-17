@@ -128,6 +128,20 @@ function management(db,write,now,today,shift,publicRow,body,proofs,newAppointmen
   const ids=Object.keys(qty).sort();if(!a&&!ids.length)throw Error('Agrega productos a la venta');
   const c=amount(body.cash),t=amount(body.transfer);if(t>0&&body.transferConfirmed!==true)throw Error('Confirma la recepción de la transferencia');
   const key=a?a.id:'PRODUCT-'+body.requestId,old=cash.sales[key];
+  // A WhatsApp purchase is an unpaid staff request. Only the existing authorized
+  // cashier may settle it; the request ID is the stable sale idempotency key.
+  const linked=body.purchaseChat!==undefined||(!a&&String(body.requestId).startsWith('PETBUY-'));
+  let purchase=null;
+  if(linked){
+   if(a||typeof body.purchaseChat!=='string'||!/^[0-9]{5,24}@(s\.whatsapp\.net|lid)$/.test(body.purchaseChat)||!/^PETBUY-[a-f0-9-]{36}$/.test(body.requestId))throw Error('Solicitud de compra inválida');
+   if(old){if(old.purchaseId!==body.requestId||old.purchaseChat!==body.purchaseChat)throw Error('La venta pertenece a otra solicitud');}
+   else{
+    purchase=db.inbox?.[body.purchaseChat]?.productPurchase;
+    if(!purchase||purchase.id!==body.requestId||purchase.status!=='staff_review')throw Error('Solicitud de compra no disponible');
+    if(ids.length!==1||ids[0]!==purchase.productId||qty[ids[0]]!==purchase.quantity||input[0].price!==purchase.price)throw Error('El carrito no coincide con la solicitud confirmada');
+    const p=db.products[purchase.productId];if(!p||p.price!==purchase.price||!p.active||p.stock<purchase.quantity)throw Error('Precio o inventario cambió; solicita una nueva cotización');
+   }
+  }else if(old?.purchaseId)throw Error('Identifica la solicitud original');
   const delivery=body.deliver===true;if(delivery&&!a)throw Error('Selecciona una mascota');
   const finalDigest=delivery?finalPhoto(body.deliveryPhoto):null;
   let bytes=null,proofDigest=null;
@@ -144,9 +158,9 @@ function management(db,write,now,today,shift,publicRow,body,proofs,newAppointmen
   if(ids.length&&body.shiftId!==cash.current)throw Error('El turno de caja cambió. Revisa la venta.');
   const items=ids.map(id=>{const p=db.products[id],q=qty[id],row=input.find(x=>x.id===id);if(!p||!p.active||p.stock<q)throw Error('Producto no disponible o stock insuficiente');if(row.price!==p.price)throw Error('El precio cambió. Actualiza el carrito.');return {id,name:p.name,price:p.price,quantity:q,total:p.price*q};});
   const total=amount((a?.price??0)+items.reduce((n,x)=>n+x.total,0));if(c+t!==total)throw Error('Efectivo y transferencia deben sumar el total');
-  const sale={id:'VENTA-'+crypto.randomUUID(),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items,proofDigest};
+  const sale={id:'VENTA-'+crypto.randomUUID(),...(purchase?{purchaseId:purchase.id,purchaseChat:body.purchaseChat}:{}),appointmentId:a?.id??null,shiftId:cash.current,at:now(),total,cash:c,transfer:t,method:c&&t?'mixed':t?'transfer':'cash',owner:a?.owner??'',pet:a?.pet??'',service:a?.service??'Productos',serviceTotal:a?.price??0,items,proofDigest};
   if(bytes)storePrivatePhoto(proofs,proofDigest,bytes);
-  write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;if(delivery)deliver(a,finalDigest);});return {message:delivery?'Cobro y entrega registrados':'Venta registrada',sale};
+  write(()=>{for(const item of items){const p=db.products[item.id];p.stock-=item.quantity;p.revision++;p.updated=now();}cash.sales[key]=sale;if(purchase){purchase.status='paid';purchase.saleId=sale.id;purchase.paidAt=now();const inbox=db.inbox[body.purchaseChat];if(inbox?.productPurchase?.id===purchase.id){inbox.needsAttention=false;inbox.attentionReason='Compra cobrada en caja';}}if(delivery)deliver(a,finalDigest);});return {message:delivery?'Cobro y entrega registrados':'Venta registrada',sale};
  }
  case 'closeCash':{
   const sh=cash.shifts[cash.current];if(!sh||sh.id!==body.shiftId)throw Error('La caja cambió o ya está cerrada');

@@ -716,7 +716,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   };
   const reject=error=>({ok:false,error});
   const persistDraft=d=>write(()=>{db.drafts[jid]=d;const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
-  const propose=(kind,data,verifiedText)=>{write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.pending={kind,data,at:now(),offerId:null};});return {ok:true,verifiedText,terminal:true,proposalKind:kind};};
+  const propose=(kind,data,verifiedText)=>{const proposalId=crypto.randomUUID();write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.pending={kind,data,at:now(),offerId:null,proposalId};});return {ok:true,verifiedText,terminal:true,proposalKind:kind,proposalId};};
   const text=String(body||'').slice(0,1500);
   const exactConsent=bookingConsent(text);
   const normalized=manage.norm(text);
@@ -730,6 +730,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const execute=async(tool,args)=>{
    if(tool==='review_product_purchase'){
     if(!purchaseQuery)return reject('Indica qué producto deseas comprar y la cantidad');
+    if(db.inbox[jid]?.productPurchase?.status==='staff_review')return {ok:true,terminal:true,verifiedText:'Ya tienes una compra pendiente de cobro. El encargado puede ayudarte antes de crear otra.'};
     if(session().pending?.offerId&&now()-session().pending.at<=10*MIN)return {ok:true,terminal:true,verifiedText:'Tienes una propuesta pendiente. Confírmala o recházala antes de solicitar otra.'};
     const quantity=Number(purchaseMatch[1]),name=purchaseMatch[2].trim();
     const rows=purchaseRows().filter(p=>manage.norm(p.name)===name);
@@ -858,7 +859,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
       return {ok:false,terminal:true,error:'El precio o inventario cambió. Consulta el catálogo y solicita una nueva cotización.'};
      }
      const c=db.inbox[jid];if(!c)return reject('Conversación no disponible');
-     const request={id:'PETBUY-'+crypto.randomUUID(),...x,at:now(),status:'staff_review'};
+     if(c.productPurchase?.status==='staff_review')return reject('Ya tienes una compra pendiente de cobro');
+     const request={id:'PETBUY-'+(pending.proposalId||crypto.randomUUID()),...x,at:now(),status:'staff_review'};
      write(()=>{c.productPurchase=request;c.manual=true;c.needsAttention=true;c.attentionReason='Compra solicitada: '+x.quantity+' x '+x.name+' · '+purchaseMoney(x.total);delete db.autonomousSessions[jid].pending;});
      return {ok:true,terminal:true,verifiedText:'Solicitud enviada al encargado: '+x.quantity+' x '+x.name+' · '+purchaseMoney(x.total)+'. Aún no se ha reservado inventario ni registrado un pago.'};
     }
@@ -903,7 +905,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   // Synthetic laboratory: expose tool outcomes, not provider credentials.
   console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
   const sent=await send(sock,jid,result.text);
-  write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.history=[...(s.history||[]),{role:'user',text:text||'[imagen]'}, {role:'assistant',text:result.text}].slice(-24);if(s.pending&&!s.pending.offerId&&result.results.some(r=>r.ok&&r.verifiedText&&r.terminal&&r.proposalKind===s.pending.kind))s.pending.offerId=sent?.key?.id||null;});
+  write(()=>{const s=db.autonomousSessions[jid]??={history:[]};s.history=[...(s.history||[]),{role:'user',text:text||'[imagen]'}, {role:'assistant',text:result.text}].slice(-24);if(s.pending&&!s.pending.offerId&&result.results.some(r=>r.ok&&r.verifiedText&&r.terminal&&r.proposalKind===s.pending.kind&&r.proposalId===s.pending.proposalId))s.pending.offerId=sent?.key?.id||null;});
   return true;
  }
 
