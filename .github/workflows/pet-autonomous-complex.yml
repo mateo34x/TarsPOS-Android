@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify tool authorization and failure safety
+        run: node --test server/qa/autonomous-contract-test.cjs
       - name: Check JavaScript syntax
         run: |
           node --check server/commercial/pet.js
