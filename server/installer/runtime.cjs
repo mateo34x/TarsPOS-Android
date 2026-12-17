@@ -13,6 +13,8 @@ const {createPOS,startUsbMonitor}=require('./commercial');
 const {start}=require('./app-api');
 const {inspect}=require('./recovery-store');
 let lib,sock,server,timer,heartbeat,currentStore,stopping=false,online=false,attempt=0,queue=Promise.resolve(),saved=Promise.resolve(),generation=0;
+const {inbound}=require('./inbound-ledger');
+let ledger;
 const sent=new Set(),seen=new Set();
 const remember=(set,id)=>{if(!id)return;set.add(id);if(set.size>2000)set.delete(set.values().next().value);};
 const logger=pino({level:'warn',hooks:{logMethod(args){health.error(args[0]?.err?.message||args[0]?.error?.message||(typeof args[0]==='string'?args[0]:'')||'');}}});
@@ -104,12 +106,21 @@ async function connect(){
     if(age<120)health.incoming();
     const id=m.key.id?m.key.remoteJid+'|'+m.key.id:null;
     if((m.key.fromMe&&sent.has(m.key.id))||(id&&seen.has(id)))continue;
-    remember(seen,id);
-    const body=m.message.conversation||m.message.extendedTextMessage?.text||'';
-    if(pet){await pet.real.handle(m,current,body);continue;}
-    if(await commercial.handle(m,current,body,()=>m.key.fromMe&&sent.has(m.key.id)))continue;
-    const self=[current.user?.id,current.user?.lid].filter(Boolean).map(x=>x.replace(/:\d+@/,'@'));
-    if(m.key.fromMe&&self.includes(m.key.remoteJid.replace(/:\d+@/,'@'))&&['!ping','!estado'].includes(body.trim().toLowerCase()))await current.sendMessage(m.key.remoteJid,{text:'TARS POS · '+(body.trim().toLowerCase()==='!ping'?'Pong':health.snapshot().state)});
+    const handle=async()=>{
+     remember(seen,id);
+     const body=m.message.conversation||m.message.extendedTextMessage?.text||'';
+     if(pet){await pet.real.handle(m,current,body);return;}
+     if(await commercial.handle(m,current,body,()=>m.key.fromMe&&sent.has(m.key.id)))return;
+     const self=[current.user?.id,current.user?.lid].filter(Boolean).map(x=>x.replace(/:\d+@/,'@'));
+     if(m.key.fromMe&&self.includes(m.key.remoteJid.replace(/:\d+@/,'@'))&&['!ping','!estado'].includes(body.trim().toLowerCase()))await current.sendMessage(m.key.remoteJid,{text:'TARS POS · '+(body.trim().toLowerCase()==='!ping'?'Pong':health.snapshot().state)});
+    };
+    try{
+     if(!id){console.warn('Mensaje sin identificador. Revisar en WhatsApp.');continue;}
+     if(ledger){
+      const result=await ledger.dispatch(petMode?'pet':'pos',m.key,handle);
+      if(result==='started'||result==='uncertain')console.warn('Mensaje pendiente de revisión. No se repitió.');
+     }else await handle();
+    }catch{console.error('Mensaje sin resultado confirmado. Revisar antes de repetir.');}
    }}).catch(()=>console.error('Error procesando mensaje; revisar historial antes de repetir.'));
   });
  }catch(e){console.error('No fue posible abrir WhatsApp. Revisa instalación y red.');reconnect(undefined);}
@@ -121,6 +132,7 @@ async function connect(){
  if(check){
   require('./intelligence').createIntelligence();
   const storage=require('./sqlite-preflight').checkStorage(root);
+  inbound(root,{install:true,storageOK:storage.ok})?.close();
   if(storage.ok)console.log('SQLite OK · WAL, reapertura y control de duplicados verificados.');
   else console.warn('SQLite no verificado. El registro autónomo sigue desactivado.');
   assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
@@ -134,6 +146,10 @@ async function connect(){
   pairDir=fs.mkdtempSync(path.join(root,'.wa-attempt-'));fs.chmodSync(pairDir,0o700);
   setTimeout(()=>flushExit(78,'Vinculación vencida; revisa Dispositivos vinculados.'),180000).unref();
   await connect();return;
+ }
+ try{ledger=inbound(root);}catch{
+  console.error('Registro de mensajes no disponible. Atención automática suspendida.');
+  ledger={dispatch:async()=>{throw Error('Registro no disponible');}};
  }
  commercial=createPOS({downloadProof:proof});
  if(petMode){const {createPet}=require('./pet'),{printer}=require('./usb-printer');const businessProfile=()=>commercial.businessSettings();pet={real:createPet({dir:path.join(root,'data-pet','real'),downloadPhoto:proof,businessProfile,printReceipt:printer,agentOnly:true}),test:createPet({dir:path.join(root,'data-pet','test'),businessProfile,printReceipt:printer,testMode:true})};}

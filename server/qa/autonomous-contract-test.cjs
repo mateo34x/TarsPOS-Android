@@ -134,3 +134,65 @@ test('local privacy projection excludes structured customer fields and arbitrary
 test('terminal rejection with malformed error remains a text response',async()=>{const r=await run([{tool:'save',args:{}}],{save:'Save'},async()=>({ok:false,terminal:true,error:{message:'internal'}}));assert.equal(typeof r.text,'string');assert.doesNotMatch(r.text,/internal|object Object/);});
 
 test('cyclic tool arguments never reach execution',async()=>{const args={};args.self=args;let writes=0;const r=await runAgent({intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'save',args})},kind:'pet',tools:{save:{}},state:()=>({}),execute:async()=>{writes++;return {ok:true};}});assert.equal(writes,0);assert.equal(typeof r.text,'string');});
+
+const {inbound}=require('../commercial/inbound-ledger');
+function inboxFixture(t){
+ const fs=require('node:fs'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'inbox-test-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ return {root,fs,path,key:{id:'fixture-received',remoteJid:'10000000001@lid'},setup:{install:true,storageOK:true}};
+}
+test('legacy storage stays untouched, damaged or unsupported existing ledger never resets',t=>{
+ const {root,fs,path,setup}=inboxFixture(t);
+ assert.equal(inbound(root,{install:true,storageOK:false}),null);
+ assert.deepEqual(fs.readdirSync(root),[]);
+ inbound(root,setup).close();
+ assert.throws(()=>inbound(root,{install:true,storageOK:false}));
+ fs.unlinkSync(path.join(root,'.wa-dispatch/messages.sqlite'));
+ assert.throws(()=>inbound(root));
+ assert.throws(()=>inbound(root,setup));
+});
+test('overlapping events and device variants share one dispatch across restart',async t=>{
+ const {root,key,setup,fs,path}=inboxFixture(t);
+ let calls=0;
+ const one=inbound(root,setup),two=inbound(root);
+ try{
+  const pause=Promise.withResolvers();
+  const first=one.dispatch('pet',key,async()=>{calls++;await pause.promise;});
+  assert.equal(await two.dispatch('pet',{...key,remoteJid:'10000000001:3@lid'},()=>calls++),'started');
+  pause.resolve();assert.equal(await first,'handled');
+ }finally{one.close();two.close();}
+ const next=inbound(root,setup);
+ try{
+  assert.equal(await next.dispatch('pet',key,()=>calls++),'done');
+  assert.equal(calls,1);
+  await next.dispatch('pos',key,()=>calls++);
+  await next.dispatch('pet',{...key,remoteJid:'10000000002@lid'},()=>calls++);
+  assert.equal(calls,3);
+ }finally{next.close();}
+ const raw=fs.readFileSync(path.join(root,'.wa-dispatch/messages.sqlite'));
+ assert.ok(!raw.includes(key.id)&&!raw.includes(key.remoteJid));
+});
+test('failure after a possible side effect stays uncertain, later messages still run',async t=>{
+ const {root,key,setup}=inboxFixture(t);
+ const db=inbound(root,setup);
+ try{
+  await assert.rejects(db.dispatch('pos',key,async()=>{throw Error('lost acknowledgement');}));
+  await assert.rejects(db.dispatch('pos',{...key,id:''},()=>assert.fail()));
+ }finally{db.close();}
+ const next=inbound(root);
+ try{
+  assert.equal(await next.dispatch('pos',key,()=>assert.fail()),'uncertain');
+  assert.equal(await next.dispatch('pos',{...key,id:'next'},async()=>{}),'handled');
+ }finally{next.close();}
+});
+test('process killed during dispatch leaves durable started claim',async t=>{
+ const {root,key,setup}=inboxFixture(t);
+ inbound(root,setup).close();
+ const child=require('node:child_process').spawnSync(process.execPath,['-e',
+  "require(process.argv[1]).inbound(process.argv[2]).dispatch('pet',JSON.parse(process.argv[3]),()=>process.kill(process.pid,'SIGKILL'))",
+  require.resolve('../commercial/inbound-ledger'),root,JSON.stringify(key)]);
+ assert.equal(child.signal,'SIGKILL');
+ const db=inbound(root);
+ try{assert.equal(await db.dispatch('pet',key,()=>assert.fail()),'started');}finally{db.close();}
+});
