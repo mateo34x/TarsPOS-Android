@@ -1020,6 +1020,7 @@ async function autonomousPOS(m,s,body,chat,alias){
  let sentByTool=false;
  const reject=error=>({ok:false,error});
  const execute=async(tool,args)=>{
+  if(closed&&!['order_status','handoff','receive_proof'].includes(tool))return {ok:false,terminal:true,error:service().message};
   if(tool==='update_draft'){
    if(closed)return reject(service().message);
    const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
@@ -1093,11 +1094,11 @@ async function autonomousPOS(m,s,body,chat,alias){
    o.cash=args.amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
   }
   if(tool==='order_status'){
-   const rows=ownedOrders(),o=args.id?rows.find(x=>x.id===String(args.id)):rows[0];
-   if(!o){const d=draft();return {ok:true,terminal:true,verifiedText:d?'Tu solicitud todavía no es un pedido confirmado. '+paymentLabel(d)+'.':'No encuentro un pedido registrado para tu cuenta.'};}
+   const rows=ownedOrders(),o=args.id?rows.find(x=>x.id===String(args.id)):draft()?null:rows[0];
+   if(!o){const d=args.id?null:draft();return {ok:true,terminal:true,verifiedText:d?'Tu solicitud todavía no es un pedido confirmado. '+paymentLabel(d)+'.':'No encuentro un pedido registrado para tu cuenta.'};}
    const labels={pending:'Pendiente',preparing:'En preparación',dispatched:'En reparto',delivered:'Entregado',cancelled:'Cancelado'};
    const p=customerOrder(o),payment=p.paymentStatus+(o.payment==='mixed'?' · Transferencia '+cop(p.transferAmount)+' · Efectivo '+cop(p.cashAmount):'');
-   return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' · '+(o.stage==='cancelled'?'Cancelado':labels[p.fulfillment]||'Estado: '+p.status)+'\n'+payment+'\nTotal: '+cop(p.total)};
+   return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' · '+(o.stage==='cancelled'?'Cancelado':p.status||labels[p.fulfillment])+'\n'+payment+'\nTotal: '+cop(p.total)};
   }
   if(tool==='send_menu'){await draftFlow.sendMenu(s,chat);sentByTool=true;return {ok:true,terminal:true,verifiedText:'Menú enviado.'};}
   if(tool==='handoff'){
@@ -1125,7 +1126,7 @@ async function autonomousPOS(m,s,body,chat,alias){
   return reject('Herramienta no autorizada');
  };
  const statusQuery=statusIntent(phrase(body))||/^(?:mi transferencia|mi pago|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa])$/.test(phrase(body));
- const offeredTools=statusQuery?{order_status:tools.order_status}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
+ const offeredTools=statusQuery?{order_status:tools.order_status}:humanIntent(phrase(body))||((cancelIntent(phrase(body))||changeOrderIntent(phrase(body))||locationChangeIntent(phrase(body)))&&(!draft()||!cancellableDraft(draft())))?{handoff:tools.handoff}:closed&&draft()?.stage!=='proof'?{handoff:tools.handoff,order_status:tools.order_status,reply:tools.reply}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:tools;
  const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
