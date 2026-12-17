@@ -18,3 +18,9 @@ El respaldo del directorio de ejecución excluye node_modules y bloqueos. No cub
 ## Transporte móvil
 
 Se agregó el canal WSS con TLS interior, desactivado por defecto. Ver central/MOBILE.md. El Worker local con SQLite y los procesos reales devolvieron 401, 200 y 200. Falta validación nativa y física.
+
+## Preparación sin Wi-Fi
+
+El asistente distingue automática, local y remota. La opción remota prepara la identidad sin IPv4, sin abrir puertos ni activar el Worker. La opción automática mantiene el flujo local existente. La selección automática de transporte en el cliente sigue pendiente.
+
+Última ejecución en Linux con Node 24.24.0, 241 pruebas Node incluyendo Central, transporte, instalación y contratos. npm test --prefix server completó sus verificaciones y 41 pruebas comerciales. Se superaron las pruebas de reinicio del proceso, supervisor simulado, omisión de IPv4 y preparación repetida de identidad. No sumar como casos únicos entre productos. Los archivos de prueba se crearon en directorios temporales.

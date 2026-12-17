@@ -18,7 +18,7 @@ function bridge(ws,stream,secureContext,port){
 }
 function start(root,home){
  const pet=fs.existsSync(path.join(root,'pet-mode'));
- const dir=pet?path.join(root,'tls'):path.join(home,'.tars-private');
+ const dir=fs.existsSync(path.join(root,'mobile-tls'))?path.join(root,'mobile-tls'):pet?path.join(root,'tls'):path.join(home,'.tars-private');
  const agent=path.join(home,pet?'.tars-pet-central-agent':'.tars-central-agent');
  const WS=require(path.join(root,'node_modules/ws'));
  let failures=0,stopped=false,timer;

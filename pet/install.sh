@@ -25,7 +25,7 @@ if [[ "${1:-}" != --locked-install ]];then
 fi
 shift
 echo '1/5 · Preparando dependencias PET'
-pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool -y
+pkg install nodejs-lts termux-services util-linux coreutils curl openssl-tool tar -y
 echo '2/5 · Comprobando instalación y datos conservados'
 [[ ! -L "$root" && ! -L "$state" ]] || exit 1
 mkdir -p -m 700 "$state" "$SVDIR"
@@ -107,8 +107,14 @@ if [[ ! -e "$HOME/.termux/boot/tars-pet" ]];then printf '#!%s/bin/bash\ntermux-w
 echo 'Android: 127.0.0.1 (TARS Pet usa puerto 8866). Clave individual privada:'
 cat "$root/.setup-android-key";printf '\n'
 echo '4/5 · Configuración de conexión'
-read -r -p '¿Configurar iPhone por Wi-Fi local con TLS? [s/N] ' lan
 source "$here/../server/installer/connection.sh"
+connection="$(tars_connection_mode)"
+lan=n
+if [[ "$connection" == remote ]];then
+ bash "$repo/server/installer/mobile-identity.sh" pet
+else
+ read -r -p '¿Configurar iPhone por Wi-Fi local con TLS? [s/N] ' lan
+fi
 if [[ "$lan" == s || "$lan" == S ]] && ip="$(tars_lan_address)";then
  mkdir -p -m 700 "$root/tls"
  if [[ ! -e "$root/tls/cert.pem" && ! -e "$root/tls/key.pem" ]];then
