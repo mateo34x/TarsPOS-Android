@@ -1,7 +1,8 @@
 import SwiftUI
 import Security
 
-struct Health: Codable { let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
+struct AutonomousTurnSummary: Codable { let turns:Int; let mode:String; let modelCalls:Int?; let callsWithoutUsage:Int?; let knownInputTokens:Int?; let knownOutputTokens:Int?; let p50ms:Int?; let p95ms:Int?; let updatedAt:Double? }
+struct Health: Codable { let autonomousTurns:AutonomousTurnSummary?; let server:String; let api:Bool; let whatsapp:String; let tunnel:String; let printer:Bool; let database:Bool; let remoteRestart:Bool; let version:String }
 struct RemoteDiagnostic: Codable { let stage:String; let kind:String; let status:Int?; let codes:[Int]; let message:String; let at:Double }
 struct CleanupStatus: Codable { let done:[String]; let state:String; let message:String? }
 struct RemoteSetup: Codable {
@@ -482,6 +483,16 @@ struct Detail:View {
      if !b.revoked{monitorPanel(b)}
      if let h=b.health{Panel{
       Text("Diagnóstico").font(.headline)
+      if let a=h.autonomousTurns {
+       VStack(alignment:.leading,spacing:6){
+        Text("TARS Intelligence · Laboratorio").font(.headline)
+        Text("Interacciones: \(a.turns) · Llamadas IA: \(a.modelCalls.map{String($0)} ?? "—")").font(.caption)
+        Text("Tokens conocidos: \(a.knownInputTokens ?? 0) entrada / \(a.knownOutputTokens ?? 0) salida").font(.caption)
+        Text("Sin medición de tokens: \(a.callsWithoutUsage.map{String($0)} ?? "—")").font(.caption)
+        Text("Latencia p95: \(a.p95ms.map{String($0)+" ms"} ?? "—")").font(.caption)
+        if let at=a.updatedAt{Text(Date(timeIntervalSince1970:at/1000),style:.relative).font(.caption).foregroundStyle(.secondary)}
+       }
+      }
       if let at=b.healthAt ?? b.lastSeen{HStack{Text("Diagnóstico recibido");Spacer();Text(Date(timeIntervalSince1970:at/1000),style:.relative)}.font(.caption)}
       if !m.snapshotFresh || !b.online || b.isPaused{Text("Último diagnóstico conocido; no representa el estado actual.").font(.caption).foregroundStyle(.orange)}
       statusRow("Servidor",h.server);statusRow("API",h.api ? "Activa":"No confirmada");statusRow("WhatsApp",h.whatsapp);statusRow("Cloudflare",h.tunnel);if !b.isPet{statusRow("Impresora USB",h.printer ? "Detectada":"No confirmada")};statusRow("Base de datos",h.database ? "Válida":"No confirmada");statusRow("Reinicio autorizado",h.remoteRestart ? "Sí":"No");statusRow("Agente",h.version)
