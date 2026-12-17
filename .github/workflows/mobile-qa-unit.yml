@@ -1,0 +1,16 @@
+name: Mobile QA unit tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    if: github.ref == 'refs/heads/qa-mobile-cloudflare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test mobile-qa-unit.test.mjs
