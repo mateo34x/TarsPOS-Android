@@ -708,6 +708,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const exactConsent=bookingConsent(text);
   const execute=async(tool,args)=>{
    if(tool==='update_draft'){
+    if(media.imageMessage&&!text.trim())return reject('Este turno contiene una foto sin texto. Usa attach_photo para guardarla; no cambies los datos ya registrados.');
     const allowed=['owner','phone','count','date','hour','members'];
     if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos no permitidos');
     const old=db.drafts[jid],own=owner();
@@ -728,7 +729,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
       for(const key of ['pet','breed','size','observations'])if(patch[key]!==undefined){if(typeof patch[key]!=='string')return reject('Dato inválido');member[key]=clean(patch[key],key==='observations'?500:100);}
       if(patch.species!==undefined){if(!['dog','cat'].includes(patch.species))return reject('Especie inválida');member.species=patch.species;}
       if(patch.sex!==undefined){if(!['M','F'].includes(patch.sex))return reject('Sexo inválido');member.sex=patch.sex;}
-      if(patch.service!==undefined){const svc=db.settings.services.find(s=>s.name===patch.service);if(!svc)return reject('Servicio no disponible');member.service={...svc};}
+      if(patch.service!==undefined){const svc=typeof patch.service==='string'&&db.settings.services.find(s=>manage.norm(s.name)===manage.norm(patch.service));if(!svc)return reject('Servicio no disponible. Usa uno de: '+db.settings.services.map(s=>s.name).join(', '));member.service={...svc};}
       d.members[patch.index]=member;
      }
     }
