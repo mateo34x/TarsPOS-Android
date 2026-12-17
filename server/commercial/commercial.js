@@ -1012,15 +1012,49 @@ async function autonomousPOS(m,s,body,chat,alias){
   set_cash_amount:'For draft.stage cash, record the exact cash offered by customer {amount?:integer}; local evidence must match, then review total again.',
   order_status:'Read authoritative current order and payment status. Args {id?:string}. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
   send_menu:'Send the configured business menu using the original menu function. Args {}.',
-  handoff:'Request authorized staff help, including cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
+  review_cancel_order:'Review explicit cancellation of an owned unpaid order. Args {}. No cancellation until customer confirms the exact proposal.',
+  confirm_cancel_order:'Confirm the current explicit cancellation proposal. Args {}. Never cancel a paid or dispatched order.',
+  handoff:'Request authorized staff help, including paid cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
   repeat_order:'Copy the products of an owned previous confirmed order into a new draft, only on explicit request to repeat. Args {id?:string}. Current prices apply; no automatic confirmation.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
   reply:'Reply naturally to the customer, {text}. Never claim an order, payment or price change succeeded without tool verification.'
  };
  let sentByTool=false;
  const reject=error=>({ok:false,error});
+ const cancellation=!/[?¿]/.test(body)&&phrase(body).match(/^(?:(?:quiero|quisiera|necesito|deseo) )?(?:cancelar|cancela) (?:mi |el )?pedido(?: (?:numero |nro |#)?(\d{1,12}))?(?: por favor)?$/);
+ const exactConsent=yes(phrase(body))&&!/[?¿]/.test(body),exactDenial=/^(?:no|no gracias|no confirmo|no quiero cancelar|dejalo asi)$/.test(phrase(body));
+ const cancelEligible=o=>!!o&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&o.payment==='cash'&&!o.proof&&!o.verified&&!o.cashCollectedAt&&received(o,total(o))===0&&!liveChange(o)&&!locationChangePending(o)&&!orderChange.captureActive(o);
+ if(session.cancelProposal&&!exactConsent&&!cancellation){delete session.cancelProposal;save();}
  const execute=async(tool,args)=>{
-  if(closed&&!['order_status','handoff','receive_proof'].includes(tool))return {ok:false,terminal:true,error:service().message};
+  if(closed&&!['order_status','handoff','receive_proof','review_cancel_order','confirm_cancel_order'].includes(tool))return {ok:false,terminal:true,error:service().message};
+  if(tool==='review_cancel_order'){
+   if(!cancellation)return reject('Solicita expresamente cancelar tu pedido');
+   const rows=ownedOrders().filter(o=>o.stage==='confirmed'&&o.fulfillment!=='delivered'),id=cancellation[1],targets=id?rows.filter(o=>o.id===id||String(Number(o.id))===id):rows;
+   if(draft()&&!id)return {ok:true,terminal:true,verifiedText:'Tienes una solicitud abierta. Indica el número del pedido registrado que deseas cancelar.'};
+   if(targets.length!==1)return {ok:true,terminal:true,verifiedText:targets.length?'¿Cuál pedido deseas cancelar? '+targets.map(o=>'#'+o.id).join(' · '):'No encuentro un pedido activo de tu cuenta con ese número.'};
+   const o=targets[0];if(!cancelEligible(o)){
+    await changeHuman(s,o,true,'customer',{...m.key,fromMe:false},body);
+    return {ok:true,terminal:true,verifiedText:'El encargado debe revisar el estado del pedido #'+o.id+' y sus pagos antes de cancelar. El pedido sigue vigente.'};
+   }
+   const proposal={id:o.id,revision:o.stateRevision||0,fulfillment:o.fulfillment||'preparing',total:total(o),at:Date.now(),offerId:null};
+   session.cancelProposal=proposal;save();
+   const verifiedText='Pedido #'+o.id+' · '+cop(proposal.total)+' · '+status(o)+'\n¿Confirmas cancelar este pedido? Todavía sigue vigente.';
+   const sent=await s.sendMessage(chat,{text:verifiedText});sentByTool=true;
+   if(typeof sent?.key?.id==='string'&&sent.key.id){proposal.offerId=sent.key.id;save();}
+   return {ok:true,terminal:true,verifiedText};
+  }
+  if(tool==='confirm_cancel_order'){
+   const p=session.cancelProposal;
+   if(!exactConsent||!p?.offerId||Date.now()-p.at>10*60000||!currentConfirmation(m,p.at,p.offerId))return {ok:false,terminal:true,error:'La confirmación no corresponde a una propuesta vigente. Solicita la cancelación nuevamente.'};
+   const o=ownedOrders().find(x=>x.id===p.id);
+   if(!cancelEligible(o)||(o.stateRevision||0)!==p.revision||(o.fulfillment||'preparing')!==p.fulfillment||total(o)!==p.total){
+    delete session.cancelProposal;save();
+    return {ok:false,terminal:true,error:'El pedido cambió; el encargado debe revisar el estado y los pagos. No se canceló.'};
+   }
+   smart.transition(o,{expected:p.fulfillment,revision:p.revision,value:'cancelled',actor:'customer:'+chat,test:false});
+   delete session.cancelProposal;save();
+   return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' cancelado. No se registró ningún cobro ni devolución.'};
+  }
   if(tool==='update_draft'){
    if(closed)return reject(service().message);
    const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
@@ -1127,8 +1161,10 @@ async function autonomousPOS(m,s,body,chat,alias){
  };
  const statusQuery=statusIntent(phrase(body))||/^(?:mi transferencia|mi pago|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa])$/.test(phrase(body));
  const amountStage=draft()?.stage,localAmount=['cash','mixed_amount'].includes(amountStage)&&autonomousPaymentAmount(body,amountStage,total(draft()))!==null;
- const offeredTools=statusQuery?{order_status:tools.order_status}:humanIntent(phrase(body))||((cancelIntent(phrase(body))||changeOrderIntent(phrase(body))||locationChangeIntent(phrase(body)))&&(!draft()||!cancellableDraft(draft())))?{handoff:tools.handoff}:closed&&draft()?.stage!=='proof'?{handoff:tools.handoff,order_status:tools.order_status,reply:tools.reply}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:localAmount?(amountStage==='cash'?{set_cash_amount:tools.set_cash_amount}:{set_mixed_amount:tools.set_mixed_amount}):tools;
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:statusQuery?'order_status':Object.keys(offeredTools).length===1?['confirm','receive_location','receive_proof','set_cash_amount','set_mixed_amount'].find(t=>Object.hasOwn(offeredTools,t)):undefined});
+ const cancelRoute=exactConsent&&session.cancelProposal?'confirm_cancel_order':cancellation&&(!draft()||cancellation[1])?'review_cancel_order':null;
+ if(exactDenial){delete session.cancelProposal;save();}
+ const offeredTools=cancelRoute?{[cancelRoute]:tools[cancelRoute]}:statusQuery?{order_status:tools.order_status}:humanIntent(phrase(body))||((cancelIntent(phrase(body))||changeOrderIntent(phrase(body))||locationChangeIntent(phrase(body)))&&(!draft()||!cancellableDraft(draft())))?{handoff:tools.handoff}:closed&&draft()?.stage!=='proof'?{handoff:tools.handoff,order_status:tools.order_status,reply:tools.reply}:content.locationMessage?{receive_location:tools.receive_location}:draft()?.stage==='proof'&&(content.imageMessage||content.documentMessage?.mimetype==='application/pdf')?{receive_proof:tools.receive_proof}:draft()?.stage==='accept_total'&&draft().reviewReady===true&&yes(phrase(body))&&!/[?¿]/.test(body)?{confirm:tools.confirm}:localAmount?(amountStage==='cash'?{set_cash_amount:tools.set_cash_amount}:{set_mixed_amount:tools.set_mixed_amount}):tools;
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+String(body).slice(0,1500),history:statusQuery?[]:(session.history||[]).filter(x=>x.role==='user').slice(-12),state,tools:offeredTools,execute,directTool:cancelRoute|| (statusQuery?'order_status':Object.keys(offeredTools).length===1?['confirm','receive_location','receive_proof','set_cash_amount','set_mixed_amount'].find(t=>Object.hasOwn(offeredTools,t)):undefined)});
  if(!sentByTool)await s.sendMessage(chat,{text:result.text});
  session.history=[...(session.history||[]),{role:'user',text:String(body).slice(0,1500)},{role:'assistant',text:result.text}].slice(-24);save();
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
