@@ -756,6 +756,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     d.updated=now();persistDraft(d);return {ok:true,index:args.index,photoStored:true,...(!text.trim()?{terminal:true,verifiedText:'¡Gracias! Guardé la foto de '+member.pet+'.'}:{})};
    }
    if(tool==='review_booking'){
+    if(exactConsent&&session().pending?.offerId)return reject('La propuesta ya fue revisada y el cliente confirmó. Usa confirm.');
     const d=structuredClone(db.drafts[jid]);if(!d)return reject('No existe solicitud');
     const missing=[];
     if(!d.owner)missing.push('nombre del propietario');if(!phoneRE.test(d.phone||''))missing.push('teléfono');
@@ -768,12 +769,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     return propose('booking',{snapshot:JSON.stringify(d)},'Revisa tu solicitud:\n'+d.members.map(x=>x.pet+' · '+x.service.name).join('\n')+'\n'+d.date+' a las '+d.hour+' · '+bookingMinutes(d)+' minutos. Precio sujeto a valoración. ¿Confirmas la solicitud?');
    }
    if(tool==='review_cancel'){
+    if(exactConsent&&session().pending?.offerId)return reject('La propuesta ya fue revisada y el cliente confirmó. Usa confirm.');
     if(!Array.isArray(args.ids)||!args.ids.length||args.ids.length>6||new Set(args.ids).size!==args.ids.length)return reject('Identifica las citas');
     const rows=args.ids.map(id=>db.appointments[id]);
     if(rows.some(a=>!a||a.jid!==jid||!['review','quoted','confirmed'].includes(a.status)||a.start<=now()))return reject('Cita no cancelable o no autorizada');
     return propose('cancel',{rows:rows.map(a=>({id:a.id,start:a.start,status:a.status}))},'¿Confirmas cancelar estas citas?\n'+rows.map(appointmentDetails).join('\n'));
    }
    if(tool==='review_rebook'){
+    if(exactConsent&&session().pending?.offerId)return reject('La propuesta ya fue revisada y el cliente confirmó. Usa confirm.');
     const a=db.appointments[args.id];if(!a||a.jid!==jid||a.status!=='confirmed'||a.start<=now()||!rebookSlots(a,args.date).includes(args.hour))return reject('Cita o horario no disponible');
     return propose('rebook',{id:a.id,start:a.start,date:args.date,hour:args.hour},'Cita actual: '+appointmentDetails(a)+'\n¿Confirmas el cambio al '+args.date+' a las '+args.hour+'?');
    }
@@ -808,7 +811,8 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    return reject('Herramienta no autorizada');
   };
   if(/^(?:no|no gracias|no confirmo|no quiero confirmar)$/i.test(manage.norm(text)))write(()=>{const s=db.autonomousSessions[jid]??={history:[]};delete s.pending;});
-  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:session().history||[],state,tools,execute});
+  const offeredTools=exactConsent&&session().pending?.offerId?{confirm:tools.confirm}:tools;
+  const result=await runAgent({intelligence,kind:'pet',scope:jid,message:media.imageMessage?'[El cliente adjuntó una foto en este mensaje] '+text:text,history:session().history||[],state,tools:offeredTools,execute});
   // Synthetic laboratory: expose tool outcomes, not provider credentials.
   console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error,missing})=>({tool,ok,error,missing}))}));
   const sent=await send(sock,jid,result.text);
