@@ -17,22 +17,40 @@ func money(_ n: Int) -> String {
     return "$" + (f.string(from: NSNumber(value:n)) ?? String(n))
 }
 struct APIError: LocalizedError { let message: String; var errorDescription: String? { message } }
-final class NoRedirect: NSObject, URLSessionTaskDelegate {
+final class NoRedirect: NSObject, URLSessionWebSocketDelegate {
     private let pinned:AccessProfile?
-    init(pinned:AccessProfile?=nil){self.pinned=pinned;super.init()}
+    private let edge:Bool
+    init(pinned:AccessProfile?=nil,edge:Bool=false){self.pinned=pinned;self.edge=edge;super.init()}
+    func urlSession(_ session:URLSession,webSocketTask:URLSessionWebSocketTask,didOpenWithProtocol protocolName:String?){
+        if edge{TarsDiagnostics.record(.edgeOpen,code:101)}
+    }
+    func urlSession(_ session:URLSession,webSocketTask:URLSessionWebSocketTask,didCloseWith closeCode:URLSessionWebSocketTask.CloseCode,reason:Data?){
+        if edge{TarsDiagnostics.record(.edgeClose,code:closeCode.rawValue)}
+    }
+    func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?){
+        if let error=error{TarsDiagnostics.record(edge ? .edgeError:.requestError,code:(error as NSError).code)}
+        if let http=task.response as? HTTPURLResponse{TarsDiagnostics.record(.httpStatus,code:http.statusCode)}
+    }
     func urlSession(_ session:URLSession,didReceive challenge:URLAuthenticationChallenge,completionHandler:@escaping (URLSession.AuthChallengeDisposition,URLCredential?)->Void){
         guard let profile=pinned else{completionHandler(.performDefaultHandling,nil);return}
+        TarsDiagnostics.record(.tlsChallenge)
         let space=challenge.protectionSpace
         guard profile.valid,profile.isPrivate,space.authenticationMethod==NSURLAuthenticationMethodServerTrust,
               let endpoint=URLComponents(string:profile.origin),
               (profile.isMobile ? (space.host=="127.0.0.1" && space.port>0) : (space.host==endpoint.host && space.port==endpoint.port)),
-              let trust=space.serverTrust,let leaf=SecTrustGetCertificateAtIndex(trust,0) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
+              let trust=space.serverTrust,let leaf=SecTrustGetCertificateAtIndex(trust,0) else{TarsDiagnostics.record(.tlsContextRejected);completionHandler(.cancelAuthenticationChallenge,nil);return}
         let digest=SHA256.hash(data:SecCertificateCopyData(leaf) as Data).map{String(format:"%02x",Int($0))}.joined()
-        guard digest==profile.clientSecret,
-              SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,profile.isMobile ? nil : (space.host as CFString)))==errSecSuccess,
-              SecTrustSetAnchorCertificates(trust,[leaf] as CFArray)==errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust,true)==errSecSuccess,
-              SecTrustEvaluateWithError(trust,nil) else{completionHandler(.cancelAuthenticationChallenge,nil);return}
+        guard digest==profile.clientSecret else{TarsDiagnostics.record(.tlsPinRejected);completionHandler(.cancelAuthenticationChallenge,nil);return}
+        // The loopback is only byte transport; the pinned QA server presents DNS:tars.invalid.
+        let expectedHost=profile.isMobile ? "tars.invalid":space.host
+        let policy=SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,expectedHost as CFString))
+        guard policy==errSecSuccess else{TarsDiagnostics.record(.tlsPolicyRejected,code:Int(policy));completionHandler(.cancelAuthenticationChallenge,nil);return}
+        let anchors=SecTrustSetAnchorCertificates(trust,[leaf] as CFArray)
+        let only=SecTrustSetAnchorCertificatesOnly(trust,true)
+        guard anchors==errSecSuccess,only==errSecSuccess else{TarsDiagnostics.record(.tlsAnchorRejected,code:Int(anchors==errSecSuccess ? only:anchors));completionHandler(.cancelAuthenticationChallenge,nil);return}
+        var trustError:CFError?
+        guard SecTrustEvaluateWithError(trust,&trustError) else{TarsDiagnostics.record(.tlsEvaluationRejected,code:trustError.map{CFErrorGetCode($0)} ?? 0);completionHandler(.cancelAuthenticationChallenge,nil);return}
+        TarsDiagnostics.record(.tlsVerified)
         completionHandler(.useCredential,URLCredential(trust:trust))
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
@@ -294,6 +312,7 @@ enum Vault {
         UserDefaults.standard.set(profile.origin,forKey:"host");mode="test";configurationID=UUID();reset()
     }
     func probePrivate(_ host: String,_ key: String,_ pin: String,_ certificate: String = "") async throws -> JSON {
+        TarsDiagnostics.record(.appProbe)
         let profile=try privateProfile(host,key,pin,certificate)
         let config=URLSessionConfiguration.ephemeral
         config.urlCache=nil
@@ -304,7 +323,11 @@ enum Vault {
         var request=URLRequest(url:address)
         request.timeoutInterval=10
         request.setValue("Bearer "+profile.apiKey,forHTTPHeaderField:"Authorization")
-        let (data,response)=try await probe.data(for:request)
+        request.setValue("close",forHTTPHeaderField:"Connection")
+        let data:Data,response:URLResponse
+        do{(data,response)=try await probe.data(for:request)}
+        catch{let code=(error as NSError).code;TarsDiagnostics.record(.requestError,code:code);throw APIError(message:"Conexión HTTPS no completada (código \(code)). Consulta TARS Diagnóstico.")}
+        if let http=response as? HTTPURLResponse{TarsDiagnostics.record(.httpStatus,code:http.statusCode)}
         guard let http=response as? HTTPURLResponse,http.statusCode==200,
               data.count<64*1024,let state=try JSONSerialization.jsonObject(with:data) as? JSON,
               state["running"] is Bool else{throw APIError(message:"Supervisor o clave individual no verificados")}

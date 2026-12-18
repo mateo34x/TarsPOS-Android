@@ -29,7 +29,7 @@ final class MobileTunnel {
         let config=URLSessionConfiguration.ephemeral
         config.httpCookieStorage=nil
         config.urlCache=nil
-        edge=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+        edge=URLSession(configuration:config,delegate:NoRedirect(edge:true),delegateQueue:nil)
         channel=edge.webSocketTask(with:req)
         channel.maximumMessageSize=131072
         let params=NWParameters.tcp
@@ -49,9 +49,10 @@ final class MobileTunnel {
             switch state {
             case .ready:
                 guard let port=listener.port else {finish();return}
+                TarsDiagnostics.record(.loopbackReady)
                 waiting?.resume(returning:"https://127.0.0.1:"+String(port.rawValue))
                 waiting=nil
-            case .failed: finish()
+            case .failed: TarsDiagnostics.record(.loopbackFailed);finish()
             default: break
             }
         }
@@ -71,16 +72,16 @@ final class MobileTunnel {
         }
         listener.start(queue:queue)
         queue.asyncAfter(deadline:.now()+10){ [self] in
-            if client==nil {finish()}
+            if client==nil {TarsDiagnostics.record(.loopbackFailed);finish()}
         }
     }
     private func readLocal(){
         guard !closed else{return}
         client?.receive(minimumIncompleteLength:1,maximumLength:16384){ [self] data,_,done,error in
-            guard error==nil,let data,!data.isEmpty else {finish();return}
+            guard error==nil,let data,!data.isEmpty else {if error != nil{TarsDiagnostics.record(.localReadError)};finish();return}
             channel.send(.data(data)){ [self] error in
                 queue.async { [self] in
-                    if error != nil || done {finish()} else {readLocal()}
+                    if error != nil || done {if error != nil{TarsDiagnostics.record(.edgeSendError)};finish()} else {readLocal()}
                 }
             }
         }
@@ -89,9 +90,10 @@ final class MobileTunnel {
         guard !closed else{return}
         channel.receive { [self] result in
             queue.async { [self] in
-                guard !closed,case .success(.data(let data))=result else {finish();return}
+                guard !closed else{return}
+                guard case .success(.data(let data))=result else {TarsDiagnostics.record(.edgeReadError);finish();return}
                 client?.send(content:data,completion:.contentProcessed { [self] error in
-                    if error != nil {finish()} else {readEdge()}
+                    if error != nil {TarsDiagnostics.record(.localWriteError);finish()} else {readEdge()}
                 })
             }
         }
@@ -99,6 +101,7 @@ final class MobileTunnel {
     private func finish(){
         guard !closed else{return}
         closed=true
+        TarsDiagnostics.record(.tunnelClosed)
         waiting?.resume(throwing:URLError(.cannotConnectToHost));waiting=nil
         listener.stateUpdateHandler=nil;listener.newConnectionHandler=nil
         listener.cancel();client?.cancel();client=nil

@@ -37,7 +37,7 @@ final class MobileTunnel {
         return listen(req,EDGE);
     }
     static int listen(Request req,OkHttpClient client)throws IOException{
-        if(!SLOTS.tryAcquire())throw new IOException("Canal móvil ocupado");
+        if(!SLOTS.tryAcquire()){TarsDiagnostics.record(TarsDiagnostics.Event.WS_ERROR,0,0);throw new IOException("Canal móvil ocupado");}
         final ServerSocket listener;
         try{listener=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));}
         catch(IOException e){SLOTS.release();throw e;}
@@ -60,18 +60,18 @@ final class MobileTunnel {
         final CountDownLatch ready=new CountDownLatch(1);
         WebSocket ws=client.newWebSocket(req,new WebSocketListener(){
             void end(){try{local.close();}catch(IOException ignored){}ready.countDown();}
-            @Override public void onOpen(WebSocket socket,Response response){ready.countDown();}
+            @Override public void onOpen(WebSocket socket,Response response){TarsDiagnostics.record(TarsDiagnostics.Event.WS_OPEN,response.code(),0);ready.countDown();}
             @Override public void onMessage(WebSocket socket,ByteString b){
                 try{if(b.size()>131072)throw new IOException();output.write(b.toByteArray());}
                 catch(IOException e){end();}
             }
             @Override public void onMessage(WebSocket socket,String unexpected){end();}
-            @Override public void onClosing(WebSocket socket,int code,String reason){end();}
-            @Override public void onFailure(WebSocket socket,Throwable t,Response r){end();}
+            @Override public void onClosing(WebSocket socket,int code,String reason){TarsDiagnostics.record(TarsDiagnostics.Event.WS_CLOSE,code,0);end();}
+            @Override public void onFailure(WebSocket socket,Throwable t,Response r){TarsDiagnostics.record(TarsDiagnostics.Event.WS_ERROR,r==null?0:r.code(),0);end();}
             @Override public void onClosed(WebSocket socket,int code,String reason){end();}
         });
         try{
-            if(!ready.await(8,TimeUnit.SECONDS)||local.isClosed())return;
+            if(!ready.await(8,TimeUnit.SECONDS)){TarsDiagnostics.record(TarsDiagnostics.Event.WS_TIMEOUT,0,8000);return;}if(local.isClosed())return;
             InputStream in=local.getInputStream();
             byte[] buf=new byte[16384];
             for(int n;(n=in.read(buf))!=-1;){
