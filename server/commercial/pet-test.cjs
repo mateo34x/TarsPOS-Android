@@ -769,6 +769,10 @@ test('PET serves current hours and available inventory and hands off during a pr
  pos.admin({action:'settings',settings:{...defaults,enabled:true,weekdays:[2,4],open:'10:30',close:'17:00'}});
  pos.admin({action:'saveProduct',name:'Cepillo',price:8000,stock:1});
  pos.admin({action:'saveProduct',name:'Collar',price:12000,stock:0});
+ const fields={address:'',maps:'',bath:'',products:'',ranges:[]};
+ pos.admin({action:'setBotInfo',info:{...fields,promotions:'Baño con descuento los jueves.',policies:'Reagendamiento sujeto a cupo.'}});
+ pos.admin({action:'setBotInfo',info:fields});
+ assert.throws(()=>pos.admin({action:'setBotInfo',info:{...fields,promotions:{}}}),/inválidas/);
  const first='10000000001@lid',second='10000000002@lid';
  let id=0;
  const ask=(jid,text)=>pos.handle({key:{remoteJid:jid,id:String(++id)},message:{conversation:text}},{},text);
@@ -784,7 +788,11 @@ test('PET serves current hours and available inventory and hands off during a pr
  assert.match(sent.at(-1).text,/sin cupos/);
  await ask(first,'quiero hablar con una persona');
  assert.match(sent.at(-1).text,/encargado/);
- assert.deepEqual(sent.map(row=>row.jid),[first,second,first,second,first]);
+ await ask(second,'¿Hay promociones?');
+ assert.match(sent.at(-1).text,/Baño con descuento los jueves/);
+ await ask(second,'Política de reservas');
+ assert.match(sent.at(-1).text,/Reagendamiento sujeto a cupo/);
+ assert.deepEqual(sent.map(row=>row.jid),[first,second,first,second,first,second,second]);
  const snapshot=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'),'utf8'));
  assert.equal(snapshot.inbox[first].manual,true);
  assert.notEqual(snapshot.inbox[second].manual,true);

@@ -42,7 +42,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  try{db=JSON.parse(fs.readFileSync(file,'utf8'));if(db.version!==1||(!validSettings(db.settings)||!validCapacity(db.settings))||!db.appointments||!db.drafts||!db.seen||!db.outbox)throw Error('Agenda inválida');}
  catch(e){if(e.code!=='ENOENT')throw e;db={version:1,settings:structuredClone(defaults),appointments:{},drafts:{},seen:{},outbox:{}};atomic(file,JSON.stringify(db));}
  db.autonomousSessions??={};
- db.owners??={};db.pets??={};db.acceptChoices??={};db.cancelChoices??={};db.rescheduleDrafts??={};db.priceCatalog??=[];db.inbox??={};db.staffOutbox??={};db.botInfo??={address:'',maps:'',bath:'',products:'',ranges:[]};db.cash??={shifts:{},sales:{},current:null};
+ db.owners??={};db.pets??={};db.acceptChoices??={};db.cancelChoices??={};db.rescheduleDrafts??={};db.priceCatalog??=[];db.inbox??={};db.staffOutbox??={};db.botInfo??={address:'',maps:'',bath:'',products:'',ranges:[],promotions:'',policies:''};db.cash??={shifts:{},sales:{},current:null};
  // A crash after sending to USB must never cause an automatic reprint.
  let interrupted=false;for(const a of Object.values(db.appointments))if(a.printStatus==='sending'){a.printStatus='uncertain';interrupted=true;}
  if(interrupted)atomic(file,JSON.stringify(db));
@@ -226,13 +226,15 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    write(()=>{db.appointments[id]=a;p.sex=sex;});return {message:'Cita de mostrador confirmada',appointment:publicRow(a)};
   }
   if(body.action==='intelligenceStatus')return intelligence.status();
-  if(body.action==='botInfo')return structuredClone(db.botInfo);
+  if(body.action==='botInfo')return structuredClone({promotions:'',policies:'',...db.botInfo});
   if(body.action==='setBotInfo'){
    const v=body.info;if(!v||typeof v!=='object'||!Array.isArray(v.ranges)||v.ranges.length>100||![v.address,v.maps,v.bath,v.products].every(x=>typeof x==='string'&&x.length<=2000))throw Error('Información del bot inválida');
    if(v.maps){let u;try{u=new URL(v.maps);}catch{throw Error('Enlace de Google Maps inválido');}if(u.protocol!=='https:'||!['maps.google.com','www.google.com','google.com','maps.app.goo.gl','goo.gl'].includes(u.hostname)||u.username||u.password)throw Error('Usa un enlace HTTPS de Google Maps');}
+   const {promotions=db.botInfo.promotions||'',policies=db.botInfo.policies||''}=v;
+   if(![promotions,policies].every(x=>typeof x==='string'&&x.length<=2000&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x)))throw Error('Promociones o políticas inválidas');
    const ranges=v.ranges.map(x=>{if(!x||!clean(x.breed,100)||!Number.isSafeInteger(x.min)||!Number.isSafeInteger(x.max)||x.min<0||x.max<x.min||x.max>10000000||!db.settings.services.some(z=>z.name===x.service))throw Error('Revisa raza, servicio y rango');return {breed:clean(x.breed,100),service:x.service,min:x.min,max:x.max};});
    if(new Set(ranges.map(x=>manage.norm(x.breed)+'|'+x.service)).size!==ranges.length)throw Error('Rango duplicado');
-   write(()=>{db.botInfo={address:clean(v.address,2000),maps:v.maps.trim(),bath:v.bath.trim(),products:v.products.trim(),ranges};});return {message:'Información del bot guardada'};
+   write(()=>{db.botInfo={address:clean(v.address,2000),maps:v.maps.trim(),bath:v.bath.trim(),products:v.products.trim(),ranges,promotions:promotions.trim(),policies:policies.trim()};});return {message:'Información del bot guardada'};
   }
   if(body.action==='inbox'){
    const q=manage.norm(body.query);
@@ -537,11 +539,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    await send(sock,jid,response);return true;
   }
   if(agentOnly&&type==='text'){
-   const {verifiedRead}=require('./autonomous-agent');
+   const {verifiedRead,publicInfoQuestion,publicInfoAnswer}=require('./autonomous-agent');
    const read=async(tool,lookup)=>{
     await send(sock,jid,await verifiedRead(intelligence,'pet',lookup,false,tool));
     return true;
    };
+   const publicField=publicInfoQuestion(n);
+   if(publicField)return read('business_public_info',()=>publicInfoAnswer(db.botInfo,publicField));
    if(/^(?:horarios?(?: de atencion)?|(?:a )?que hora (?:abren|cierran)|cual es (?:su|el) horario)$/.test(n)){
     return read('business_hours',()=>{
      const days=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];

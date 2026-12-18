@@ -68,4 +68,14 @@ async function verifiedRead(intelligence,kind,read,planned=false,tool=kind==='pe
   execute:()=>({ok:true,terminal:true,verifiedText:read()})});
  return result.text;
 }
-module.exports={runAgent,MAX_STEPS,verifiedRead};
+// Exact public questions can read the stored text without forwarding it to the model.
+function publicInfoQuestion(text){
+ if(/^(?:(?:hay|tienen|tienes|que|cuales son (?:sus|las)) )?(?:promociones|ofertas|descuentos)(?: (?:vigentes|actuales|disponibles))?$/.test(text))return 'promotions';
+ if(/^(?:(?:cuales son (?:sus|las)|cual es (?:su|la)) )?(?:condiciones comerciales|politicas?|politica de (?:cambios|cancelacion|devolucion|devoluciones|reservas))$/.test(text))return 'policies';
+ return null;
+}
+function publicInfoAnswer(info,key){
+ const published=typeof info[key]==='string'?info[key].trim():'';
+ return published||'No tengo información verificada sobre '+(key==='promotions'?'promociones vigentes':'esa política comercial')+'. Puedes consultar al encargado.';
+}
+module.exports={runAgent,MAX_STEPS,verifiedRead,publicInfoQuestion,publicInfoAnswer};
