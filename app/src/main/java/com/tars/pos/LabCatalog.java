@@ -105,10 +105,11 @@ final class LabCatalog {
                 LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,-2);
                 line.bottomMargin=d(12);a.body.addView(row,line);
             }
-            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-1,1);
+            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);
             if(n%cols!=0)cell.leftMargin=d(10);
             row.addView(card(i,item,space,scale),cell);n++;
         }
+        TarsDiagnostics.record(TarsDiagnostics.Event.CATALOG_RENDER,n,0);
         if(n==0)a.tile("Catálogo vacío","Añade tu primer producto.",SURFACE,null);
         else if(n%cols!=0){
             LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(0,1,1);gap.leftMargin=d(10);

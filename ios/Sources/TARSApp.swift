@@ -846,6 +846,7 @@ struct Settings:View{
             
             Text("iOS administra el servidor Android. No aloja Baileys ni la impresora en segundo plano.").font(.footnote)
         }
+        Section("Diagnóstico"){NavigationLink("TARS Diagnóstico"){TarsDiagnosticsView()}}
         Section("TARS AutoConnect / servidor privado"){
             Text("Datos móviles · entorno QA").font(.subheadline)
             TextField(connectionKind=="access" ? "https://dominio-propio":connectionKind=="mobile" ? "URL móvil del negocio de prueba":connectionKind=="private" ? "https://192.168.1.2:8766":"URL workers.dev o IP Tailscale",text:$host).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
