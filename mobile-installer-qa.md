@@ -46,3 +46,15 @@ The runsv suite uses a disposable directory and prevents real network calls with
 - PR #6 (POS Android Design 04, bfdd4f79): verified successful CI run 50217279721 and retained APK/UI artifacts. The run was on the preceding tested code, not the final documentation head. The autonomous provider flag remains explicitly disabled pending real validation. Review the photo namespace in LabCatalog: the key uses access-key hash + catalog index, not the server endpoint. Test reuse of a key across a QA clone and production before release. Photos remain local.
 - None of the three PRs touches the mobile-installer files. POS Intelligence and POS design share their common POS base and both modify TARS_INTEGRATION_STATUS.md; preserve both reports rather than taking either blindly. PET has a distinct base/product tree; do not merge whole POS and PET branches into each other. Integrate the mobile installer into both product branches independently, then run combined regression suites.
 - Real Workers AI/WhatsApp, physical smartphones using the new registered native service, actual product data in QA, and physical printing are not approved as validated by this work.
+
+### Combined candidate compatibility (local, not deployed)
+
+With reviewed checkouts of POS PR 4 and PET PR 5, run the same native transport suite against the real commercial API modules (not the synthetic status route):
+```sh
+TARS_QA_TEST_DEPS=/absolute/path/to/product/central/mobile-qa/node_modules \
+TARS_QA_TEST_WORKER=/absolute/path/to/qa-worker.mjs \
+TARS_CANDIDATE_POS=/absolute/path/to/pos-review \
+TARS_CANDIDATE_PET=/absolute/path/to/pet-review \
+node --test mobile-installer-transport.test.mjs
+```
+The test fixture creates independent disposable business directories and app keys, blocks external fetch, never loads the WhatsApp runtime, uses dynamically allocated loopback ports, and exercises POS dashboard and PET agenda management endpoints with the native TLS bridge, including foreign credential rejection, mismatched TLS certificate rejection and concurrent requests. Local test passed with the PR heads documented above. This is a compatibility test, not a live installation or a validation of the Android APK against the registered QA service. The on-device service still exposes only the synthetic status route until the product-specific runtime/installer integration is explicitly implemented.
