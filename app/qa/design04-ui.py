@@ -73,17 +73,26 @@ def choose_photo():
     adb('push', str(file), dest)
     adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', f'file://{dest}')
     tap(wait_for('Añadir foto'))
+    wait_for('Recent images')
     root = tree()
     photo = find(root, name)
     if photo is None:
-        drawer = find(root, 'Show roots')
-        if drawer is None:
-            drawer = find(root, 'Open navigation drawer')
-        if drawer is not None:
-            tap(drawer)
-            tap(wait_for('Downloads'))
-        photo = wait_for(name)
-    tap(photo)
+        list_view = next((node for node in root.iter('node') if
+                          node.get('content-desc') in ('List view', 'Switch to list view') or
+                          node.get('resource-id', '').endswith('/menu_list')), None)
+        if list_view is not None:
+            tap(list_view)
+            photo = wait_for(name)
+    if photo is not None:
+        tap(photo)
+    else:
+        # The fresh emulator has exactly one imported image. DocumentsUI's grid
+        # hides the filename, so use its first tile below the section heading.
+        heading = wait_for('Recent images')
+        left, _, _, bottom = map(int, re.findall(r'\d+', heading.get('bounds')))
+        display = adb('shell', 'wm', 'size').decode()
+        width = int(re.findall(r'(\d+)x\d+', display)[-1])
+        adb('shell', 'input', 'tap', str(left + width // 8), str(bottom + width // 5))
     wait_for('Cambiar foto')
     shot('editor-con-foto')
 
@@ -146,8 +155,9 @@ def reference():
     shot('referencia-inicio')
     tap(wait_for('Ajustes'))
     tap(wait_for('Productos'))
+    fab = wait_for('Añadir producto')
     shot('referencia-catalogo')
-    tap(wait_for('Añadir producto'))
+    tap(fab)
     wait_for('Guardar cambios')
     shot('referencia-editor')
 
