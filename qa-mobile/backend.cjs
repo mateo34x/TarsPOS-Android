@@ -29,6 +29,8 @@ function setup(key){
  }
  const qaControl=()=>({environment:'qa',product,running:true,api:true,serverState:'running',database:true,linked:false,whatsapp:'unavailable',auto:false,tunnel:{edge:'connected',connector:'running',tls:'running'},printer:{mode:'off',detected:false},events:[]});
  const server=require(path.join(code,'app-api.js')).start({commercial,root,getSocket:()=>undefined,host:'127.0.0.1',port:0,pet,qaControl});
+ // Retain the inner HTTP/TLS session across mobile navigation. The agent idle limit is longer.
+ server.keepAliveTimeout=60000;server.headersTimeout=65000;
  server.once('listening',()=>process.send({port:server.address().port}));
  process.on('disconnect',()=>{server.closeAllConnections();server.close(()=>process.exit(0));});
 }

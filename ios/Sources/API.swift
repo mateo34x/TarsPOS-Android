@@ -206,6 +206,7 @@ enum Vault {
         privateSession?.invalidateAndCancel();privateSession=nil;accessProfile=profile
         if let profile,profile.isPrivate,profile.valid{
             let c=URLSessionConfiguration.ephemeral;c.timeoutIntervalForRequest=25;c.urlCache=nil;c.httpCookieStorage=nil
+            if profile.isMobile { c.httpMaximumConnectionsPerHost=1 }
             privateSession=URLSession(configuration:c,delegate:NoRedirect(pinned:profile),delegateQueue:nil)
         }
     }

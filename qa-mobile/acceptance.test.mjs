@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import os from 'node:os';import fs from 'node:fs';import path from 'node:path';import tls from 'node:tls';import {createRequire} from 'node:module';import {once} from 'node:events';import {execFileSync} from 'node:child_process';import {setTimeout as sleep} from 'node:timers/promises';
+import http from 'node:http';import test from 'node:test';import assert from 'node:assert/strict';import os from 'node:os';import fs from 'node:fs';import path from 'node:path';import tls from 'node:tls';import {createRequire} from 'node:module';import {once} from 'node:events';import {execFileSync} from 'node:child_process';import {setTimeout as sleep} from 'node:timers/promises';
 import {install,startBackend,registry} from './installer.mjs';import {startTransport,clientToken} from '../mobile-installer-transport.mjs';
 const require=createRequire(import.meta.url);
 for(const product of ['pos','pet']){
@@ -23,6 +23,28 @@ for(const product of ['pos','pet']){
     const s=tls.connect({socket:WS.createWebSocketStream(ws),ca,servername:'tars.invalid'});
     try{await once(s,'secureConnect');s.write((body?'POST ':'GET ')+route+' HTTP/1.1\r\nHost: tars.invalid\r\nAuthorization: Bearer '+auth+'\r\nContent-Length: '+Buffer.byteLength(body)+'\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n'+body);const parts=[];for await(const x of s)parts.push(x);return Buffer.concat(parts).toString()}finally{s.destroy();ws.terminate()}
    }
+   // Exercise a real persistent TLS connection through the Worker, not only one-shot echoes.
+   let reusableWS;
+   for(let i=0;i<25;i++){
+    reusableWS=new LocalWS(url,{headers:{Authorization:'Bearer '+clientToken(a.clientKey,a.cfg.id)},handshakeTimeout:2000});
+    try{await once(reusableWS,'open');break}catch(e){if(i===24)throw e;await sleep(150)}
+   }
+   const reusableTLS=tls.connect({socket:WS.createWebSocketStream(reusableWS),ca:a.cert,servername:'tars.invalid'});
+   const agent=new http.Agent({keepAlive:true,maxSockets:1});
+   let connects=0;
+   agent.createConnection=()=>{assert.equal(++connects,1,'all requests use the same TLS socket');return reusableTLS};
+   try{
+    await once(reusableTLS,'secureConnect');
+    for(let i=0;i<12;i++){
+     await new Promise((resolve,reject)=>{
+      const req=http.get({hostname:'tars.invalid',path:'/api/server-control?mode=test',agent,headers:{Authorization:'Bearer '+a.clientKey}},res=>{
+        let body='';res.setEncoding('utf8');res.on('data',chunk=>{body+=chunk});
+        res.on('error',reject);res.on('end',()=>{try{assert.equal(res.statusCode,200);assert.equal(JSON.parse(body).product,product);resolve()}catch(e){reject(e)}});
+      });req.setTimeout(4000,()=>req.destroy(Error('persistent HTTP timeout')));req.on('error',reject);
+     });
+    }
+    assert.equal(connects,1);
+   }finally{agent.destroy();reusableTLS.destroy();reusableWS.terminate()}
    const control=await request('/api/server-control?mode=test');assert.match(control,/^HTTP\/1.1 200/);assert.match(control,new RegExp('"product":"'+product+'"'));
    const commercial=await request(product==='pos'?'/api/dashboard?mode=test':'/api/pet-agenda?mode=test',product==='pos'?'':'{"action":"management"}');assert.match(commercial,/^HTTP\/1.1 200/);
    assert.match(commercial,product==='pos'?/"catalogRevision"/:/"owners"/);
