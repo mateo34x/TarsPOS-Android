@@ -1,15 +1,15 @@
 # Estado de integración · Intelligence POS
 
-Base de integración verificada en GitHub: `e2a1d35` en `integration/pos-termux-20261217`. Este candidato se revisa en `integration/tars-intelligence-pos-qa`.
+Base de integración verificada en GitHub: `e2a1d35` en `integration/pos-termux-20261217`. La primera revisión quedó en `3b2171b` ([PR 4](https://github.com/mateo34x/TarsPOS-Android/pull/4)).
 
 | Área | Estado y evidencia |
 | --- | --- |
 | Catálogo y precios | El flujo activo de Intelligence lee el catálogo del negocio para consultas directas. La prueba `server/commercial/catalog-isolation-test.cjs` alterna dos negocios en el mismo proceso y consulta los cambios de cada catálogo. La sucursal que cambia precios conserva los slots históricos. |
 | Contexto y permisos | Las consultas de horario leen el perfil guardado y las de estado se limitan a pedidos propios. La atención humana explícita usa el flujo de Inbox también si falla el proveedor. Se conservaron el motor de confirmación, la validación de pagos y los controles de deduplicación. |
-| Proveedor | La comprobación de configuración exige la respuesta OK y registra fallos sin sustituir credenciales. Una rotación invalida la caché y descarta respuestas en curso de la configuración anterior. Las pruebas aíslan el proveedor mediante una función fetch de prueba. |
-| Conversaciones, contratos y concurrencia | `npm test --prefix server` y la suite Node combinada indicada abajo. Incluyen regresiones comerciales, conversaciones con socket de prueba, persistencia, seguridad, carga WebSocket y cambios de pedido. |
+| Proveedor | La comprobación de configuración exige la respuesta OK y registra fallos sin sustituir credenciales. Una rotación invalida la caché y descarta respuestas en curso de la configuración anterior. El enfriamiento por autenticación se libera al cambiar la credencial y el de cuota se conserva para la misma cuenta. Las pruebas aíslan el proveedor mediante una función fetch de prueba. |
+| Conversaciones, contratos y concurrencia | `npm test --prefix server` superó 157 pruebas comerciales, junto con los chequeos del script. La suite Node combinada superó 130 pruebas. Incluyen regresiones comerciales, conversaciones con socket de prueba, persistencia, seguridad, carga WebSocket y cambios de pedido. |
 | Termux e instalación | Los ensayos de reversión, integridad, supervisor e identidad pasan en Linux. El smoke test arranca el proceso real y verifica HTTP y rechazo de una clave ajena. |
-| Transporte y clientes | Se conserva la base con WSS y TLS interno. Android integrado se revisa en `integration/tars-pos-design04-qa`. |
+| Transporte y clientes | El Worker aislado y el runtime real verificaron WSS y TLS interno, con rechazo de credenciales ajenas y caducadas, concurrencia y reconexión tras una interrupción. No hubo transporte por operador físico. Android integrado se revisa en `integration/tars-pos-design04-qa`. |
 | Bloqueado | No hay un número ni sesión WhatsApp de QA autorizados en el entorno, ni credenciales de Workers AI de QA con presupuesto verificado. Falta validación con el proveedor real, conversaciones reales, Termux físico, impresora y operadores móviles. Promociones, políticas e inventario cuantitativo POS requieren datos de negocio y validación adicional. GitHub devuelve 404 para `mateo34x/TarsPOS` con el acceso conectado. |
 
 ## Contratos, actualización y reversión
@@ -21,10 +21,13 @@ Antes de instalar en QA, usar un directorio de negocio dedicado y guardar una co
 ```sh
 npm ci --prefix server
 npm test --prefix server
-node --test server/installer/*test.cjs server/qa/*test.cjs server/qa/mixed-payment-test.js server/commercial/*test.cjs central/*test.mjs central/cloudflare/*test.mjs central/mobile-qa/*test.cjs
+node --test server/installer/*test.cjs server/qa/*test.cjs server/qa/mixed-payment-test.js server/commercial/*test.cjs central/*test.mjs central/cloudflare/*test.mjs central/mobile-qa/*test.cjs server/qa/autonomous-lab/*.test.cjs ios/autoconnect/test.mjs
 bash server/qa/runtime-smoke.sh
 bash server/installer/upgrade-test.sh
 bash server/installer/upgrade-integrity-test.sh
 bash server/installer/supervisor-ready-test.sh
 bash server/installer/identity-test.sh
+npm ci --prefix central/mobile-qa
+node central/mobile-qa/worker-test.mjs central/cloudflare pos
+bash central/mobile-qa/e2e.sh . --isolated
 ```
