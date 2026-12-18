@@ -48,7 +48,7 @@ final class LabCatalog {
     }
     String photoKey(int index){
         String identity=android.util.Base64.encodeToString(a.hashInboxKey(a.token),android.util.Base64.NO_WRAP);
-        return identity+":"+index;
+        return a.serverHost+":"+identity+":"+index;
     }
     void toast(String message){Toast.makeText(a,message,Toast.LENGTH_SHORT).show();}
     void update(int y){

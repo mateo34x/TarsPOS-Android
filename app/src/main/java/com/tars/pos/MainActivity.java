@@ -89,8 +89,8 @@ public class MainActivity extends AppCompatActivity {
  form.addView(text("Conexión al servidor",18,INK,true));
  hostField=new TextInputEditText(this);hostField.setSingleLine(true);hostField.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);hostField.setText(serverHost);form.addView(field("Dirección del servidor",hostField));
  key=new TextInputEditText(this);key.setSingleLine(true);key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);key.setHint(token.isEmpty()?"Introduce tu clave":"Clave guardada");form.addView(field("Clave de acceso",key));
- MaterialButton connectButton=control("Conectar",()->{if(busy){Toast.makeText(this,"Espera la operación actual",Toast.LENGTH_SHORT).show();return;}String h=hostField.getText().toString().trim(),k=key.getText().toString().trim();if(k.isEmpty()&&h.equals(serverHost))k=token;if(!validHost(h)){hostField.setError("Usa 127.0.0.1 o IP Tailscale 100.64–127.x.x");return;}if(!k.matches("[a-f0-9]{64}")){key.setError("Clave individual inválida");return;}if(!h.equals(serverHost)||!k.equals(token)){cart=new int[512];cashDraft="";transferDraft="";mixed=false;transfer=false;photo="";draftId=java.util.UUID.randomUUID().toString();}serverHost=h;serverPin="";token=k;sessionEpoch++;generation++;pageOffset=0;data=null;dashboardAuthenticated=false;manualConnection=false;setLoginVisible(true);((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(key.getWindowToken(),0);refresh();});LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(54));cp.topMargin=dp(12);form.addView(connectButton,cp);
- connectionCard(login,"Configurar servidor","Guía y comandos de instalación",R.drawable.ic_add,this::installerGuide);
+ MaterialButton connectButton=control("Conectar QA",this::privateConnection);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(54));cp.topMargin=dp(12);form.addView(connectButton,cp);
+ connectionCard(login,"Conexión móvil QA","URL, huella y clave del servidor de prueba",R.drawable.ic_add,this::privateConnection);
  TextView footer=text(versionLabel(),12,MUTED,false);footer.setGravity(Gravity.CENTER);login.addView(footer);
  loginScroll.addView(login,new ScrollView.LayoutParams(-1,-2));root.addView(loginScroll,new LinearLayout.LayoutParams(-1,0,1));login.requestFocus();
 
@@ -130,6 +130,7 @@ public class MainActivity extends AppCompatActivity {
   return request(endpoint,payload,session,"",null);
  }
  JSONObject request(String endpoint,JSONObject payload,ApiSession session,String params,JSONObject cached)throws Exception{
+  if(!MobileTunnel.matches(session.host)||!session.host.startsWith("https://tars-mobile-qa.mateo15rg.workers.dev/v1/mobile/"))throw new IOException("Usa el perfil móvil QA autorizado");
   ServerEndpoint target=ServerEndpoint.parse(session.host,session.pin);
   if(target==null||!session.key.matches("[a-f0-9]{64}"))throw new IOException("Configuración de acceso inválida");
   HttpURLConnection c=target.transport(session.key).open(endpoint,session.test,params);

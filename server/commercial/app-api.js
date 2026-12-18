@@ -36,7 +36,7 @@ async function readBody(req, limit) {
   }
 }
 
-function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHealth=()=>({state:'unavailable'})}) {
+function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHealth=()=>({state:'unavailable'}),qaControl=null}) {
   access.read(root);
   if (!allowedPeer(host)) throw Error('La API requiere loopback o una IP de Tailscale');
   const authenticate = req => access.identify(root,req.headers.authorization);
@@ -64,6 +64,10 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
       if (mode !== 'real' && mode !== 'test') return send(400,{error:'Modo obligatorio'});
       const test = mode === 'test';
       const route = url.pathname;
+      if (qaControl && route === '/api/server-control') {
+        if(req.method!=='GET')return send(405,{error:'Supervisor de QA: solo lectura'});
+        return send(200,qaControl());
+      }
       if(route==='/api/intelligence-status'){
         const kind='pos',ai=require('./intelligence').createIntelligence();
         if(req.method==='GET')return send(200,ai.status(kind));
