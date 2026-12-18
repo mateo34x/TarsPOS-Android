@@ -40,6 +40,10 @@ test('app setup verifies before changing credentials; measured and unmeasured ca
   assert.equal(j.status('pos').metrics.unmeasured,1);assert.equal(j.status('pos').metrics.total,0);assert.equal(j.status('pet').metrics.total,24);assert.equal(j.status().used,2);
   fail=true;await assert.rejects(i.configure('pet',{...credentials,token:'c'.repeat(40)}),/401/);
   assert.equal(i.status('pet').metrics.failed,1);assert.equal(i.status('pet').metrics.total,24);
+  fail=false;
+  await assert.rejects(i.configure('pet',{...credentials,token:'d'.repeat(40)}),/Respuesta de Cloudflare no válida/);
+  assert.equal(i.status('pet').metrics.failed,2);
+  assert.equal(i.status('pet').metrics.total,48);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home,'.tars-intelligence','config.json'))).token,credentials.token);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
@@ -249,4 +253,34 @@ test('Persisted context projection preserves state without leaking customer data
    assert.doesNotMatch(projected,/ClientePrivado|3001234567|CallePrivada|history/);
   }
  }
+});
+
+
+test('a credential rotation invalidates cached and in-flight provider answers',async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-rotation-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const dir=path.join(home,'.tars-intelligence'),file=path.join(dir,'config.json');
+ fs.mkdirSync(dir);
+ const configure=token=>fs.writeFileSync(file,JSON.stringify({
+  enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:token.repeat(40)
+ }),{mode:0o600});
+ const reply=content=>({ok:true,json:async()=>({choices:[{message:{content}}]})});
+ let calls=0,complete;
+ configure('b');
+ const ai=createIntelligence({home,fetcher:async()=>{
+  calls++;
+  if(calls===2)return new Promise(resolve=>{complete=()=>resolve(reply('MENU'));});
+  return reply('MENU');
+ }});
+ const question='quisiera conocer las opciones';
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(calls,1);
+ const pending=ai.classify('pos',question,{scope:'chat-b'});
+ assert.equal(calls,2);
+ configure('c');
+ complete();
+ assert.equal(await pending,null);
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(calls,3);
 });

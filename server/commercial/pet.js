@@ -505,6 +505,12 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   await send(sock,jid,'¿Confirmas cancelar esta cita? '+appointmentDetails(a)+'. Responde sí o no.');
   return true;
  }
+ function productCatalogText(){
+  const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
+  if(!products.length)return 'No hay productos disponibles para venta en este momento.';
+  const labels=products.map(p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP');
+  return 'Productos disponibles:\n'+labels.join('\n')+'\nUn encargado puede ayudarte con la compra.';
+ }
  async function agentHandle(m,sock,body,jid,media){
   const d=draft(jid),stage=d?.stage||(db.rescheduleDrafts[jid]?'reschedule':'idle'),text=String(body||''),n=manage.norm(text),type=mediaKind(media);
   async function replyAppointments(planned=false){
@@ -517,6 +523,27 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     return lines.join('\n');
    },planned);
    await send(sock,jid,response);return true;
+  }
+  if(agentOnly&&type==='text'){
+   const {verifiedRead}=require('./autonomous-agent');
+   const read=async(tool,lookup)=>{
+    await send(sock,jid,await verifiedRead(intelligence,'pet',lookup,false,tool));
+    return true;
+   };
+   if(/^(?:horarios?(?: de atencion)?|(?:a )?que hora (?:abren|cierran)|cual es (?:su|el) horario)$/.test(n)){
+    return read('business_hours',()=>{
+     const days=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+     const {weekdays,open,close}=db.settings;
+     return 'Horario de agenda: '+[...weekdays].sort((a,b)=>a-b).map(day=>days[day]).join(', ')+' de '+open+' a '+close+' (hora de Colombia). Los cupos se consultan por fecha.';
+    });
+   }
+   if(/^(?:que productos (?:venden|tienen)|catalogo de productos|productos disponibles)$/.test(n)){
+    return read('product_catalog',()=>productCatalogText());
+   }
+   if(/^(?:atencion humana|asesor|humano|(?:quiero |necesito )?hablar con (?:alguien|una persona|un humano|un asesor|el encargado))$/.test(n)){
+    await handoff(sock,jid,'Cliente solicita atención humana');
+    return true;
+   }
   }
   if(agentOnly&&type==='text'&&/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|estado de mi cita|como (?:esta|va|sigue) mi mascota|ya esta lista mi mascota)$/.test(n))return replyAppointments();
   const own=Object.values(db.owners).find(x=>x.jid===jid),pets=own?Object.values(db.pets).filter(x=>x.ownerUid===own.uid):[];
@@ -836,11 +863,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     const money=n=>'$ '+String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
     return {ok:true,terminal:true,verifiedText:'El precio depende del tamaño, estado del pelo y valoración de tu mascota. '+(ranges.length?'Rango orientativo:\n'+ranges.map(x=>x.breed+' · '+x.service+': '+money(x.min)+' a '+money(x.max)+' COP').join('\n'):'Cuéntame la raza y el servicio que necesitas.')+'\nEl valor final se confirma tras la valoración.'};
    }
-   if(tool==='product_catalog'){
-    const products=Object.values(db.products||{}).filter(p=>p.active!==false&&p.stock>0).slice(0,30);
-    const label=p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP';
-    return {ok:true,terminal:true,verifiedText:products.length?'Productos disponibles:\n'+products.map(label).join('\n')+'\nUn encargado puede ayudarte con la compra.':'No hay productos disponibles para venta en este momento.'};
-   }
+   if(tool==='product_catalog')return {ok:true,terminal:true,verifiedText:productCatalogText()};
    if(tool==='appointment_status'){
     const rows=owned().filter(a=>args.id?a.id===args.id:active(a)||a.status==='completed');
     return {ok:true,terminal:true,verifiedText:rows.length?rows.map(a=>appointmentDetails(a)+' · '+statusLabel[a.status]+(Number.isSafeInteger(a.price)?' · $'+a.price+' COP':'')).join('\n\n'):'No tienes citas que coincidan con la consulta.'};

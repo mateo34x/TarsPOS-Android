@@ -63,8 +63,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
  observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
 // The model receives neither the incoming message nor the result on this path.
-async function verifiedRead(intelligence,kind,read,planned=false){
- const tool=kind==='pet'?'appointment_status':'order_status';
+async function verifiedRead(intelligence,kind,read,planned=false,tool=kind==='pet'?'appointment_status':'order_status'){
  const result=await runAgent({intelligence,kind,planned,directTool:tool,tools:{[tool]:'read'},
   execute:()=>({ok:true,terminal:true,verifiedText:read()})});
  return result.text;

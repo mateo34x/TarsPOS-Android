@@ -756,3 +756,32 @@ test('PET exact live conversation preserves Lucas, golden, species, count and to
   assert.equal(lab.calls(),3);
  }
 });
+
+test('PET serves current hours and available inventory and hands off during a provider outage',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-grounded-reads-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const now=()=>instant('2026-12-14','10:00');
+ const sent=[];
+ const pos=createPet({dir,now,agentOnly:true,
+  intelligence:{enabled:()=>true,agentTurn:()=>assert.fail('No model is needed for an exact request')},
+  sendMessage:async(_,jid,text)=>sent.push({jid,text})
+ });
+ pos.admin({action:'settings',settings:{...defaults,enabled:true,weekdays:[2,4],open:'10:30',close:'17:00'}});
+ pos.admin({action:'saveProduct',name:'Cepillo',price:8000,stock:1});
+ pos.admin({action:'saveProduct',name:'Collar',price:12000,stock:0});
+ const first='10000000001@lid',second='10000000002@lid';
+ let id=0;
+ const ask=(jid,text)=>pos.handle({key:{remoteJid:jid,id:String(++id)},message:{conversation:text}},{},text);
+ await ask(first,'¿A qué hora abren?');
+ assert.match(sent.at(-1).text,/martes, jueves de 10:30 a 17:00/);
+ await ask(second,'¿Qué productos venden?');
+ assert.match(sent.at(-1).text,/Cepillo.*8[.,]000/);
+ assert.doesNotMatch(sent.at(-1).text,/Collar/);
+ await ask(first,'quiero hablar con una persona');
+ assert.match(sent.at(-1).text,/encargado/);
+ assert.deepEqual(sent.map(row=>row.jid),[first,second,first]);
+ const snapshot=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'),'utf8'));
+ assert.equal(snapshot.inbox[first].manual,true);
+ assert.notEqual(snapshot.inbox[second].manual,true);
+ assert.deepEqual(snapshot.appointments,{});
+});

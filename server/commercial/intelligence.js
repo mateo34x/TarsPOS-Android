@@ -331,8 +331,12 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   busy=true;try{
    const response=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+body.account+'/ai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+body.token,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'user',content:'Responde OK.'}],max_completion_tokens:128,temperature:0,store:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(8000),redirect:'error'});
    if(!response.ok){finish(slot,kind,null,true);throw Error('Cloudflare HTTP '+response.status+'; revisa token, permisos y plan.');}
-   const data=await response.json();finish(slot,kind,data);
-   if(!data.choices?.[0]?.message)throw Error('Respuesta de Cloudflare no válida');
+   const data=await response.json();
+   if(!/^OK\.?$/i.test(modelAnswer(data?.choices?.[0]?.message?.content))){
+    finish(slot,kind,data,true);
+    throw Error('Respuesta de Cloudflare no válida');
+   }
+   finish(slot,kind,data);
    fs.mkdirSync(root,{recursive:true,mode:0o700});
    const file=path.join(root,'config.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';
    try{fs.writeFileSync(tmp,JSON.stringify({account:body.account,token:body.token,enabled:true,verified:true,freePlanConfirmed:true}),{flag:'wx',mode:0o600});fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}
@@ -380,7 +384,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(c?.enabled!==true){if(agent)noteEvent(kind,'disabled');return null;}
   if(now()<cooldown||busy){if(agent)noteEvent(kind,'limited');return null;}
   const started=performance.now();
-  const key=crypto.createHash('sha256').update(kind+'|'+(agent?'agent-v1':compose?'compose|'+compose:turn?'turn':pairs?'items|'+JSON.stringify(pairs):'intent')+'|'+safe).digest('hex'),old=cache.get(key);
+  const key=crypto.createHash('sha256').update(c.account+'|'+c.token+'|'+kind+'|'+scope+'|'+(agent?'agent-v1':compose?'compose|'+compose:turn?'turn':pairs?'items|'+JSON.stringify(pairs):'intent')+'|'+safe).digest('hex'),old=cache.get(key);
   if(!agent&&old&&old.until>now())return structuredClone(old.intent);
   const who=scope?crypto.createHash('sha256').update(kind+'|'+scope).digest('hex'):'';
   const window=who?(recent.get(who)||[]).filter(t=>now()-t<600_000):[];
@@ -394,8 +398,12 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    let reportUsage;try{reportUsage=task?.modelCall();}catch{}
    const response=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+c.account+'/ai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},body:JSON.stringify({model:MODEL,messages:[{role:'system',content:prompt},{role:'user',content:safe}],max_completion_tokens:autonomous?700:agent?256:128,temperature:0,store:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(agent?18000:6000),redirect:'error'});
    if(!response.ok){noteEvent(kind,'provider_http');finish(slot,kind,null,true);cooldown=now()+([401,403,404,429].includes(response.status)?15*60_000:60_000);return null;}
-   const data=await response.json();const u=data?.usage??data?.result?.usage;try{reportUsage?.(u?.prompt_tokens??u?.input_tokens,u?.completion_tokens??u?.output_tokens);}catch{}const answer=modelAnswer(data.choices?.[0]?.message?.content);
-   if(config()?.enabled!==true){finish(slot,kind,data,true);return null;}
+   const data=await response.json();const u=data?.usage??data?.result?.usage;try{reportUsage?.(u?.prompt_tokens??u?.input_tokens,u?.completion_tokens??u?.output_tokens);}catch{}const answer=modelAnswer(data?.choices?.[0]?.message?.content);
+   const current=config();
+   if(current?.enabled!==true||current.account!==c.account||current.token!==c.token){
+    finish(slot,kind,data,true);
+    return null;
+   }
    const invalid=()=>{noteEvent(kind,'invalid_plan');finish(slot,kind,data,true);return autonomous?{invalidAutonomousPlan:true}:null;};
    let intent;
    if(autonomous){let parsed;try{parsed=JSON.parse(answer);}catch{return invalid();}if(!parsed||Object.keys(parsed).length!==2||typeof parsed.tool!=='string'||!(/^[a-z_]{1,40}$/).test(parsed.tool)||!parsed.args||typeof parsed.args!=='object'||Array.isArray(parsed.args)||JSON.stringify(parsed.args).length>8000)return invalid();intent=parsed;}
