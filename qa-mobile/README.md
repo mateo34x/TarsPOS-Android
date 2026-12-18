@@ -36,3 +36,7 @@ Activation verifies the new agent authentication before stopping the old instanc
 
 ## Release gates
 The included GitHub Actions workflow builds/debug-tests/lints Android and compiles an unsigned iPhone IPA on public standard runners. It does not deploy any Worker. Artifacts are only available once the workflow succeeds. Physical cross-network use, Apple signing, final business acceptance, real provider/WhatsApp and printer tests remain required before production. 
+
+## Corrección o renovación del certificado TLS
+
+Ejecuta `node qa-mobile/installer.mjs renew-cert pet`. Conserva las credenciales y datos; actualiza la huella en iOS.

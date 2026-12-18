@@ -37,13 +37,22 @@ function identity(root,name='identity.json',now=Date.now(),allowExpired=false){
  if(!cert.checkHost('tars.invalid')||(!allowExpired&&Date.parse(cert.validTo)<=a.cfg.expires))throw Error('Invalid QA TLS certificate');
  return a;
 }
-function generate(root,product,openssl='openssl'){
+function generateTLS(root,openssl='openssl'){
  const stage=fs.mkdtempSync(path.join(root,'.identity-'));
  try{
-  const cfg={environment:'qa',product,origin:QA,id:randomUUID(),key:randomBytes(32).toString('hex'),expires:Date.now()+86400000};
-  execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','3','-subj','/CN=tars.invalid','-addext','subjectAltName=DNS:tars.invalid','-keyout',path.join(stage,'key'),'-out',path.join(stage,'cert')],{stdio:'ignore',timeout:15000});
-  return {cfg,clientKey:randomBytes(32).toString('hex'),cert:fs.readFileSync(path.join(stage,'cert'),'utf8'),tlsKey:fs.readFileSync(path.join(stage,'key'),'utf8')};
+  execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','3','-subj','/CN=tars.invalid',
+   '-addext','subjectAltName=DNS:tars.invalid','-addext','basicConstraints=critical,CA:FALSE',
+   '-addext','keyUsage=critical,digitalSignature,keyEncipherment','-addext','extendedKeyUsage=serverAuth',
+   '-keyout',path.join(stage,'key'),'-out',path.join(stage,'cert')],{stdio:'ignore',timeout:15000});
+  const cert=fs.readFileSync(path.join(stage,'cert'),'utf8'),tlsKey=fs.readFileSync(path.join(stage,'key'),'utf8');
+  const parsed=new X509Certificate(cert);
+  if(!parsed.checkHost('tars.invalid')||!parsed.keyUsage?.includes('1.3.6.1.5.5.7.3.1'))throw Error('Invalid TLS server certificate');
+  return {cert,tlsKey};
  }finally{fs.rmSync(stage,{recursive:true,force:true})}
+}
+function generate(root,product,openssl='openssl'){
+ const cfg={environment:'qa',product,origin:QA,id:randomUUID(),key:randomBytes(32).toString('hex'),expires:Date.now()+86400000};
+ return {cfg,clientKey:randomBytes(32).toString('hex'),...generateTLS(root,openssl)};
 }
 export function registry(a){return {[a.cfg.id]:{product:a.cfg.product,agentHash:digest(a.cfg.key),expires:a.cfg.expires}}}
 function matchLink(p){const s=exists(p.link);if(s&&(!s.isSymbolicLink()||fs.readlinkSync(p.link)!==p.service))throw Error('Foreign service, not modified');return !!s}
@@ -101,6 +110,32 @@ export async function install({home,product,svdir,shell='/bin/sh',sv='sv',openss
  });
 }
 export function profile(a){return {product:a.cfg.product,url:a.cfg.origin+'/v1/mobile/'+a.cfg.id+'/client',fingerprint:new X509Certificate(a.cert).fingerprint256,key:a.clientKey,expires:a.cfg.expires}}
+export async function renewCertificate({home,product,svdir,sv='sv',openssl='openssl'}){
+ const p=paths(home,product,svdir);
+ return lock(p.root,async()=>{
+  verify(p,product);if(!matchLink(p))throw Error('Service not registered');
+  const current=identity(p.root,'identity.json',Date.now(),true);
+  const next={...current,...generateTLS(p.root,openssl)};
+  const parsed=new X509Certificate(next.cert);
+  if(!parsed.keyUsage?.includes('1.3.6.1.5.5.7.3.1')||Date.parse(parsed.validTo)<=Date.now()+86400000)throw Error('Invalid renewed certificate');
+  const pending=path.join(p.root,'.certificate-pending.json'),backup=path.join(p.root,'.certificate-backup.json');
+  write(pending,JSON.stringify(next));
+  const status=command(sv,p.link,'status'),wasRunning=status.startsWith('run:'),normallyDown=status.includes('normally down');
+  if(wasRunning){command(sv,p.link,'force-stop');if(!command(sv,p.link,'status').startsWith('down:'))throw Error('Stop not confirmed')}
+  fs.renameSync(path.join(p.root,'identity.json'),backup);
+  try{
+   fs.renameSync(pending,path.join(p.root,'identity.json'));
+   if(wasRunning)command(sv,p.link,normallyDown?'once':'up');
+   fs.unlinkSync(backup);
+   return profile(next);
+  }catch(error){
+   if(exists(path.join(p.root,'identity.json')))fs.renameSync(path.join(p.root,'identity.json'),pending);
+   fs.renameSync(backup,path.join(p.root,'identity.json'));
+   if(wasRunning)try{command(sv,p.link,normallyDown?'once':'up')}catch{}
+   throw error;
+  }finally{if(exists(pending))fs.unlinkSync(pending)}
+ });
+}
 export async function stageRenew({home,product,openssl='openssl'}){
  const root=rootOf(home,product);
  return lock(root,()=>{identity(root,'identity.json',Date.now(),true);const f=path.join(root,'pending.json');if(exists(f))return registry(identity(root,'pending.json'));const a=generate(root,product,openssl);write(f,JSON.stringify(a));return registry(a)});
@@ -168,6 +203,7 @@ async function main(){
  if(action==='install'){console.log(await install(opts)?'QA installed; disabled':'QA already installed');return;}
  const root=rootOf(home,product);
  if(action==='registry'){console.log(JSON.stringify(registry(identity(root,extra==='pending'?'pending.json':'identity.json'))));return}
+ if(action==='renew-cert'){if(!process.stdout.isTTY)throw Error('Display private profile only in Termux');console.log(JSON.stringify(await renewCertificate(opts),null,2));return}
  if(action==='stage-renew'){console.log(JSON.stringify(await stageRenew(opts)));return}
  if(action==='activate-renew'){console.log(JSON.stringify(await activate(opts)));return}
  if(action==='profile'){if(!process.stdout.isTTY)throw Error('Display private profile only in Termux');console.log(JSON.stringify(profile(identity(root)),null,2));return}

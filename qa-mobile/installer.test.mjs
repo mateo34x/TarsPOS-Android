@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';
-import {spawn} from 'node:child_process';import {once} from 'node:events';import {setTimeout as sleep} from 'node:timers/promises';
-import {install,startBackend,profile,registry,stageRenew,activate,control} from './installer.mjs';
+import {spawn} from 'node:child_process';import {X509Certificate} from 'node:crypto';import {once} from 'node:events';import {setTimeout as sleep} from 'node:timers/promises';
+import {install,startBackend,profile,registry,renewCertificate,stageRenew,activate,control} from './installer.mjs';
 const candidates={pos:process.env.TARS_CANDIDATE_POS,pet:process.env.TARS_CANDIDATE_PET};
 const read=(root,name='identity.json')=>JSON.parse(fs.readFileSync(path.join(root,name)));
 const base=home=>path.join(home,'.tars-mobile-candidates');
@@ -15,6 +15,7 @@ test('two installed commercial candidates: authenticated API, isolated catalog a
  for(const product of ['pos','pet']){
   const opts={...l,product,checkout:candidates[product]};assert.equal(await install(opts),true);assert.equal(await install(opts),false);
   const root=path.join(base(l.home),product),service=path.join(root,'service'),a=read(root);identities.push(a);
+  assert.ok(new X509Certificate(a.cert).keyUsage?.includes('1.3.6.1.5.5.7.3.1'));
   assert.equal(fs.statSync(path.join(root,'identity.json')).mode&0o777,0o600);
   assert.ok(fs.existsSync(path.join(service,'down')));assert.equal(profile(a).product,product);
   assert.ok(!JSON.stringify(registry(a)).includes(a.cfg.key));
@@ -39,12 +40,17 @@ test('two installed commercial candidates: authenticated API, isolated catalog a
 });
 test('rotation is staged, failed registration leaves original, confirmed rotation atomically replaces credentials and keeps data', {skip:!enabled||!process.env.TARS_RUNSV,timeout:25000},async t=>{
  const l=lab(t),opts={...l,product:'pos',checkout:candidates.pos};await install(opts);
- const root=path.join(base(l.home),'pos'),service=path.join(root,'service'),old=read(root);
+ const root=path.join(base(l.home),'pos'),service=path.join(root,'service');let old=read(root);
  const b=await startBackend(service,root,'pos',old);b.stop();await b.exit;
  const file=path.join(root,'data','business.json'),before=fs.readFileSync(file);
  const runsv=spawn(process.env.TARS_RUNSV,[service],{stdio:'ignore'}),exit=once(runsv,'exit');
  try{
  for(let i=0;i<50;i++){try{if(control(opts,'status').startsWith('down:'))break}catch{}await sleep(100)}
+ const oldCertificate=old.cert,oldKey=old.clientKey,oldID=old.cfg.id;
+ const renewedProfile=await renewCertificate(opts);old=read(root);
+ assert.notEqual(old.cert,oldCertificate);assert.equal(old.clientKey,oldKey);assert.equal(old.cfg.id,oldID);
+ assert.ok(new X509Certificate(old.cert).keyUsage?.includes('1.3.6.1.5.5.7.3.1'));
+ assert.equal(renewedProfile.key,old.clientKey);assert.equal(renewedProfile.url.includes(old.cfg.id),true);
  const pendingRegistry=await stageRenew(opts),pending=read(root,'pending.json');
  assert.equal(Object.keys(pendingRegistry)[0],pending.cfg.id);assert.notEqual(pending.cfg.id,old.cfg.id);assert.notEqual(pending.clientKey,old.clientKey);
  assert.deepEqual(await stageRenew(opts),pendingRegistry);
