@@ -15,7 +15,7 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: TARS Installer
+        CFBundleDisplayName: TARS POS QA
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         UILaunchScreen: {}
@@ -24,6 +24,6 @@ targets:
           NSAllowsArbitraryLoads: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.tars.pos.ios.installer
+        PRODUCT_BUNDLE_IDENTIFIER: com.tars.pos.ios.installer.qa
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_USER_SCRIPT_SANDBOXING: YES

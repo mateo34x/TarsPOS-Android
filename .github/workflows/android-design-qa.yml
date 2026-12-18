@@ -1,0 +1,116 @@
+name: POS Android Design 04 QA
+on:
+  push:
+    branches: [integration/tars-pos-design04-qa]
+    paths: ['app/**', '.github/workflows/android-design-qa.yml', 'server/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    if: github.ref == 'refs/heads/integration/tars-pos-design04-qa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: npm ci --prefix server
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+      - name: Verify and package APK
+        run: |
+          mkdir -p qa-output
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='45' versionName='1.0.14'"
+          cp "$apk" qa-output/TARS-POS-Design04-QA.apk
+          (cd qa-output && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-POS-Design04-QA
+          path: qa-output/
+          if-no-files-found: error
+      - uses: actions/checkout@v4
+        with:
+          ref: f35accfcdbf84ef88bd0f5134ffdf10fed1b19fc
+          path: approved-design
+          persist-credentials: false
+      - name: Build approved design for visual comparison
+        working-directory: approved-design
+        run: gradle :app:assembleDesignLab --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install verified emulator archives
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/tars-sdk"
+          mkdir -p "$sdk/system-images/android-35/google_apis"
+          ln -s "$ANDROID_HOME/platform-tools" "$sdk/platform-tools"
+          ln -s "$ANDROID_HOME/platforms" "$sdk/platforms"
+          curl --fail --location --retry 4 https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip -o "$RUNNER_TEMP/emulator.zip"
+          echo "5f7314368fc6c05c937f6991bb4106214dc389e7  $RUNNER_TEMP/emulator.zip" | sha1sum -c
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
+          curl --fail --location --retry 4 https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip -o "$RUNNER_TEMP/image.zip"
+          echo "0103e6dab21290c4b9d16550a3ce99476f884eef  $RUNNER_TEMP/image.zip" | sha1sum -c
+          unzip -q "$RUNNER_TEMP/image.zip" -d "$sdk/system-images/android-35/google_apis"
+          mkdir -p "$HOME/.android/avd/test.avd" qa-screens
+          printf 'path=%s/.android/avd/test.avd\ntarget=android-35\n' "$HOME" > "$HOME/.android/avd/test.ini"
+          cat > "$HOME/.android/avd/test.avd/config.ini" <<'EOF'
+          AvdId=test
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=system-images/android-35/google_apis/x86_64/
+          hw.ramSize=3072
+          hw.lcd.width=1080
+          hw.lcd.height=2160
+          hw.lcd.density=440
+          hw.keyboard=yes
+          disk.dataPartition.size=4G
+          EOF
+      - name: Exercise APK with the commercial POS API
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="$RUNNER_TEMP/tars-sdk" ANDROID_SDK_ROOT="$RUNNER_TEMP/tars-sdk"
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > qa-screens/emulator.log 2>&1 &
+          emulator=$!
+          trap 'kill "$emulator" 2>/dev/null || true' EXIT
+          timeout 120 adb wait-for-device
+          for ((i=0;i<90;i++)); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            kill -0 "$emulator"
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell wm dismiss-keyguard
+          adb install approved-design/app/build/outputs/apk/designLab/app-designLab.apk
+          python3 app/qa/design04-ui.py qa-screens --reference
+          bash app/qa/design04-ui.sh qa-output/TARS-POS-Design04-QA.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TARS-POS-Design04-UI
+          path: |
+            qa-screens/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.*
