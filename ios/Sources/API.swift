@@ -193,6 +193,7 @@ enum Vault {
     }
     @Published var nextOffset: Int? = nil
     private var token = ""
+    var localCatalogScope:String { SHA256.hash(data:Data((host+"|"+token).utf8)).map{String(format:"%02x",$0)}.joined() }
     private var accessProfile:AccessProfile?
     private var privateSession:URLSession?
     var privateCommercial:Bool {AccessProfile.privateOrigin(host)==host}
@@ -200,6 +201,7 @@ enum Vault {
         privateSession?.invalidateAndCancel();privateSession=nil;accessProfile=profile
         if let profile,profile.isPrivate,profile.valid{
             let c=URLSessionConfiguration.ephemeral;c.timeoutIntervalForRequest=25;c.urlCache=nil;c.httpCookieStorage=nil
+            if profile.isMobile { c.httpMaximumConnectionsPerHost=1 }
             privateSession=URLSession(configuration:c,delegate:NoRedirect(pinned:profile),delegateQueue:nil)
         }
     }
@@ -214,6 +216,7 @@ enum Vault {
     private var cachedOrigin:String?
     private var cachedUntil=Date.distantPast
     private var refreshing=false
+    private var dashboardFailures=0
     var remote:Bool {Self.validRegistry(host)}
     static func validRegistry(_ value:String)->Bool {
         value.range(of:"^https://[a-z0-9-]+\\.[a-z0-9-]+\\.workers\\.dev$",options:.regularExpression) != nil
@@ -384,7 +387,7 @@ enum Vault {
         return result
     }
     func streamInbox() async {
-        guard networkAvailable,!remote,mode=="real" else{return}
+        guard networkAvailable,!remote,accessProfile?.isMobile != true,mode=="real" else{return}
         let g=generation
         var delay: UInt64 = 5
         while g==generation && !Task.isCancelled {
@@ -465,7 +468,7 @@ enum Vault {
                 } else {
                     orders=firstPage + Array(orders.dropFirst(firstPage.count))
                 }
-                lastConnected=Date();dashboard=d;connected=true
+                dashboardFailures=0;lastConnected=Date();dashboard=d;connected=true
                 connectionStatus=remote ? "HTTPS · Piloto verificado":secureCommercial ? "HTTPS · Comercial Access":accessProfile?.isMobile==true ? "Datos móviles · TLS":privateCommercial ? "HTTPS · Cloudflare Private":"Servidor privado conectado"
                 if !remote && inboxStreamID == nil && (mode == "real" || !inboxLoaded) {
                     guard let i=try? await request("inbox") else{return}
@@ -478,7 +481,7 @@ enum Vault {
                 if f == filter { return }
             } catch is CancellationError { return }
             catch {
-                if g==generation && !Task.isCancelled { markDisconnected(error.localizedDescription) }
+                if g==generation && !Task.isCancelled { dashboardFailures+=1; if !connected || dashboardFailures>=2 { markDisconnected(error.localizedDescription) } else { connectionStatus="Reconectando · sesión conservada" } }
                 return
             }
         } while !Task.isCancelled && g==generation && !busy

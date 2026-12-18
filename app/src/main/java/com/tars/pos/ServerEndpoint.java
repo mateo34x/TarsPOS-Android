@@ -22,7 +22,9 @@ import okhttp3.OkHttpClient;
 
 final class ServerEndpoint {
     final String origin, address, pin;
-    private static ServerEndpoint lastPrivate;
+    private static ServerEndpoint lastPrivate, lastMobile;
+    private ServerEndpoint relay;
+    private javax.net.ssl.SSLSocketFactory sockets;
     private SSLContext context;
     private X509TrustManager trust;
 
@@ -33,8 +35,13 @@ final class ServerEndpoint {
     static ServerEndpoint parse(String input,String fingerprint) {
         if(input==null)return null;
         String origin=input.trim(), pin=normalizePin(fingerprint);
-        if(MobileTunnel.matches(origin)&&pin.matches("[a-f0-9]{64}"))
-            return new ServerEndpoint(origin,"mobile",pin);
+        if(MobileTunnel.matches(origin)&&pin.matches("[a-f0-9]{64}")){
+            synchronized(ServerEndpoint.class){
+                if(lastMobile==null||!lastMobile.origin.equals(origin)||!lastMobile.pin.equals(pin))
+                    lastMobile=new ServerEndpoint(origin,"mobile",pin);
+                return lastMobile;
+            }
+        }
         if(MainActivity.validHost(origin))return new ServerEndpoint("http://"+origin+":8766",origin,"");
         if(origin.endsWith("/"))origin=origin.substring(0,origin.length()-1);
         if(!origin.matches("https://[0-9.]{7,15}:8766")||!pin.matches("[a-f0-9]{64}"))return null;
@@ -75,9 +82,11 @@ final class ServerEndpoint {
         return result.toString();
     }
 
-    ServerEndpoint transport(String key)throws IOException,GeneralSecurityException{
+    synchronized ServerEndpoint transport(String key)throws IOException,GeneralSecurityException{
         if(!"mobile".equals(address))return this;
-        return new ServerEndpoint("https://127.0.0.1:"+MobileTunnel.open(origin,key),"relay",pin);
+        String local="https://127.0.0.1:"+MobileTunnel.open(origin,key);
+        if(relay==null||!relay.origin.equals(local))relay=new ServerEndpoint(local,"relay",pin);
+        return relay;
     }
     private boolean relayPeer(String host,javax.net.ssl.SSLSession session){
         try{
@@ -96,7 +105,7 @@ final class ServerEndpoint {
         connection.setInstanceFollowRedirects(false);
         if(encrypted()){
             HttpsURLConnection tls=(HttpsURLConnection)connection;
-            tls.setSSLSocketFactory(ssl().getSocketFactory());
+            tls.setSSLSocketFactory(socketFactory());
             if("relay".equals(address))tls.setHostnameVerifier(this::relayPeer);
         }
         return connection;
@@ -110,6 +119,10 @@ final class ServerEndpoint {
         return builder.build();
     }
 
+    private synchronized javax.net.ssl.SSLSocketFactory socketFactory()throws GeneralSecurityException {
+        if(sockets==null)sockets=ssl().getSocketFactory();
+        return sockets;
+    }
     private synchronized SSLContext ssl()throws GeneralSecurityException {
         if(context!=null)return context;
         SSLContext result=SSLContext.getInstance("TLS");

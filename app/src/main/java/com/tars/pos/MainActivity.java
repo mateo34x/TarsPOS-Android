@@ -134,6 +134,7 @@ public class MainActivity extends AppCompatActivity {
   ServerEndpoint target=ServerEndpoint.parse(session.host,session.pin);
   if(target==null||!session.key.matches("[a-f0-9]{64}"))throw new IOException("Configuración de acceso inválida");
   HttpURLConnection c=target.transport(session.key).open(endpoint,session.test,params);
+  boolean reusable=false;
   try{
    c.setInstanceFollowRedirects(false);
    c.setConnectTimeout(5000);
@@ -149,7 +150,7 @@ public class MainActivity extends AppCompatActivity {
    int code=c.getResponseCode();
    TarsDiagnostics.record(TarsDiagnostics.Event.HTTP_STATUS,code,0);
    if(code==401)throw new HttpRejected(code);
-   if(code==304&&cached!=null)return cached;
+   if(code==304&&cached!=null){try(InputStream in=c.getInputStream()){}reusable=true;return cached;}
    InputStream input=code>=200&&code<300?c.getInputStream():c.getErrorStream();
    if(input==null)throw new IOException("HTTP "+code);
    ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -166,8 +167,9 @@ public class MainActivity extends AppCompatActivity {
     String tag=c.getHeaderField("ETag");
     if(tag!=null)result.put("_etag",tag);
    }
+   reusable=true;
    return result;
-  }finally{c.disconnect();}
+  }finally{if(!reusable)c.disconnect();}
  }
  // Compare actual data, not the timestamp generated for each API response.
  static boolean sameJson(Object a,Object b,boolean root){
