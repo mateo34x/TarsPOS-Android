@@ -1,0 +1,68 @@
+name: POS Android Design 04 QA
+on:
+  push:
+    branches: [integration/tars-pos-design04-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    if: github.ref == 'refs/heads/integration/tars-pos-design04-qa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: npm ci --prefix server
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+      - name: Verify and package APK
+        run: |
+          mkdir -p qa-output
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pos.installer' versionCode='45' versionName='1.0.14'"
+          cp "$apk" qa-output/TARS-POS-Design04-QA.apk
+          (cd qa-output && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-POS-Design04-QA
+          path: qa-output/
+          if-no-files-found: error
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise APK with the commercial POS API
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash app/qa/design04-ui.sh qa-output/TARS-POS-Design04-QA.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TARS-POS-Design04-UI
+          path: |
+            qa-screens/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.*
