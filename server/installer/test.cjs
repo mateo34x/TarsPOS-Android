@@ -12,14 +12,14 @@ test('catalog CRUD, price history, WhatsApp parser and restart',async()=>{
   await assert.rejects(a({action:'enabled',value:true},false));
   await a({action:'catalog',operation:'add',revision:0,name:'Hamburguesa',price:12000});
   await a({action:'catalog',operation:'add',revision:1,name:'Gaseosa',price:3000});
-  assert.deepEqual(commercial.parseItems('dos hamburguesas y una gaseosa'),[{i:0,q:2},{i:1,q:1}]);
+  assert.deepEqual(pos.parseItems('dos hamburguesas y una gaseosa'),[{i:0,q:2},{i:1,q:1}]);
   await assert.rejects(a({action:'catalog',operation:'add',revision:1,name:'Otro',price:2000}));
   await a({action:'create',requestId:'11111111-1111-4111-8111-111111111111',items:[{i:0,q:1}],payment:'cash',cash:12000});
   await a({action:'catalog',operation:'edit',revision:2,index:0,name:'Hamburguesa especial',price:15000});
   await a({action:'catalog',operation:'delete',revision:3,index:1});
   await assert.rejects(a({action:'create',requestId:'22222222-2222-4222-8222-222222222222',items:[{i:0,q:1}],payment:'cash',cash:12000}));
-  assert.equal(commercial.parseItems('gaseosa'),null);
-  assert.deepEqual(commercial.parseItems('hamburguesa especial'),[{i:2,q:1}]);
+  assert.equal(pos.parseItems('gaseosa'),null);
+  assert.deepEqual(pos.parseItems('hamburguesa especial'),[{i:2,q:1}]);
   pos=commercial.createPOS(options);d=pos.appSnapshot(true,false);
   assert.equal(d.sales,12000);assert.equal(d.orders[0].items[0].price,12000);assert.equal(d.orders[0].items[0].name,'Hamburguesa');
   assert.equal(d.products[0].active,false);assert.equal(d.products[2].price,15000);
