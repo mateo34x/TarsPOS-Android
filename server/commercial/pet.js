@@ -511,8 +511,20 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const labels=products.map(p=>p.name+' · $ '+String(p.price).replace(/\B(?=(\d{3})+(?!\d))/g,'.')+' COP');
   return 'Productos disponibles:\n'+labels.join('\n')+'\nUn encargado puede ayudarte con la compra.';
  }
+ function availabilityText(request,d,service){
+  const count=request.count||d?.count||1;
+  const selected=d?.service||serviceAt(service);
+  const options=selected?[selected]:db.settings.services;
+  return options.map(s=>{
+   const slots=available(request.date,reservedMinutes(s.minutes)*count);
+   if(request.hour)return s.name+': '+(slots.includes(request.hour)?'hay disponibilidad preliminar':'no hay disponibilidad para esa hora');
+   return s.name+': '+(slots.length?slots.join(' · '):'sin cupos');
+  }).join('\n');
+ }
  async function agentHandle(m,sock,body,jid,media){
   const d=draft(jid),stage=d?.stage||(db.rescheduleDrafts[jid]?'reschedule':'idle'),text=String(body||''),n=manage.norm(text),type=mediaKind(media);
+  const requested=booking.parseBooking(text,today(now()),true);
+  const service=manage.serviceIndex(text,db.settings.services);
   async function replyAppointments(planned=false){
    const response=await require('./autonomous-agent').verifiedRead(intelligence,'pet',()=>{
     const current=Object.values(db.appointments).filter(a=>a.jid===jid&&(active(a)||a.status==='completed'))
@@ -537,6 +549,14 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
      return 'Horario de agenda: '+[...weekdays].sort((a,b)=>a-b).map(day=>days[day]).join(', ')+' de '+open+' a '+close+' (hora de Colombia). Los cupos se consultan por fecha.';
     });
    }
+   if(/^(?:hay (?:cupo|disponibilidad|horarios?)|(?:tienen|tienes) (?:cupo|disponibilidad|horarios?)|que (?:cupos|horarios) (?:tienen|hay))\b/.test(n)){
+    return read('appointment_availability',()=>{
+     if(requested?.unsupported||requested?.separate)return 'Indica cada fecha y hora por separado para consultar horarios.';
+     if(!requested?.date)return '¿Para qué día deseas consultar la disponibilidad?';
+     const hour=requested.hour?' a las '+requested.hour:'';
+     return 'Disponibilidad para '+requested.date+hour+':\n'+availabilityText(requested,d,service)+'\nSujeta a confirmación final.';
+    });
+   }
    if(/^(?:que productos (?:venden|tienen)|catalogo de productos|productos disponibles)$/.test(n)){
     return read('product_catalog',()=>productCatalogText());
    }
@@ -548,14 +568,13 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(agentOnly&&type==='text'&&/^(?:mis citas|ver mis citas|cuando es mi cita|a que hora es mi cita|tengo cita|ver mi cita|estado de mi cita|como (?:esta|va|sigue) mi mascota|ya esta lista mi mascota)$/.test(n))return replyAppointments();
   const own=Object.values(db.owners).find(x=>x.jid===jid),pets=own?Object.values(db.pets).filter(x=>x.ownerUid===own.uid):[];
   const rows=Object.values(db.appointments).filter(a=>a.jid===jid&&active(a));
-  const requested=booking.parseBooking(text,today(now()),true),last=lastService(jid,d);
+  const last=lastService(jid,d);
   const extracted=extractIntake(text,db.settings.services,today(now()));
   const repeat=/\b(?:lo de siempre|de siempre|como siempre|mismo servicio|servicio habitual|ultimo servicio|servicio anterior|el ultimo|repetir|repite)\b/.test(n);
   const resume=/^(?:quiero |quisiera |deseo )?(?:continuar|seguir|retomar|sigamos|continuemos)(?: (?:con |la |mi |esta |el |esa |solicitud|cita|reserva|proceso|por favor)){0,8}$/.test(n);
   const cancelCue=/\b(?:cancelar|cancela|anular|anula|salir|cerrar|abandonar|no quiero continuar)\b/.test(n)&&!/\bno (?:quiero |deseo )?(?:cancelar|anular)\b/.test(n);
   const restartCue=/\b(?:reiniciar|desde cero|de nuevo|nuevamente|volver a empezar|empezar otra vez)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
   const newPetCue=/\b(?:otr[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa])|(?:nuev[oa] (?:perrit[oa]|perr[oa]|mascota|gatit[oa]|gat[oa]))|registrar otra mascota)\b/.test(n);
-  const service=manage.serviceIndex(text,db.settings.services);
   const context={hasPendingCorrection:!!d?.pendingCorrection,hasPendingConfirmation:stage==='confirm'||!!db.cancelChoices[jid],hasOwner:!!d?.owner&&!!d?.phone,hasPetProfile:!!d?.pet&&!!d?.breed,hasObservations:!!d&&Object.hasOwn(d,'observations'),isCorrection:extracted.correction,hasStructuredData:Object.keys(extracted.patch).length>0,isNewPet:newPetCue,newPetSelected:!!d?.newPetSelected,expectedField:stage==='returnSex'?'sex':stage==='intake'?(d.agentAwait||nextIntake(d)):undefined,draft:!!d,knownCustomer:!!own,knownPet:!newPetCue&&!d?.newPetSelected&&(!!d?.petUid||pets.length===1),previousService:!!last,activeAppointment:rows.length>0,hasSchedule:!!(d?.plan?.date||d?.date),hasCount:!!requested?.count,hasDate:!!requested?.date,hasHour:!!requested?.hour,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(text),hasNumber:/^\d+$/.test(text.trim()),hasSelection:/^\d+$/.test(text.trim())||!!serviceAt(service),hasService:!!d?.service||!!serviceAt(service),hasPhoto:type==='image',hasData:!!d&&!!text,isConfirmation:bookingConsent(body)||/^(?:acepto|dale|listo|perfecto)$/.test(n),isCancellation:cancelCue,isRestart:restartCue,isResume:resume,isRepeat:repeat};
   let plan;try{plan=await intelligence.agentTurn('pet',body,{scope:jid,stage,media:type,context});}catch{}
   const note=x=>{try{intelligence.noteRoute?.('pet',x);}catch{}};
@@ -685,10 +704,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   if(plan.action==='AVAILABILITY'){
    if(!requested?.date)return respond('¿Para qué día deseas consultar la disponibilidad?');
    if(requested.unsupported||requested.separate)return respond('Indica cada fecha y hora por separado para revisar los horarios.');
-   const count=requested.count||d?.count||1;
-   const options=d?.service?[d.service]:serviceAt(service)?[serviceAt(service)]:db.settings.services;
-   const results=options.map(s=>({name:s.name,slots:available(requested.date,reservedMinutes(s.minutes)*count)}));
-   const availableText=results.map(r=>r.name+': '+(requested.hour?(r.slots.includes(requested.hour)?'hay disponibilidad preliminar':'no hay disponibilidad para esa hora'):r.slots.length?r.slots.join(' · '):'sin cupos')).join('\n');
+   const availableText=availabilityText(requested,d,service);
    if(d&&stage==='count'&&requested.count&&/\b(?:agendar|reservar|solicitar|cita)\b/.test(n))return run(text,'BOOK');
    if(d&&requested.hour&&requested.count&&['count','returnService','service'].includes(stage)){
     // Retain the customer supplied date/hour but never book on a read-only check.

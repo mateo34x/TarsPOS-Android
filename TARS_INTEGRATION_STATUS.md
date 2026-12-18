@@ -1,15 +1,15 @@
 # Estado de integración · Intelligence PET
 
-Base de integración verificada en GitHub: `321204c` en `integration/pet-termux-20261217`. Este candidato se revisa en `integration/tars-intelligence-pet-qa`.
+Base de integración verificada en GitHub: `321204c` en `integration/pet-termux-20261217`. La primera revisión quedó en `af994ab` ([PR 5](https://github.com/mateo34x/TarsPOS-Android/pull/5)).
 
 | Área | Estado y evidencia |
 | --- | --- |
-| Inventario y horarios | El flujo activo de Intelligence lee el horario configurado y el catálogo comercial. Los productos sin existencias quedan fuera de la respuesta. La consulta de catálogo comparte el filtro con el agente de laboratorio. |
+| Inventario y horarios | El flujo activo de Intelligence lee el horario configurado y el catálogo comercial. Los productos sin existencias quedan fuera de la respuesta. Las consultas directas de cupos leen la agenda para la fecha solicitada sin crear una reserva. La consulta de catálogo comparte el filtro con el agente de laboratorio. |
 | Contexto y permisos | La atención humana explícita queda registrada en Inbox durante una caída del proveedor. La prueba de regresión verifica dos conversaciones y comprueba que la derivación no modifica la otra ni registra citas. Se mantienen el aislamiento de citas, las confirmaciones y los controles de capacidad. |
-| Proveedor | La comprobación de configuración exige la respuesta OK y conserva credenciales si la prueba falla. Una rotación invalida la caché y descarta respuestas en curso de la configuración anterior. Se verifica con respuestas de prueba, sin invocar Workers AI. |
-| Conversaciones y contratos | 253 pruebas Node de contratos, aislamiento, inventario, citas, enrutamiento, transporte e instalación. `npm test --prefix server` ejecuta además la suite de regresión comercial y la prueba de carga y revocación WebSocket. Las conversaciones automatizadas usan sockets sintéticos. |
+| Proveedor | La comprobación de configuración exige la respuesta OK y conserva credenciales si la prueba falla. Una rotación invalida la caché y descarta respuestas en curso de la configuración anterior. El enfriamiento por autenticación se libera al cambiar la credencial y el de cuota se conserva para la misma cuenta. Se verifica con respuestas de prueba, sin invocar Workers AI. |
+| Conversaciones y contratos | 271 pruebas Node de contratos, aislamiento, inventario, citas, enrutamiento, transporte e instalación. `npm test --prefix server` superó 41 pruebas comerciales y los chequeos de sesión, carga y revocación WebSocket. Las conversaciones automatizadas usan sockets sintéticos. |
 | Termux e instalación | El smoke test Linux arranca el proceso PET y verifica HTTP y rechazo de una clave ajena. Las pruebas de actualización comprueban respaldo y reversión con supervisor simulado. |
-| Transporte y clientes | Candidato basado en la rama con WSS y TLS interno. Quedan por verificar Termux físico, las aplicaciones PET conectadas al agente de QA y el cambio entre operadores. |
+| Transporte y clientes | El Worker aislado y el runtime real verificaron WSS y TLS interno, con rechazo de credenciales ajenas y caducadas, concurrencia y reconexión tras una interrupción. Android PET compiló y pasó 20 pruebas unitarias y lint con cero errores. Quedan por verificar Termux físico, las aplicaciones PET conectadas al agente de QA y el cambio entre operadores. |
 | Bloqueado | No hay número ni sesión WhatsApp de QA autorizados en el entorno, ni credenciales de Workers AI de QA con presupuesto verificado. Falta la validación de extremo a extremo con ambos servicios y la cobertura funcional de políticas y promociones. GitHub devuelve 404 para `mateo34x/TarsPOS` con el acceso conectado. |
 
 ## Contratos, actualización y reversión
@@ -21,10 +21,13 @@ Usar un directorio PET dedicado de QA y el actualizador `pet/upgrade-runtime.sh`
 ```sh
 npm ci --prefix server
 npm test --prefix server
-node --test server/installer/*test.cjs server/qa/*test.cjs server/commercial/*test.cjs central/*test.mjs central/cloudflare/*test.mjs central/mobile-qa/*test.cjs pet/*test.cjs pet/*test.mjs
+node --test server/installer/*test.cjs server/qa/*test.cjs server/commercial/*test.cjs central/*test.mjs central/cloudflare/*test.mjs central/mobile-qa/*test.cjs pet/*test.cjs pet/*test.mjs server/qa/autonomous-lab/*.test.cjs ios/autoconnect/test.mjs
 bash server/qa/runtime-smoke.sh
 bash pet/autonomous-upgrade-test.sh
 bash server/installer/upgrade-integrity-test.sh
 bash server/installer/supervisor-ready-test.sh
 bash server/installer/identity-test.sh
+npm ci --prefix central/mobile-qa
+node central/mobile-qa/worker-test.mjs central/cloudflare pet
+bash central/mobile-qa/e2e.sh . --isolated
 ```

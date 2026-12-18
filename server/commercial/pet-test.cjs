@@ -777,9 +777,14 @@ test('PET serves current hours and available inventory and hands off during a pr
  await ask(second,'¿Qué productos venden?');
  assert.match(sent.at(-1).text,/Cepillo.*8[.,]000/);
  assert.doesNotMatch(sent.at(-1).text,/Collar/);
+ await ask(first,'¿Hay cupo mañana para baño?');
+ assert.match(sent.at(-1).text,/2026-12-15/);
+ assert.match(sent.at(-1).text,/10:30/);
+ await ask(second,'¿Hay cupo hoy para baño?');
+ assert.match(sent.at(-1).text,/sin cupos/);
  await ask(first,'quiero hablar con una persona');
  assert.match(sent.at(-1).text,/encargado/);
- assert.deepEqual(sent.map(row=>row.jid),[first,second,first]);
+ assert.deepEqual(sent.map(row=>row.jid),[first,second,first,second,first]);
  const snapshot=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'),'utf8'));
  assert.equal(snapshot.inbox[first].manual,true);
  assert.notEqual(snapshot.inbox[second].manual,true);

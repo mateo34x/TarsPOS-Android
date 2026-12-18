@@ -284,3 +284,30 @@ test('a credential rotation invalidates cached and in-flight provider answers',a
  assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
  assert.equal(calls,3);
 });
+
+
+test('a replacement token clears authentication cooldown while retaining account quota cooldown',async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-cooldown-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const dir=path.join(home,'.tars-intelligence');
+ fs.mkdirSync(dir);
+ const configure=token=>fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({
+  enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:token.repeat(40)
+ }),{mode:0o600});
+ let hits=0;
+ const ai=createIntelligence({home,fetcher:async()=>({ok:false,status:++hits===1?401:429})});
+ const ask=()=>ai.classify('pos','quisiera conocer las opciones');
+ configure('b');
+ assert.equal(await ask(),null);
+ assert.equal(ai.status('pos').cooldown,true);
+ await ask();
+ assert.equal(hits,1);
+ configure('c');
+ assert.equal(ai.status('pos').cooldown,false);
+ assert.equal(await ask(),null);
+ assert.equal(hits,2);
+ configure('d');
+ assert.equal(ai.status('pos').cooldown,true);
+ await ask();
+ assert.equal(hits,2);
+});
