@@ -2,11 +2,13 @@
 import json
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 
 OUTPUT = pathlib.Path(sys.argv[1])
 REFERENCE = sys.argv[2] == '--reference'
@@ -54,6 +56,38 @@ def dashboard():
         return json.load(response)
 
 
+def choose_photo():
+    name = 'foto-producto-qa.png'
+    file = OUTPUT.parent / name
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+    size = 64
+    header = struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)
+    stripe = bytes([0]) + bytes([104, 173, 121]) * size
+    other = bytes([0]) + bytes([63, 136, 205]) * size
+    pixels = zlib.compress(stripe * (size // 2) + other * (size // 2))
+    file.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header)
+                     + chunk(b'IDAT', pixels) + chunk(b'IEND', b''))
+    dest = f'/sdcard/Download/{name}'
+    adb('push', str(file), dest)
+    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', f'file://{dest}')
+    tap(wait_for('Añadir foto'))
+    root = tree()
+    photo = find(root, name)
+    if photo is None:
+        drawer = find(root, 'Show roots')
+        if drawer is None:
+            drawer = find(root, 'Open navigation drawer')
+        if drawer is not None:
+            tap(drawer)
+            tap(wait_for('Downloads'))
+        photo = wait_for(name)
+    tap(photo)
+    wait_for('Cambiar foto')
+    shot('editor-con-foto')
+
+
 def main():
     adb('reverse', 'tcp:8766', 'tcp:8766')
     adb('shell', 'am', 'start', '-W', '-n', f'{PACKAGE}/com.tars.pos.MainActivity')
@@ -76,6 +110,7 @@ def main():
     tap(fab)
     wait_for('Guardar cambios')
     shot('editor')
+    choose_photo()
     fields = [node for node in tree().iter('node') if node.get('class') == 'android.widget.EditText']
     assert len(fields) == 2, 'El editor debe mostrar nombre y precio'
     tap(fields[0])
@@ -89,6 +124,8 @@ def main():
     wait_for('¡Listo!')
     assert any(item['name'] == 'ProductoQA' and item['price'] == 9900
                for item in dashboard()['products'])
+    files = adb('shell', 'run-as', PACKAGE, 'ls', 'files').decode()
+    assert any(path.startswith('product-') and path.endswith('.jpg') for path in files.splitlines())
     time.sleep(2.5)
     adb('shell', 'input', 'swipe', '120', '650', '120', '380', '350')
     assert find(tree(), 'Añadir producto') is None
@@ -100,7 +137,7 @@ def main():
     shot('pantalla-estrecha')
     adb('shell', 'wm', 'size', 'reset')
     adb('shell', 'wm', 'density', 'reset')
-    print('Conexión, escritura en catálogo, editor, FAB y tamaño de pantalla verificados.')
+    print('Conexión, escritura en catálogo, foto local, FAB y tamaño de pantalla verificados.')
 
 
 def reference():
