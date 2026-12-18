@@ -12,7 +12,7 @@ function sv(action,dir) {
 }
 function running(dir) {
   try {
-    if (existsSync(join(dir,'down'))) return 0;
+    // The down file controls the next runsv startup. A manual start can still be live.
     const status=sv('status',dir).split(';')[0];
     if (status.includes('want down') || status.includes('paused')) return 0;
     return Number(status.match(/^run: .*: \(pid (\d+)\)/)?.[1] || 0);
@@ -135,7 +135,12 @@ async function selfTest(){
     await until(()=>active(petAgent) && running(petAgent)!==old);
     assert.equal(running(pet),runtime);
     console.log('PASS 3 · agente recuperado sin reiniciar PET');
+    // Disabling autostart must not detach a live session.
     writeFileSync(flag,'');
+    await wait(900);
+    assert.equal(running(pet),runtime);
+    assert.ok(active(petAgent));
+    console.log('PASS 4 · desactivar arranque automático conserva el agente activo');
     sv('down',pet);
     await until(()=>!active(petAgent));
     await shutdown(pet);
@@ -143,9 +148,21 @@ async function selfTest(){
     await wait(1200);
     assert.ok(!running(pet) && !active(petAgent));
     assert.ok(active(posAgent) && running(pos)===initialPos);
-    console.log('PASS 4 · bloqueo persistente tras reiniciar runsv, POS sin cambios');
+    console.log('PASS 5 · bloqueo persistente tras reiniciar runsv, POS sin cambios');
+    sv('up',pet);
+    await until(()=>active(petAgent));
+    assert.ok(existsSync(flag) && running(pet) && running(pos)===initialPos);
+    console.log('PASS 6 · inicio manual con arranque automático desactivado');
+    sv('down',pet);
+    await until(()=>!running(pet) && !active(petAgent));
+    unlinkSync(flag);
+    await shutdown(pet);
+    await launch(pet);
+    await until(()=>active(petAgent));
+    assert.ok(active(posAgent) && running(pos)===initialPos);
+    console.log('PASS 7 · arranque habilitado al reiniciar el supervisor de prueba');
   }finally{await cleanup();}
-  console.log('PASS · 4 pruebas. Servicios temporales retirados.');
+  console.log('PASS · 7 pruebas. Servicios temporales retirados.');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   await selfTest();
