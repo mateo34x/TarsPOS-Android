@@ -1267,12 +1267,22 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
   return true;
  }
  if(agentOnly&&kind==='text'){
-  const {verifiedRead}=require('./autonomous-agent');
+  const {verifiedRead,publicInfoQuestion,publicInfoAnswer}=require('./autonomous-agent');
   if(/^(?:horarios?(?: de atencion)?|(?:a )?que hora (?:abren|cierran)|cual es (?:su|el) horario)$/.test(n)){
    await reply(await verifiedRead(intelligence,'pos',()=>{
     const hours=profile().hours?.trim();
     return hours?'Horario publicado: '+hours:'No tengo un horario publicado. Puedes consultar al encargado.';
    },false,'business_hours'));
+   return true;
+  }
+  const publicField=publicInfoQuestion(n);
+  if(publicField){
+   await reply(await verifiedRead(intelligence,'pos',()=>publicInfoAnswer(profile(),publicField),false,'business_public_info'));
+   return true;
+  }
+  if(/^(?:inventario|stock|existencias|(?:cuantas|cuantos) unidades (?:hay|tienen))$/.test(n)){
+   await reply(await verifiedRead(intelligence,'pos',()=>service().open?
+    'No tengo cantidades de inventario verificadas. Puedes consultar al encargado.\n'+menu():service().message,false,'product_catalog'));
    return true;
   }
   if(menuIntent(n)){

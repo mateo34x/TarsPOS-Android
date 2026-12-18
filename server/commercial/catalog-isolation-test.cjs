@@ -41,5 +41,10 @@ test('POS reads, pricing and catalog mutations stay within the selected business
  await first.appAction(null,{action:'catalog',operation:'edit',revision:1,index:0,name:'Empanada',price:4200},false);
  assert.match(await send(first,'precios','price'),/Empanada.*4[.,]200/);
  assert.match(await send(second,'precios','price'),/Arepa.*6[.,]000/);
- assert.equal(messages.length,6);
+ await first.updateBusiness({revision:1,promotions:'Descuento los lunes.',policies:'Cambios dentro de las primeras dos horas.'},()=>{});
+ assert.match(await send(first,'¿Hay promociones?','promo'),/Descuento los lunes/);
+ assert.match(await send(second,'¿Hay promociones?','promo'),/No tengo información verificada/);
+ assert.match(await send(first,'Política de cambios','policy'),/dos horas/);
+ assert.match(await send(first,'Inventario','stock'),/No tengo cantidades de inventario verificadas/);
+ assert.equal(messages.length,10);
 });
