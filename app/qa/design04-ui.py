@@ -9,7 +9,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 OUTPUT = pathlib.Path(sys.argv[1])
-ACCESS = pathlib.Path(sys.argv[2]).read_text().strip()
+REFERENCE = sys.argv[2] == '--reference'
+ACCESS = '' if REFERENCE else pathlib.Path(sys.argv[2]).read_text().strip()
 PACKAGE = 'com.tars.pos.installer'
 
 
@@ -94,13 +95,28 @@ def main():
     shot('catalogo-desplazado')
     adb('shell', 'wm', 'size', '720x1440')
     adb('shell', 'wm', 'density', '360')
-    wait_for('Productos')
+    wait_for('Café')
+    assert find(tree(), 'Productos') is not None
     shot('pantalla-estrecha')
+    adb('shell', 'wm', 'size', 'reset')
+    adb('shell', 'wm', 'density', 'reset')
     print('Conexión, escritura en catálogo, editor, FAB y tamaño de pantalla verificados.')
 
 
+def reference():
+    adb('shell', 'am', 'start', '-W', '-n', f'{PACKAGE}.designlab/com.tars.pos.MainActivity')
+    wait_for('Nueva venta')
+    shot('referencia-inicio')
+    tap(wait_for('Ajustes'))
+    tap(wait_for('Productos'))
+    shot('referencia-catalogo')
+    tap(wait_for('Añadir producto'))
+    wait_for('Guardar cambios')
+    shot('referencia-editor')
+
+
 try:
-    main()
+    reference() if REFERENCE else main()
 except Exception:
-    shot('error')
+    shot('error-referencia' if REFERENCE else 'error')
     raise

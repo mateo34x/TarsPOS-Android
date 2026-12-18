@@ -57,9 +57,18 @@ final class LabCatalog {
         visible=show;
         fab.animate().cancel();
         fab.setEnabled(show);
-        if(show){fab.setAlpha(0);fab.setVisibility(View.VISIBLE);}
+        if(show){
+            a.scroll.setClipToPadding(true);
+            a.scroll.setPadding(0,0,0,d(80));
+            fab.setAlpha(0);
+            fab.setVisibility(View.VISIBLE);
+        }
         fab.animate().alpha(show?1:0).setDuration(160).withEndAction(()->{
-            if(!visible)fab.setVisibility(View.GONE);
+            if(!visible){
+                fab.setVisibility(View.GONE);
+                a.scroll.setPadding(0,0,0,0);
+                a.scroll.setClipToPadding(false);
+            }
         }).start();
     }
     View glyph(String spec,int color,int size,float width){
@@ -85,7 +94,7 @@ final class LabCatalog {
         float scale=a.getResources().getConfiguration().fontScale;
         int cols=width<340 || scale>1.22f ? 1:2;
         int space=(width-32-(cols-1)*10)/cols;
-        a.body.setPadding(d(16),0,d(16),d(92));
+        a.body.setPadding(d(16),0,d(16),d(14));
         LinearLayout row=null;
         int n=0;
         for(int i=0;i<ps.length();i++){
