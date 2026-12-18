@@ -58,7 +58,8 @@ final class PrivateConnectionPage extends InstallerPage {
             if(!pin.isEmpty()&&!pin.equals(fromCertificate))throw new IllegalArgumentException("La huella y el certificado no coinciden.");
             pin=fromCertificate;
         }
-        if(!mobile||!MobileTunnel.matches(url)||!url.startsWith("https://tars-mobile-qa.mateo15rg.workers.dev/v1/mobile/"))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
+        if(mobile&&(!MobileTunnel.matches(url)||!url.startsWith("https://tars-mobile-qa.mateo15rg.workers.dev/v1/mobile/")))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
+        if(!mobile&&MobileTunnel.matches(url))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
         ServerEndpoint endpoint=ServerEndpoint.parse(url,pin);
         String key=password.getText().toString().trim();
         if(key.isEmpty()&&!pin.isEmpty()&&pin.equals(session.pin))key=session.key;
