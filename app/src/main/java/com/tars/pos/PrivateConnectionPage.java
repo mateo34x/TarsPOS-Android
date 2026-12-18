@@ -21,7 +21,7 @@ final class PrivateConnectionPage extends InstallerPage {
         form.addView(activity.text("Datos de conexión",18,activity.INK,true));
         origin=activity.assistedInput(form,"URL HTTPS local o móvil",session.host.startsWith("https://")?session.host:"",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        mobile=MobileTunnel.matches(session.host);
+        mobile=true;
         if(mobile)remoteURL=session.host;else localURL=origin.getText().toString();
         android.widget.LinearLayout modes=new android.widget.LinearLayout(activity);
         form.addView(modes);
@@ -58,7 +58,7 @@ final class PrivateConnectionPage extends InstallerPage {
             if(!pin.isEmpty()&&!pin.equals(fromCertificate))throw new IllegalArgumentException("La huella y el certificado no coinciden.");
             pin=fromCertificate;
         }
-        if(mobile!=MobileTunnel.matches(url))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
+        if(!mobile||!MobileTunnel.matches(url)||!url.startsWith("https://tars-mobile-qa.mateo15rg.workers.dev/v1/mobile/"))throw new IllegalArgumentException("La URL no corresponde al tipo de conexión.");
         ServerEndpoint endpoint=ServerEndpoint.parse(url,pin);
         String key=password.getText().toString().trim();
         if(key.isEmpty()&&!pin.isEmpty()&&pin.equals(session.pin))key=session.key;
@@ -81,7 +81,7 @@ final class PrivateConnectionPage extends InstallerPage {
             activity.runOnUiThread(()->{
                 checking=false;
                 if(!active())return;
-                if(snapshot==null||!snapshot.has("running")){
+                if(snapshot==null||!snapshot.has("running")||!"qa".equals(snapshot.optString("environment"))||!"pet".equals(snapshot.optString("product"))){
                     result.setText("");
                     status.setText("Conexión privada no confirmada. Revisa la ruta, el certificado y la clave.");
                     return;

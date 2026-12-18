@@ -1,0 +1,113 @@
+name: TARS mobile integrated QA
+on:
+  push:
+    branches: [candidate/pos-mobile-qa-20261217, candidate/pet-mobile-qa-20261217]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tars-candidate-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: startsWith(github.ref, 'refs/heads/candidate/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          npm ci --prefix server --ignore-scripts --no-audit --no-fund
+          npm ci --prefix mobile-installer-deps --ignore-scripts --omit=optional --no-audit --no-fund
+          npm ci --prefix central/mobile-qa --ignore-scripts --no-audit --no-fund
+          npm test --prefix server
+          node --test server/commercial/*test.cjs
+          bash -n qa-mobile/install.sh
+      - name: Installed commercial API over isolated Worker and TLS
+        run: |
+          product="$(cat qa-mobile/product.txt)"
+          if [[ "$product" == pos ]]; then export TARS_CANDIDATE_POS="$PWD"; else export TARS_CANDIDATE_PET="$PWD"; fi
+          export TARS_QA_TEST_DEPS="$PWD/central/mobile-qa/node_modules"
+          export TARS_QA_TEST_WORKER="$PWD/central/cloudflare/qa-worker.mjs"
+          node --test qa-mobile/acceptance.test.mjs
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+      - name: Package distinct QA APK
+        run: |
+          set -euo pipefail
+          product="$(cat qa-mobile/product.txt)"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ "$product" == pos ]]; then id=com.tars.pos.installer.qa; else id=com.tars.pet.qa; fi
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='$id'"
+          "$tools/apksigner" verify "$apk"
+          mkdir -p out
+          cp "$apk" "out/TARS-${product^^}-QA.apk"
+          (cd out; sha256sum *.apk > SHA256SUMS; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-Android-QA
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TARS-Android-QA-reports
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+  ios:
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: Build unsigned iPhone QA app
+        run: |
+          xcodebuild -project ios/TARS.xcodeproj -scheme TARS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/tars-ios" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package distinct QA IPA
+        run: |
+          set -euo pipefail
+          product="$(cat qa-mobile/product.txt)"
+          mkdir -p "$RUNNER_TEMP/tars-package/Payload" out
+          cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
+          app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
+          if [[ "$product" == pos ]]; then id=com.tars.pos.ios.installer.qa; else id=com.tars.pet.ios.qa; fi
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx "$id"
+          test "$(lipo -archs "$app/TARS")" = arm64
+          if codesign -dv "$app/TARS" 2>/dev/null; then codesign --remove-signature "$app/TARS"; fi
+          name="TARS-$(echo "$product" | tr '[:lower:]' '[:upper:]')-QA-unsigned.ipa"
+          (cd "$RUNNER_TEMP/tars-package"; zip -qry "$GITHUB_WORKSPACE/out/$name" Payload)
+          unzip -t "out/$name"
+          (cd out; shasum -a 256 *.ipa > SHA256SUMS; shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-iOS-QA-unsigned
+          path: out/
+          if-no-files-found: error

@@ -43,7 +43,8 @@ struct PetManagementView: View {
     @State private var requestID = ""
     @State private var history: JSON = [:]
     @State private var showHistory = false
-    @State private var showEditor = false
+    private struct EditorPresentation: Identifiable { let id = UUID(); let action: String }
+    @State private var editorPresentation: EditorPresentation?
     @State private var cart:[String:Int]=[:]
     @State private var selectedService:JSON=[:]
     @State private var payment="cash"
@@ -101,7 +102,7 @@ struct PetManagementView: View {
     }
     private var managementSheets: some View {
         managementTasks
-            .sheet(isPresented:$showEditor){editor}
+            .sheet(item:$editorPresentation){presentation in editor(action:presentation.action)}
             .sheet(isPresented:$showHistory){historyView}
             .sheet(isPresented:$showProducts){productList}
             .sheet(isPresented:$showCamera){
@@ -350,26 +351,26 @@ struct PetManagementView: View {
         days=row.num("intervalDays")>0 ? String(row.num("intervalDays")):"30";species=["cat","dog"].contains(row.str("species")) ? row.str("species"):"unknown";manualDate=Date();manualSlots=[];manualHour=""
         amount=action=="checkout" ? String(row.num("price")):action=="openCash" ? "0":""
         if action=="saveProduct"{amount=row.isEmpty ? "":String(row.num("price"));stock=row.isEmpty ? "0":String(row.num("stock"));productActive=row["active"] as? Bool ?? true}
-        transfer="0";confirmed=false;service=data.rows("services").first?.str("name") ?? "";requestID=UUID().uuidString;showEditor=true
+        transfer="0";confirmed=false;service=data.rows("services").first?.str("name") ?? "";requestID=UUID().uuidString;editorPresentation=EditorPresentation(action:action)
     }
-    private var editor:some View{
+    private func editor(action:String)->some View{
         NavigationStack{
             Form{
-                if edit=="saveProduct"{TextField("Nombre del producto",text:$name);TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Stock",text:$stock).keyboardType(.numberPad);Toggle("Disponible para venta",isOn:$productActive)}
-                if edit=="saveOwner"{TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);TextField("Notas",text:$notes)}
-                if edit=="savePet"{TextField("Nombre mascota",text:$name);Picker("Especie",selection:$species){Text("Perro").tag("dog");Text("Gato").tag("cat");Text("Sin indicar").tag("unknown")};TextField("Raza",text:$breed);TextField("Tamaño",text:$size);TextField("Notas",text:$notes);TextField("Alergias",text:$allergies);TextField("Frecuencia en días",text:$days).keyboardType(.numberPad)}
-                if edit=="recordService" || edit=="manualAppointment" || edit=="walkIn"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}}.onChange(of:service){_ in manualSlots=[];manualHour=""};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
-                if ["savePet","recordService","manualAppointment","walkIn"].contains(edit){Picker("Sexo de la mascota",selection:$sex){Text("Sin indicar").tag("unknown");Text("Macho").tag("M");Text("Hembra").tag("F")}}
-                if edit=="manualAppointment"{
+                if action=="saveProduct"{TextField("Nombre del producto",text:$name);TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Stock",text:$stock).keyboardType(.numberPad);Toggle("Disponible para venta",isOn:$productActive)}
+                if action=="saveOwner"{TextField("Nombre",text:$name);TextField("Teléfono",text:$phone).keyboardType(.phonePad);TextField("Notas",text:$notes)}
+                if action=="savePet"{TextField("Nombre mascota",text:$name);Picker("Especie",selection:$species){Text("Perro").tag("dog");Text("Gato").tag("cat");Text("Sin indicar").tag("unknown")};TextField("Raza",text:$breed);TextField("Tamaño",text:$size);TextField("Notas",text:$notes);TextField("Alergias",text:$allergies);TextField("Frecuencia en días",text:$days).keyboardType(.numberPad)}
+                if action=="recordService" || action=="manualAppointment" || action=="walkIn"{Picker("Servicio",selection:$service){ForEach(data.rows("services").map{$0.str("name")},id:\.self){Text($0).tag($0)}}.onChange(of:service){_ in manualSlots=[];manualHour=""};TextField("Precio COP",text:$amount).keyboardType(.numberPad);TextField("Observaciones",text:$notes)}
+                if ["savePet","recordService","manualAppointment","walkIn"].contains(action){Picker("Sexo de la mascota",selection:$sex){Text("Sin indicar").tag("unknown");Text("Macho").tag("M");Text("Hembra").tag("F")}}
+                if action=="manualAppointment"{
                     DatePicker("Fecha",selection:$manualDate,in:Date()...,displayedComponents:.date).onChange(of:manualDate){_ in manualSlots=[];manualHour=""}
                     Button("Consultar cupos"){Task{await findManualSlots()}}
                     Picker("Horario",selection:$manualHour){Text("Seleccionar").tag("");ForEach(manualSlots,id:\.self){Text($0).tag($0)}}
                 }
-                if edit=="openCash" || edit=="closeCash"{TextField(edit=="openCash" ? "Base inicial COP":"Efectivo contado COP",text:$amount).keyboardType(.numberPad)}
-                if edit=="checkout"{Text("Total "+cop(target.num("price")));TextField("Efectivo COP",text:$amount).keyboardType(.numberPad);TextField("Transferencia COP",text:$transfer).keyboardType(.numberPad);Toggle("Verifiqué la transferencia si aplica",isOn:$confirmed)}
+                if action=="openCash" || action=="closeCash"{TextField(action=="openCash" ? "Base inicial COP":"Efectivo contado COP",text:$amount).keyboardType(.numberPad)}
+                if action=="checkout"{Text("Total "+cop(target.num("price")));TextField("Efectivo COP",text:$amount).keyboardType(.numberPad);TextField("Transferencia COP",text:$transfer).keyboardType(.numberPad);Toggle("Verifiqué la transferencia si aplica",isOn:$confirmed)}
                 if !error.isEmpty{Text(error).foregroundStyle(.orange)}
-                Button("Guardar"){Task{await save()}}.disabled(busy || (edit=="manualAppointment" && manualHour.isEmpty))
-            }.navigationTitle("Registrar").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){showEditor=false}.disabled(busy)}}
+                Button("Guardar"){Task{await save(action)}}.disabled(busy || (action=="saveOwner" && (name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || phone.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)) || (action=="manualAppointment" && manualHour.isEmpty))
+            }.navigationTitle("Registrar").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancelar"){editorPresentation=nil}.disabled(busy)}}
         }
     }
     private var historyView:some View {
@@ -411,8 +412,9 @@ struct PetManagementView: View {
         let key=manualDateKey,chosen=service
         do{let value=try await pos.request("pet-agenda",["action":"manualSlots","service":chosen,"date":key]);guard key==manualDateKey,chosen==service else{return};manualSlots=value["slots"] as? [String] ?? [];manualHour="";error=manualSlots.isEmpty ? "No hay cupos disponibles":""}catch{self.error=error.localizedDescription}
     }
-    private func save()async{
-        guard !busy else{return}
+    private func save(_ action:String)async{
+        guard !busy, editorPresentation?.action == action else{return}
+        let edit=action
         var payload:JSON=["action":edit]
         switch edit {
         case "saveProduct":payload["name"]=name;payload["price"]=Int(amount) ?? -1;payload["stock"]=Int(stock) ?? -1;payload["active"]=productActive;if !target.isEmpty{payload["productId"]=target.str("id");payload["revision"]=target.num("revision")}
@@ -425,7 +427,7 @@ struct PetManagementView: View {
         default:return
         }
         busy=true
-        do{_ = try await pos.request("pet-agenda",payload);showEditor=false;error="";busy=false;await load()}catch{self.error=error.localizedDescription;busy=false}
+        do{_ = try await pos.request("pet-agenda",payload);editorPresentation=nil;error="";busy=false;await load()}catch{self.error=error.localizedDescription;busy=false}
     }
 }
 
