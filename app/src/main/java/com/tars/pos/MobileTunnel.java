@@ -77,7 +77,7 @@ final class MobileTunnel {
         private final Request request;
         private final OkHttpClient client;
         private final Semaphore channels=new Semaphore(2,true);
-        private final Set<Socket> locals=ConcurrentHashMap.newKeySet();
+        private final Set<Socket> locals=Collections.newSetFromMap(new ConcurrentHashMap<Socket,Boolean>());
         private volatile boolean closed;
 
         Hub(Request request,OkHttpClient client)throws IOException{
