@@ -27,7 +27,7 @@ const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
 const cancelIntent = t=>/^(?:cancelar(?: (?:mi|el) pedido)?|cancela(?: (?:mi|el) pedido)?|quiero cancelar(?: (?:mi|el) pedido)?|ya no quiero(?: el pedido)?|no quiero el pedido|!poscancelar)$/.test(t);
 const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:esta|va) (?:mi|el) pedido|estado (?:de )?(?:mi|del|el) pedido|mi pedido|ya (?:salio|viene|esta listo)(?: el pedido)?|cuanto (?:falta|demora) (?:para )?(?:mi|el) pedido)$/.test(t);
-const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
+const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|encargado|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
 const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
 const greeting = t=>/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hola buenas(?: tardes| noches)?|hola buenos dias|como estas)$/.test(t);
 const thanks = t=>/^(?:(?:(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno) )?(?:gracias|muchas gracias|mil gracias|gracias por (?:la|tu) informacion)|(?:gracias|muchas gracias) (?:ok(?:ey|ay)?|vale|listo|perfecto))$/.test(t);
@@ -1264,6 +1264,12 @@ if(!own&&!admin&&!active?.test){
   await reply('Un encargado revisará tu archivo en WhatsApp y continuará atendiéndote.');
   return true;
  }
+}
+if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m))==='text'&&humanIntent(phrase(body))){
+ const target=active||matches.filter(o=>o.stage==='confirmed'&&o.fulfillment!=='delivered').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0))[0]||begin(false);
+ await changeHuman(s,target,true,'customer',{...m.key,fromMe:false},body);
+ await reply('Un encargado continuará atendiéndote por este chat.');
+ return true;
 }
 if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){intelligence.noteEvent?.('pos','disabled');await reply(UNAVAILABLE);return true;}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
