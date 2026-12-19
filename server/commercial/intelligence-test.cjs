@@ -362,3 +362,13 @@ test('Commercial claims cannot be injected into model chat or verified tool outp
   assert.equal(validAgentPlan(kind,{action:'CHAT',message:'¿En qué te puedo ayudar?'}),true);
  }
 });
+
+
+test('Nested WhatsApp attachments preserve type and caption',()=>{
+ const {messageContent,messageText,mediaKind}=require('./intelligence');
+ for(const [key,kind] of [['audioMessage','audio'],['imageMessage','image'],['documentMessage','document'],['videoMessage','other'],['liveLocationMessage','other']]){
+  const m={message:{ephemeralMessage:{message:{documentWithCaptionMessage:{message:{[key]:{caption:'Texto adjunto'}}}}}}};
+  assert.equal(mediaKind(messageContent(m)),kind);
+  assert.equal(messageText(m),['imageMessage','documentMessage','videoMessage'].includes(key)?'Texto adjunto':'');
+ }
+});
