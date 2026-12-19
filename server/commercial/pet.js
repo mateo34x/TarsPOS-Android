@@ -257,7 +257,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(!jidRE.test(jid||''))throw Error('WhatsApp no vinculado');
    const request=body.requestId;if(! /^[A-Za-z0-9-]{16,80}$/.test(request||''))throw Error('Identificador requerido');
    const old=db.staffOutbox[request];if(old){if(old.jid!==jid||old.text!==text)throw Error('Operación ya utilizada');return {message:'Mensaje ya registrado',state:old.state};}
-   write(()=>{db.staffOutbox[request]={jid,text,state:'queued',at:now()};if(body.action==='returnReminder')db.pets[body.petUid].lastReturnReminder=now();});return {message:'Mensaje en cola para WhatsApp'};
+   write(()=>{db.staffOutbox[request]={jid,text,state:'queued',at:now()};if(body.action==='inboxReply'){db.inbox[jid].manual=true;db.inbox[jid].needsAttention=false;db.inbox[jid].attentionReason='';}if(body.action==='returnReminder')db.pets[body.petUid].lastReturnReminder=now();});return {message:'Mensaje en cola para WhatsApp'};
   }
   if(body.action==='messages')return {...messages()};
   if(body.action==='setMessages'){
@@ -982,6 +982,9 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     await handoff(sock,jid,kind==='audio'?'Nota de voz pendiente de revisar en WhatsApp':'Adjunto pendiente de revisar en WhatsApp');return true;
    }
    if(kind==='image'&&!autonomousLab&&!testMode&&intelligence.enabled?.()&&draft(jid)?.stage==='photo')return handleInner(m,sock,body,true,'','DATA');
+  }
+  if(!classified&&mediaKind(media)==='text'&&/^(?:encargado|atencion humana|asesor|humano|(?:quiero |necesito |puedo )?hablar con (?:alguien|una persona|un humano|un asesor|el encargado))$/.test(natural)){
+   await handoff(sock,jid,'Solicitud explícita de atención humana');return true;
   }
   if(!classified&&autonomousLab)return autonomousHandle(m,sock,body,jid,media);
   if(!classified&&(commercialSpeech(body)!=='statement'||db.cancelChoices[jid]&&negativeConfirmation.test(natural))&&await cancellation(sock,jid,String(body||''),m))return true;
