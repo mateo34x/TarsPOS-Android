@@ -1,0 +1,198 @@
+name: Native commercial integration QA
+on:
+  push:
+    branches: ['production/pet-integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify autonomous laboratory tool safety and bounded recovery
+        run: node --test server/qa/autonomous-contract-test.cjs
+      - run: npm ci --prefix server && npm test --prefix server
+      - run: |
+          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          bash -n server/installer/intelligence-setup.sh
+          node --test pet/remote-gate-test.mjs
+          node --test server/qa/installer-resume-test.cjs
+          bash -n pet/install.sh
+          bash -n pet/prepare-printer.sh
+          bash -n pet/upgrade-runtime.sh
+          bash -n pet/recover-control.sh
+          node --check pet/tls.cjs
+          node --check pet/verify-tls.cjs
+      - run: node --test server/commercial/usb-printer-test.cjs
+      - name: Verify fresh installer
+        run: |
+          bash -n app/src/main/assets/local-wifi-setup.sh
+          bash -n server/installer/install.sh
+          bash -n server/installer/setup-all.sh
+          bash -n server/installer/setup-remote.sh
+          if [ -d central ]; then bash -n central/install-agent.sh; node --check central/agent.mjs; node --test central/agent-ready-test.mjs central/cloudflare/core-test.mjs; fi
+          bash -n server/installer/supervisor-ready.sh
+          bash -n server/termux/install-private.sh
+          bash server/installer/supervisor-ready-test.sh
+          node --test server/installer/remote-ready-test.cjs
+          bash -n server/installer/delivery-setup.sh
+          node --check server/installer/runtime.cjs
+          node --check server/installer/control.cjs
+          bash -n server/installer/control-service.sh
+          bash -n server/installer/upgrade.sh
+          node --test server/installer/test.cjs server/installer/readiness-test.cjs
+          bash server/installer/upgrade-test.sh
+          bash server/installer/runtime-check.sh
+      - name: Compile USB printer helper (Linux ABI smoke test)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror server/installer/printer_dynamic.c -o /tmp/tars-printer $(pkg-config --cflags --libs libusb-1.0)
+          if /tmp/tars-printer; then exit 1; fi
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' server/installer/printer_dynamic.c -o /tmp/tars-pet-printer $(pkg-config --cflags --libs libusb-1.0)
+          if /tmp/tars-pet-printer; then exit 1; fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+      - name: Verify APK metadata and signature
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -tq "$apk"
+          expected_code="$(sed -n 's/.*versionCode \([0-9]*\);.*/\1/p' app/build.gradle)"
+          expected_name="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
+          test -n "$expected_code" && test -n "$expected_name"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.tars.pet' versionCode='$expected_code' versionName='$expected_name'"
+          "$tools/apksigner" verify --print-certs "$apk"
+          (cd "$(dirname "$apk")" && sha256sum app-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-PET-ANDROID-AUTONOMOUS-LAB-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-reports-${{ github.sha }}
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+  termux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Termux service layout
+        run: |
+          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          bash -n server/installer/intelligence-setup.sh
+          node --test server/qa/installer-resume-test.cjs
+          bash -n pet/install.sh
+          bash -n pet/prepare-printer.sh
+          bash -n pet/upgrade-runtime.sh
+          bash -n pet/recover-control.sh
+          node --check pet/tls.cjs
+          node --check pet/verify-tls.cjs
+          bash ios/qa/termux-service-test.sh
+          bash -n server/termux/install-private.sh
+          node --check server/termux/private-tls.cjs
+          bash ios/qa/private-tls-test.sh
+          bash -n server/installer/install.sh
+          bash -n server/installer/setup-all.sh
+          bash -n server/installer/delivery-setup.sh
+          node --check server/installer/runtime.cjs
+          node --test server/installer/test.cjs server/installer/readiness-test.cjs
+          bash server/installer/upgrade-test.sh
+  build:
+    needs: termux
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify autonomous laboratory tool safety and bounded recovery
+        run: node --test server/qa/autonomous-contract-test.cjs
+      - name: Verify commercial server in isolation
+        run: |
+          npm ci --prefix server --ignore-scripts
+          npm test --prefix server
+      - name: Verify AutoConnect pilot
+        run: |
+          node --check ios/autoconnect/run.mjs
+          node --test ios/autoconnect/test.mjs
+          bash -n ios/autoconnect/setup.sh
+          bash -n ios/autoconnect/install-boot.sh
+      - name: Verify commercial HTTPS profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars-access-test"
+          cp ios/qa/access-profile-main.swift "$RUNNER_TEMP/tars-access-test/main.swift"
+          swiftc ios/Sources/AccessProfile.swift "$RUNNER_TEMP/tars-access-test/main.swift" -o "$RUNNER_TEMP/tars-access-test/check"
+          "$RUNNER_TEMP/tars-access-test/check"
+      - name: Verify operational alerts
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars-alert-test"
+          cp ios/qa/operational-alerts-main.swift "$RUNNER_TEMP/tars-alert-test/main.swift"
+          swiftc ios/Sources/OperationalAlerts.swift "$RUNNER_TEMP/tars-alert-test/main.swift" -o "$RUNNER_TEMP/tars-alert-test/check"
+          "$RUNNER_TEMP/tars-alert-test/check"
+      - name: Prepare Xcode project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/TARS.xcodeproj -scheme TARS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/tars-ios" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tars-package/Payload" out
+          cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
+          app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
+          test -f "$app/TARS"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.tars.pet.ios
+          expected_build="$(awk -F '"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' ios/project.yml)"
+          test -n "$expected_build"
+          actual_build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")"
+          echo "CFBundleVersion: $actual_build (expected $expected_build)"
+          test "$actual_build" = "$expected_build"
+          expected_version="$(awk -F '"' '/MARKETING_VERSION:/ {print $2; exit}' ios/project.yml)"
+          [[ "$expected_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          actual_version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")"
+          echo "CFBundleShortVersionString: $actual_version (expected $expected_version)"
+          test "$actual_version" = "$expected_version"
+          test "$(lipo -archs "$app/TARS")" = arm64
+          if codesign -dv "$app/TARS" 2>/dev/null; then
+            codesign --remove-signature "$app/TARS"
+          fi
+          if codesign -dv "$app" 2>/dev/null || codesign -dv "$app/TARS" 2>/dev/null; then
+            echo "La app de distribución para SideStore debe estar sin firma"
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-Pet-iOS-${expected_version}-unsigned.ipa" Payload)
+          unzip -t "out/TARS-Pet-iOS-${expected_version}-unsigned.ipa"
+          unzip -Z1 "out/TARS-Pet-iOS-${expected_version}-unsigned.ipa" | grep -Fx Payload/TARS.app/Info.plist
+          (cd out && shasum -a 256 *.ipa > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-PET-IOS-AUTONOMOUS-LAB-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 90
