@@ -1432,3 +1432,17 @@ test('POS explicit encargado request works during AI outage',async t=>{
  assert.equal(inbox.assigned,'customer');assert.match(inbox.messages.at(-1).text,/ENCARGADO/);
  assert.equal(f.prints(),0);
 });
+
+
+test('POS published promotions and policies persist, clear and reject invalid edits',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'pos-public-info-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,'commercial');fs.mkdirSync(dir);fs.writeFileSync(path.join(root,'business.json'),JSON.stringify({name:'Negocio QA',address:'Centro',phone:'3001234567'}));
+ const {openBusiness}=require('../commercial/business-settings');
+ let b=openBusiness(dir,()=> 'manual');
+ let v=b.updateProfile({revision:0,promotions:'Oferta del jueves',policies:'Consultar condiciones'});
+ assert.equal(v.promotions,'Oferta del jueves');assert.equal(v.policies,'Consultar condiciones');
+ b=openBusiness(dir,()=> 'manual');assert.equal(b.viewProfile().policies,'Consultar condiciones');
+ assert.throws(()=>b.updateProfile({revision:0,promotions:'Cambio antiguo'}));
+ assert.throws(()=>b.updateProfile({revision:1,promotions:'x'.repeat(2001)}));
+ v=b.updateProfile({revision:1,promotions:'',policies:''});assert.equal(v.promotions,'');assert.equal(v.policies,'');
+});
