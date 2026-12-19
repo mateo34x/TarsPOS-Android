@@ -819,3 +819,18 @@ test('PET availability prioritizes explicit service without changing the existin
  assert.match(sent.at(-1),/Baño:/i);
  assert.deepEqual(read().appointments,{});
 });
+
+
+test('PET wrapped voice and document enter manual Inbox without model or appointment',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-media-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const sent=[],p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>true,agentTurn:()=>assert.fail('unsupported media must not reach model')},sendMessage:async(_,jid,text)=>sent.push({jid,text})});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ for(const [i,key] of ['audioMessage','documentMessage'].entries()){
+  const jid='57300123456'+i+'@s.whatsapp.net',m={key:{remoteJid:jid,id:'media-'+i},message:{ephemeralMessage:{message:{[key]:{}}}}};
+  await p.handle(m,{},'');await p.handle(m,{},'');
+  const db=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json')));
+  assert.equal(db.inbox[jid].manual,true);assert.equal(db.inbox[jid].needsAttention,true);
+  assert.deepEqual(db.appointments,{});
+ }
+ assert.equal(sent.length,2);
+});
