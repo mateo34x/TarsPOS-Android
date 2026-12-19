@@ -40,7 +40,8 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(plan.tool==='reply'){
    if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
    if(unresolved){observe('clarification');return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
-   const text=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
+   const candidate=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
+   const text=require('./intelligence').unverifiedCommercialClaim(candidate)?'No tengo información comercial verificada para esa consulta. Puedes consultar al encargado.':candidate;
    observe(verified?'verified':text?'reply':'clarification');return {text:verified||text||'¿En qué te puedo ayudar?',results};
   }
   if(!Object.hasOwn(tools,plan.tool)){
