@@ -1422,3 +1422,13 @@ test('POS wrapped voice note enters Inbox without model or sale',async t=>{
  assert.equal(inbox.assigned,'customer');assert.match(inbox.messages.at(-1).text,/Nota de voz/);
  assert.equal(f.prints(),0);
 });
+
+
+test('POS explicit encargado request works during AI outage',async t=>{
+ const f=fixture(t);const {pos,req}=await api(t,f,()=>f.socket,{agentOnly:true,intelligence:{enabled:()=>false}});
+ assert.equal((await req('action',{action:'enabled',value:true})).status,200);
+ await f.customerMessage(pos,customer,'ENCARGADO');
+ const [inbox]=pos.inboxList(false);
+ assert.equal(inbox.assigned,'customer');assert.match(inbox.messages.at(-1).text,/ENCARGADO/);
+ assert.equal(f.prints(),0);
+});
