@@ -1,0 +1,18 @@
+name: PET production integration regression
+on:
+  push:
+    branches: ['production/pet-integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix server --ignore-scripts
+      - run: node --test server/commercial/pet-test.cjs server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
