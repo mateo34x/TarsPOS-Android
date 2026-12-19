@@ -1411,3 +1411,14 @@ test('POS agentOnly exact menu respects text, image and both without changing or
  assert.match(f.messages.at(-1).text,/personal/i);
  assert.equal(calls,0);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
 });
+
+
+test('POS wrapped voice note enters Inbox without model or sale',async t=>{
+ const f=fixture(t);const {pos,req}=await api(t,f,()=>f.socket,{agentOnly:true,intelligence:{enabled:()=>true,agentTurn:()=>assert.fail('voice must not be interpreted')}});
+ assert.equal((await req('action',{action:'enabled',value:true})).status,200);
+ const m={key:{remoteJid:customer,id:'voice-qa'},message:{ephemeralMessage:{message:{audioMessage:{ptt:true}}}}};
+ await pos.handle(m,f.socket,'');await pos.handle(m,f.socket,'');
+ const [inbox]=pos.inboxList(false);
+ assert.equal(inbox.assigned,'customer');assert.match(inbox.messages.at(-1).text,/Nota de voz/);
+ assert.equal(f.prints(),0);
+});
