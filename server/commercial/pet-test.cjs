@@ -834,3 +834,17 @@ test('PET wrapped voice and document enter manual Inbox without model or appoint
  }
  assert.equal(sent.length,2);
 });
+
+
+test('PET explicit human request and staff reply preserve manual control during AI outage',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-manual-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const jid='573001234567@s.whatsapp.net',sent=[],p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>false},sendMessage:async(_,j,text)=>sent.push(text)});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ let n=0;const ask=body=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{conversation:body}},{},body);
+ await ask('ENCARGADO');assert.equal(p.admin({action:'inboxThread',id:jid}).manual,true);
+ p.admin({action:'inboxMode',id:jid,manual:false});
+ p.admin({action:'inboxReply',id:jid,text:'Te atiendo personalmente',requestId:'manual-reply-00001'});
+ assert.equal(p.admin({action:'inboxThread',id:jid}).manual,true);
+ const count=sent.length;await ask('Quiero agendar');assert.equal(sent.length,count);
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).appointments,{});
+});
