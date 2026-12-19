@@ -848,3 +848,15 @@ test('PET explicit human request and staff reply preserve manual control during 
  const count=sent.length;await ask('Quiero agendar');assert.equal(sent.length,count);
  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))).appointments,{});
 });
+
+
+test('PET published information survives restart and can be explicitly cleared',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-public-info-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00')});
+ let p=make();const fields={address:'Centro',maps:'',bath:'Baño',products:'Champú',ranges:[]};
+ p.admin({action:'setBotInfo',info:{...fields,promotions:'Oferta vigente',policies:'Consultar condiciones'}});
+ p=make();assert.equal(p.admin({action:'botInfo'}).promotions,'Oferta vigente');
+ assert.equal(p.admin({action:'botInfo'}).policies,'Consultar condiciones');
+ p.admin({action:'setBotInfo',info:{...fields,promotions:'',policies:''}});
+ assert.equal(p.admin({action:'botInfo'}).promotions,'');assert.equal(p.admin({action:'botInfo'}).policies,'');
+});
