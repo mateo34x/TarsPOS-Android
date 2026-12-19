@@ -105,10 +105,16 @@ function currentConfirmation(message,offeredAt,offerId){
  const quote=content?.extendedTextMessage?.contextInfo?.stanzaId;
  return !quote||typeof offerId==='string'&&quote===offerId;
 }
+// Commercial claims must come from trusted tool output, never model prose.
+function unverifiedCommercialClaim(raw){
+ const n=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ return /\b(?:promocion(?:es)?|ofertas?|descuentos?|rebajas?|gratis|gratuit[oa]s?|regal[oa]s?|bonos?|cupon(?:es)?|precios?|costos?|tarifas?|pesos|cuesta[n]?|vale[n]?|economicos?|disponib\w*|cupos?|existencias?|stock|agotad[oa]s?|horarios?|abiert[oa]s?|cerrad[oa]s?|hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|mediodia|medianoche)\b/.test(n);
+}
 function validAgentPlan(kind,v){
  if(!v||typeof v!=='object'||Object.keys(v).length!==2||!AGENT_ACTIONS[kind]?.includes(v.action)||typeof v.message!=='string')return false;
  const m=v.message.trim();
  if(!m||m.length>360||/[\x00-\x08\x0b-\x1f<>]|https?:|www\.|@|\d|\$|COP\b/i.test(m))return false;
+ if(unverifiedCommercialClaim(m.replace(RESULT_MARKER,'')))return false;
  const count=m.split(RESULT_MARKER).length-1;
  if(CHAT_ACTIONS.has(v.action)?count!==0:count!==1)return false;
  if(m.replace(RESULT_MARKER,'').includes('{')||m.replace(RESULT_MARKER,'').includes('}'))return false;
@@ -145,7 +151,7 @@ function prepareText(socket,jid,text){
  if(!ctx||!ctx.recipients.has(jid)||typeof text!=='string')return {socket,text};
  // One conversational opening per customer turn; every financial and scheduling
  // statement, link, ID, question and instruction from the local engine stays intact.
- if(ctx.agent){const first=!ctx.used;ctx.used=true;return {socket:ctx.socket,text:first&&!transactionalActions.has(ctx.agent.action)?ctx.agent.message.replace(RESULT_MARKER,()=>text):text};}
+ if(ctx.agent){const first=!ctx.used;ctx.used=true;return {socket:ctx.socket,text:first&&!transactionalActions.has(ctx.agent.action)?(unverifiedCommercialClaim(ctx.agent.message.replace(RESULT_MARKER,''))?text:ctx.agent.message.replace(RESULT_MARKER,()=>text)):text};}
  const opening=ctx.used?'':ctx.plan.opening;ctx.used=true;
  return {socket:ctx.socket,text:opening?opening+'\n\n'+text:text};
 }
@@ -431,4 +437,4 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn};
 }
-module.exports={createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
+module.exports={unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
