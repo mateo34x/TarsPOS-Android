@@ -8,7 +8,7 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection,autonomousPaymentAmount}=require('./order-interpreter');
-const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,messageContent,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
@@ -54,7 +54,7 @@ function parseItems(text,{numeric=true}={}){
   return counts.flatMap((q,i)=>q?[{i,q}]:[]);
 }
 function money(s){let v=norm(s).replace(/^\$\s*/,'').replace(/\bpesos\b/g,'').trim();if(!/^(?:\d{1,8}|\d{1,3}(?:[., ]\d{3}){1,2})$/.test(v))return null;let n=Number(v.replace(/[., ]/g,''));return Number.isSafeInteger(n)&&n>=0?n:null;}
-function msgContent(m){let x=m.message||{};for(let i=0;i<5;i++){const y=x.ephemeralMessage?.message||x.documentWithCaptionMessage?.message;if(!y)break;x=y;}return x;}
+function msgContent(m){return messageContent(m);}
 function customerContent(m){const c=msgContent(m);const fields=['conversation','extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage','locationMessage','liveLocationMessage','contactMessage','contactsArrayMessage'];if(!fields.some(k=>c[k]!=null))return null;return String(c.conversation??c.extendedTextMessage?.text??c.imageMessage?.caption??c.videoMessage?.caption??c.documentMessage?.caption??'');}
 function jidNorm(s){return String(s||'').replace(/:\d+@/,'@');}
 // Compare only WhatsApp identities supplied by the transport, never recipient names or manually entered phones.
@@ -1255,6 +1255,16 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 // Intelligence is the sole dialogue entry point when enabled. The existing
 // order engine is a tool, and receives only the original data or a canonical
 // read-only operation chosen by the agent.
+if(!own&&!admin&&!active?.test){
+ const media=msgContent(m),kind=mediaKind(media);
+ const unsupported=kind==='audio'||kind==='other'||kind==='document'&&media.documentMessage?.mimetype!=='application/pdf'||(kind==='image'||kind==='document')&&active?.stage!=='proof';
+ if(unsupported){
+  const target=active||begin(false);
+  await changeHuman(s,target,true,'customer',m.key,body|| (kind==='audio'?'[Nota de voz: revisar en WhatsApp]':'[Adjunto: revisar en WhatsApp]'));
+  await reply('Un encargado revisará tu archivo en WhatsApp y continuará atendiéndote.');
+  return true;
+ }
+}
 if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){intelligence.noteEvent?.('pos','disabled');await reply(UNAVAILABLE);return true;}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
