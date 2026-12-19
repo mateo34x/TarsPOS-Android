@@ -16,3 +16,5 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix server --ignore-scripts
       - run: npm test --prefix server
+
+      - run: node --test server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
