@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {atomic}=require('./recovery-store');
 const manage=require('./pet-management');
-const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,prepareReply,messageContent,messageText,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const booking=require('./pet-booking');
 const {extractIntake,sex:petSex}=require('./pet-intake');
@@ -969,12 +969,20 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const received=Number(m.messageTimestamp);
   if(!classified&&received>0&&(now()/1000-received>600||received-now()/1000>120))return true;
   expire();
+  if(!classified)body=messageText(m)||body;
   const text=clean(body,500),upper=text.toUpperCase(),natural=manage.norm(text),mid=m.key.id?jid+'|'+m.key.id:'';
   if(!classified&&mid&&db.seen[mid])return true;
   // Mark before sending: duplicate delivery cannot create duplicate appointments.
-  if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((m.message?.ephemeralMessage?.message||m.message||{}).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
+  if(!classified)write(()=>{if(mid){db.seen[mid]=now();const keys=Object.keys(db.seen);for(const k of keys.slice(0,Math.max(0,keys.length-2000)))delete db.seen[k];}logMessage(jid,'in',text||((messageContent(m)).audioMessage?'[Nota de voz: revisar en WhatsApp]':'[Adjunto]'));});
   if(!db.settings.enabled||db.inbox[jid]?.manual){if(!classified)diagnostic(db.inbox[jid]?.manual?'manual':'disabled');return true;}
-  const media=m.message?.ephemeralMessage?.message||m.message||{};
+  const media=messageContent(m);
+  if(!classified){
+   const kind=mediaKind(media);
+   if(kind==='audio'||kind==='document'||kind==='location'||kind==='other'||kind==='image'&&!autonomousLab&&draft(jid)?.stage!=='photo'){
+    await handoff(sock,jid,kind==='audio'?'Nota de voz pendiente de revisar en WhatsApp':'Adjunto pendiente de revisar en WhatsApp');return true;
+   }
+   if(kind==='image'&&!autonomousLab&&draft(jid)?.stage==='photo')return handleInner(m,sock,body,true,'','DATA');
+  }
   if(!classified&&autonomousLab)return autonomousHandle(m,sock,body,jid,media);
   if(!classified&&(commercialSpeech(body)!=='statement'||db.cancelChoices[jid]&&negativeConfirmation.test(natural))&&await cancellation(sock,jid,String(body||''),m))return true;
   if(!classified&&!testMode&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){diagnostic('disabled');await send(sock,jid,UNAVAILABLE);return true;}
@@ -1140,7 +1148,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   }else if(!draft(jid)&&/\b(cuanto|precio|precios|valor|vale|cuesta|costaria)\b/.test(natural)){
    const i=manage.serviceIndex(text,db.settings.services),svc=db.settings.services[i],entries=svc?db.priceCatalog.filter(x=>x.service===svc.name):[];
    reply=(svc?'Para '+svc.name.toLowerCase()+':\n':'')+(entries.length?entries.slice(0,12).map(x=>x.breed+' precio de referencia '+x.price+' COP').join('\n')+'\n':'')+'El precio final depende del tamaño, estado del pelo y valoración. Si quieres sacar una cita, dime AGENDAR o que necesitas un turno.';
-  }else if((m.message?.ephemeralMessage?.message||m.message||{}).imageMessage&&draft(jid)?.stage!=='photo'){
+  }else if((messageContent(m)).imageMessage&&draft(jid)?.stage!=='photo'){
    // Media re-delivery with a different WhatsApp message ID must not advance a later step.
    return true;
   }else if(upper==='AGENDAR'||!draft(jid)){
@@ -1347,7 +1355,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
     case 'breed':if(text.length<2){reply=prompt.breed;break;}d.breed=clean(text,100);next('size');reply=prompt.size;break;
     case 'size':if(text.length<3){reply=prompt.size;break;}d.size=clean(text,200);next('photo');reply=prompt.photo;break;
     case 'photo':{
-     const media=m.message?.ephemeralMessage?.message||m.message||{};
+     const media=messageContent(m);
      if(!media.imageMessage||!downloadPhoto){reply=prompt.photo;break;}
      try{const b=await downloadPhoto(m,sock,1000000);if(!Buffer.isBuffer(b)||b.length<4||b.length>1000000||b[0]!==255||b[1]!==216||b[b.length-2]!==255||b[b.length-1]!==217)throw Error('format');
       const digest=crypto.createHash('sha256').update(b).digest('hex');
