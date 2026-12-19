@@ -33,6 +33,9 @@ struct BusinessSettingsView: View {
                 }
                 Section("Atención y entrega") {
                     TextField("Horario de atención", text: field("hours"), axis: .vertical)
+                    TextField("Promociones vigentes", text: field("promotions"), axis: .vertical)
+                    TextField("Políticas del negocio", text: field("policies"), axis: .vertical)
+                    Text("Información publicada para los clientes. Máximo 2000 caracteres por campo; deja vacío si no aplica.").font(.footnote)
                     Toggle("Recogida", isOn: flag("pickup"))
                     Toggle("Domicilio", isOn: flag("delivery"))
                     let current = pos.dashboard.obj("businessService")
