@@ -170,8 +170,21 @@ function conversationSocket(socket,recipients,plan,compose=null){
  turnContexts.set(wrapped,{socket,recipients:allowed,plan,compose,used:false});return wrapped;
 }
 const UNAVAILABLE='Nuestro asistente inteligente no está disponible en este momento. Tu solicitud no se ha modificado. Intenta enviarnos el mensaje de nuevo en unos minutos o solicita atención humana.';
+function messageContent(message){
+ let c=message?.message||{};
+ for(let i=0;i<8;i++){
+  const next=c.ephemeralMessage?.message||c.documentWithCaptionMessage?.message||c.viewOnceMessage?.message||c.viewOnceMessageV2?.message||c.viewOnceMessageV2Extension?.message;
+  if(!next||next===c)break;
+  c=next;
+ }
+ return c;
+}
+function messageText(message){
+ const c=messageContent(message);
+ return String(c.conversation??c.extendedTextMessage?.text??c.imageMessage?.caption??c.videoMessage?.caption??c.documentMessage?.caption??'');
+}
 function mediaKind(content={}){
- for(const [key,type] of [['imageMessage','image'],['documentMessage','document'],['locationMessage','location'],['audioMessage','audio']])if(content[key])return type;
+ for(const [key,type] of [['imageMessage','image'],['documentMessage','document'],['locationMessage','location'],['liveLocationMessage','other'],['audioMessage','audio']])if(content[key])return type;
  return Object.keys(content).some(k=>/^(video|sticker|contact)/.test(k))?'other':'text';
 }
 
@@ -438,4 +451,4 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn};
 }
-module.exports={unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
+module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
