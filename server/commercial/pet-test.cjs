@@ -798,3 +798,24 @@ test('PET serves current hours and available inventory and hands off during a pr
  assert.notEqual(snapshot.inbox[second].manual,true);
  assert.deepEqual(snapshot.appointments,{});
 });
+
+
+test('PET availability prioritizes explicit service without changing the existing draft',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-service-read-')),jid='573001234567@s.whatsapp.net',sent=[];
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:ai,sendMessage:async(_,j,text)=>sent.push(text)});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ let n=0;
+ const ask=body=>p.handle({key:{remoteJid:jid,id:String(++n)},message:{conversation:body}},{},body);
+ const read=()=>JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'),'utf8'));
+ await ask('Mi nombre es Mateo, mi perro se llama Toby, es un Shih Tzu macho pequeño y quiero baño mañana a las 3 de la tarde');
+ assert.equal(read().drafts[jid].service.name,'Baño');
+ await ask('¿Hay cupo mañana para corte de uñas?');
+ assert.match(sent.at(-1),/Corte de uñas:/i);
+ assert.doesNotMatch(sent.at(-1),/Baño:/i);
+ assert.equal(read().drafts[jid].service.name,'Baño');
+ await ask('¿Hay cupo mañana?');
+ assert.match(sent.at(-1),/Baño:/i);
+ assert.deepEqual(read().appointments,{});
+});
