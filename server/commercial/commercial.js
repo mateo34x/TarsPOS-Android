@@ -1286,7 +1286,12 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
    return true;
   }
   if(menuIntent(n)){
-   await reply(await verifiedRead(intelligence,'pos',()=>service().open?menu():service().message,false,'product_catalog'));
+   if(!service().open||/\bprecios\b/.test(n)){
+    await reply(await verifiedRead(intelligence,'pos',()=>service().open?menu():service().message,false,'product_catalog'));
+   }else{
+    intelligence.noteRoute?.('pos','local');
+    await draftFlow.sendMenu(s,chat,active);
+   }
    return true;
   }
   if(humanIntent(n)){
