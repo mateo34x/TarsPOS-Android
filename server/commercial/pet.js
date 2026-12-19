@@ -978,10 +978,10 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
   const media=messageContent(m);
   if(!classified){
    const kind=mediaKind(media);
-   if(kind==='audio'||kind==='document'||kind==='location'||kind==='other'||kind==='image'&&!autonomousLab&&draft(jid)?.stage!=='photo'){
+   if(kind==='audio'||kind==='document'||kind==='location'||kind==='other'||kind==='image'&&!autonomousLab&&!draft(jid)){
     await handoff(sock,jid,kind==='audio'?'Nota de voz pendiente de revisar en WhatsApp':'Adjunto pendiente de revisar en WhatsApp');return true;
    }
-   if(kind==='image'&&!autonomousLab&&draft(jid)?.stage==='photo')return handleInner(m,sock,body,true,'','DATA');
+   if(kind==='image'&&!autonomousLab&&!testMode&&intelligence.enabled?.()&&draft(jid)?.stage==='photo')return handleInner(m,sock,body,true,'','DATA');
   }
   if(!classified&&autonomousLab)return autonomousHandle(m,sock,body,jid,media);
   if(!classified&&(commercialSpeech(body)!=='statement'||db.cancelChoices[jid]&&negativeConfirmation.test(natural))&&await cancellation(sock,jid,String(body||''),m))return true;
