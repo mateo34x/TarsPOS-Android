@@ -343,3 +343,22 @@ test('a replacement token clears authentication cooldown while retaining account
  await ask();
  assert.equal(hits,2);
 });
+
+
+test('Commercial claims cannot be injected into model chat or verified tool output',async()=>{
+ const {validAgentPlan,agentSocket}=require('./intelligence');
+ const {runAgent}=require('./autonomous-agent');
+ for(const kind of ['pos','pet']){
+  for(const claim of ['Tenemos promociones especiales','El servicio es gratis','Hay descuentos para todos','Cuesta veinte mil pesos','Tenemos disponibilidad mañana','Hay existencias de sobra']){
+   assert.equal(validAgentPlan(kind,{action:'CHAT',message:claim}),false);
+   const action=kind==='pos'?'MENU':'AVAILABILITY';
+   assert.equal(validAgentPlan(kind,{action,message:claim+' {{RESULT}}'}),false);
+   const sent=[],jid='12345@lid',sock={sendMessage:async(_,m)=>sent.push(m.text)};
+   await agentSocket(sock,[jid],{action,message:claim+' {{RESULT}}'}).sendMessage(jid,{text:'Resultado real: sin cupos'});
+   assert.deepEqual(sent,['Resultado real: sin cupos']);
+   const result=await runAgent({kind,intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'reply',args:{text:claim}})},tools:{reply:'read'},state:()=>({}),execute:()=>assert.fail('unexpected tool')});
+   assert.match(result.text,/No tengo información comercial verificada/);
+  }
+  assert.equal(validAgentPlan(kind,{action:'CHAT',message:'¿En qué te puedo ayudar?'}),true);
+ }
+});
