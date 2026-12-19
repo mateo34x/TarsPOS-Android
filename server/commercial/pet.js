@@ -515,7 +515,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
  }
  function availabilityText(request,d,service){
   const count=request.count||d?.count||1;
-  const selected=d?.service||serviceAt(service);
+  const selected=serviceAt(service)||d?.service;
   const options=selected?[selected]:db.settings.services;
   return options.map(s=>{
    const slots=available(request.date,reservedMinutes(s.minutes)*count);
@@ -720,8 +720,7 @@ function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=(
    if(d&&!['count'].includes(stage)&&!restartCue){
     if(requested?.date&&requested?.hour&&(!d.count||!requested.count||d.count===requested.count)){
      write(()=>{d.plan={...(d.plan||{}),date:requested.date,hour:requested.hour};d.updated=now();});
-     const options=d.service?[d.service]:db.settings.services;
-     const availableText=options.map(s=>s.name+': '+(available(requested.date,reservedMinutes(s.minutes)*(d.count||1)).includes(requested.hour)?'hay disponibilidad preliminar':'sin disponibilidad a esa hora')).join('\n');
+     const availableText=availabilityText(requested,d,service);
      return respond('Disponibilidad para '+requested.date+' a las '+requested.hour+':\n'+availableText+'\nAnoté el horario solicitado, sin reservarlo todavía. '+resumeText(d));
     }
     return respond(resumeText(d));
