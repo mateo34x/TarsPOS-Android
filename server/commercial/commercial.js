@@ -1260,7 +1260,7 @@ if(!own&&!admin&&!active?.test){
  const unsupported=kind==='audio'||kind==='other'||kind==='document'&&media.documentMessage?.mimetype!=='application/pdf'||(kind==='image'||kind==='document')&&active?.stage!=='proof';
  if(unsupported){
   const target=active||begin(false);
-  await changeHuman(s,target,true,'customer',m.key,body|| (kind==='audio'?'[Nota de voz: revisar en WhatsApp]':'[Adjunto: revisar en WhatsApp]'));
+  await changeHuman(s,target,true,'customer',{...m.key,fromMe:false},body|| (kind==='audio'?'[Nota de voz: revisar en WhatsApp]':'[Adjunto: revisar en WhatsApp]'));
   await reply('Un encargado revisará tu archivo en WhatsApp y continuará atendiéndote.');
   return true;
  }
