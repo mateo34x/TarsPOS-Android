@@ -1389,3 +1389,25 @@ test('Printer audit: USB failure and duplicate confirmation do not retry automat
  assert.equal(attempts,1);assert.equal(Object.keys(f.read().orders).length,1);
  assert.equal(f.get(order.id).printStatus,'uncertain');
 });
+
+
+test('POS agentOnly exact menu respects text, image and both without changing orders',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return null;}};
+ const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
+ assert.equal((await req('action',{action:'enabled',value:true})).status,200);
+ const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
+ const custom='Menú personalizado QA';
+ for(const [revision,mode] of ['text','image','both'].entries()){
+  await pos.updateMenu({revision,menuMode:mode,menuText:custom,image});
+  const before=f.messages.length;
+  await f.customerMessage(pos,customer,'Menú');
+  const sent=f.messages.slice(before);
+  assert.equal(sent.length,mode==='both'?2:1);
+  if(mode!=='text')assert.deepEqual(sent[0].image,Buffer.from(image,'base64'));
+  if(mode!=='image')assert.equal(sent.at(-1).text,custom);
+ }
+ await f.customerMessage(pos,customer,'precios');
+ assert.match(f.messages.at(-1).text,/personal/i);
+ assert.equal(calls,0);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
+});
