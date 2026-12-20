@@ -1253,7 +1253,7 @@ test('POS handles cancellation before the AI planner',async t=>{
  await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
  await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger');
  const draftId=f.read().active[customer];assert.ok(draftId);
- await f.customerMessage(pos,customer,'Quiero cancelar mi pedido','cancel-request');
+ await f.customerMessage(pos,customer,'Quiero cancelar la solicitud','cancel-request');
  assert.match(f.messages.at(-1).text,/cancelar.*pedido/i);
  await f.customerMessage(pos,customer,'Sí','cancel-confirm');
  assert.equal(f.get(draftId).stage,'cancelled');
