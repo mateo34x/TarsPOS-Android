@@ -8,7 +8,7 @@ const {openDrafts}=require('./draft-store');
 const {openMenu}=require('./whatsapp-menu');
 const {createDraftFlow}=require('./draft-flow');
 const {analyzeOrder,deliveryType,conversationalIntent,productParser,cancelsEdit,orderProjection,autonomousPaymentAmount}=require('./order-interpreter');
-const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,messageContent,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
+const {createIntelligence,createTurnRouter,conversationSocket,agentSocket,validAgentPlan,fallbackAgentPlan,messageContent,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE}=require('./intelligence');
 const defaultIntelligence=createIntelligence();
 const {createSmartOrders, individualJid, inboundAlias} = require('./smart-orders');
 const BUSINESS=process.env.TARS_BUSINESS_NAME||'TARS POS';
@@ -1346,7 +1346,15 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  const correction=!!evidence.clear?.length||!!evidence.itemMode||Object.keys(evidence.values).some(k=>k!=='items');
  const context={hasPendingCorrection:!!active?.editField||!!active?.unresolved?.length,hasPendingConfirmation:active?.stage==='accept_total'&&!!active?.reviewReady,hasRecipient:!!active?.recipientName&&!!active?.recipientPhone,hasDelivery:!!active?.delivery,hasPendingPayment:['proof','verify_transfer','mixed_amount'].includes(active?.stage),isCorrection:!!active&&correction,draft:!!active,knownCustomer:matches.length>0,activeOrder:open.length>0,previousOrder:!!prior,hasItems:!!evidence.values.items||!!active?.items?.length,hasPayment:!!evidence.values.payment||!!active?.payment,hasEvidence:['image','document'].includes(kind),hasNumber:/^\d+$/.test(n),hasSelection:/^[123]$/.test(n),hasData:!!active&&!!body,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),isConfirmation:yes(n)&&!/[?¿]/.test(body),isCancellation:cancelCue,isRestart:restartCue,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat};
  try{agentPlan=await intelligence.agentTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind,context});}catch{}
- if(!validAgentPlan('pos',agentPlan)){agentPlan=null;router.clarify();intelligence.noteEvent?.('pos','unanswered');await reply(UNAVAILABLE);return true;}
+ if(!validAgentPlan('pos',agentPlan)){
+  // A malformed model envelope is recoverable: select a non-transactional
+  // allowlisted action and let the local engine validate the original data.
+  // Provider/auth outages still return the explicit unavailable response.
+  const malformed=intelligence.lastFailure?.()==='invalid_plan';
+  const fallback=malformed?fallbackAgentPlan('pos',body):null;
+  if(fallback&&validAgentPlan('pos',fallback)){agentPlan=fallback;}
+  else{agentPlan=null;router.clarify();intelligence.noteEvent?.('pos','unanswered');await reply(UNAVAILABLE);return true;}
+ }
  if(agentOnly&&kind==='text'&&agentPlan.action==='STATUS'){
   const ids=n.match(/\d+/g)||[];
   if(ids.length>1){await reply('Indica un solo número de pedido para consultar su estado.');return true;}
