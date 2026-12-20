@@ -1394,7 +1394,9 @@ test('Printer audit: USB failure and duplicate confirmation do not retry automat
 
 test('POS agentOnly exact menu respects text, image and both without changing orders',async t=>{
  const f=fixture(t);let calls=0;
- const ai={enabled:()=>true,agentTurn:async()=>{calls++;return null;}};
+ // Menu selection is now owned by the AI planner; send_menu remains the
+ // verified catalog tool and is the only component allowed to render it.
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'MENU',message:'{{RESULT}}'};}};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
  const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
@@ -1410,7 +1412,7 @@ test('POS agentOnly exact menu respects text, image and both without changing or
  }
  await f.customerMessage(pos,customer,'precios');
  assert.match(f.messages.at(-1).text,/personal/i);
- assert.equal(calls,0);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
+ assert.equal(calls,4);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
 });
 
 
