@@ -25,9 +25,22 @@ const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
 const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
-// “Solicitud” is the customer-facing word used by the draft flow. Treat it
-// exactly like “pedido” so cancellation never falls through to the AI chat.
-const cancelIntent = t=>/^(?:cancelar(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|cancela(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|quiero cancelar(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|ya no quiero(?: (?:el|la) (?:pedido|solicitud))?|no quiero (?:el|la) (?:pedido|solicitud)|!poscancelar)$/.test(t);
+// Deterministic safety boundary for cancellation. It is intentionally
+// semantic rather than a list of complete phrases: the model must not be
+// needed to recognize a destructive request, but negations and questions must
+// never cancel automatically.
+function cancelIntent(raw){
+ const n=phrase(raw).replace(/^(?:por favor|porfa|oye|mira)\s+/,'').trim(),source=String(raw||'');
+ if(!n||n==='!poscancelar'||/[¿?]/.test(source))return n==='!poscancelar';
+ // “Cancelar cambio/edición” exits the edit flow; it is not cancellation of
+ // the order itself.
+ if(/\b(?:cambio|edicion|modificacion)\b/.test(n))return false;
+ if(/\b(?:no|nunca|jamas)\b.*\b(?:cancel|anul|retir|elimin|borr)/.test(n))return false;
+ if(/^(?:puedo|podria|es posible|como puedo|que pasa si|si quisiera|estaba pensando|si no puedo)\b/.test(n))return false;
+ const destructive=/\b(?:cancel(?:ar|a|emos|ado|arlo|arla)?|anul(?:ar|a|emos|ado|arlo|arla)?|retir(?:ar|a|emos|ado|arlo|arla)?|elimin(?:ar|a|emos|ado|arlo|arla)?|borr(?:ar|a|emos|ado|arlo|arla)?|dej(?:ar|a|emos|ado) sin efecto)\b/.test(n);
+ if(destructive)return /^(?:(?:quiero|deseo|necesito|prefiero|voy a)\b|(?:cancelar|cancela|anular|anula|retirar|retira|eliminar|elimina|borrar|borra|dejar|deja)\b|ya no (?:quiero|deseo)\b)/.test(n);
+ return /^(?:ya no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra)|no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra))$/.test(n);
+}
 const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:esta|va) (?:mi|el) pedido|estado (?:de )?(?:mi|del|el) pedido|mi pedido|ya (?:salio|viene|esta listo)(?: el pedido)?|cuanto (?:falta|demora) (?:para )?(?:mi|el) pedido)$/.test(t);
 const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|encargado|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
 const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
