@@ -2,7 +2,7 @@
 
 ## Reproducción
 
-En la revisión del instalador móvil `f5af4b2`, una solicitud de arroz personal con un plan ORDER produjo cuatro envíos al mismo cliente. En `commercial.handle`, el plan caía en la creación tradicional del borrador. Las líneas 1473 y 1474 llamaban primero a `draftFlow.greet` (bienvenida, `sendMenu`, pregunta de entrega) y después a `draftFlow.handle` → `advance` (la misma pregunta). No hizo falta recibir dos notificaciones de Baileys.
+En la revisión del instalador móvil `f5af4b2`, una solicitud de arroz personal con un plan ORDER produjo cuatro envíos con el menú de texto y cinco en la reproducción privada con imagen y texto. En `commercial.handle`, el plan caía en la creación tradicional del borrador. Las líneas 1473 y 1474 llamaban primero a `draftFlow.greet` (bienvenida, `sendMenu`, pregunta de entrega) y después a `draftFlow.handle` → `advance` (la misma pregunta). No hizo falta recibir dos notificaciones de Baileys.
 
 En la base de integración `621cd59`, el modo silencioso evitaba esa combinación concreta, pero una apertura sin productos volvía a enviar tres mensajes y la llegada del producto repetía entrega. El menú exacto, la cancelación, el estado y otras consultas podían contestar antes de `agentTurn`. El proxy `agentSocket` personalizaba la primera salida y dejaba pasar las siguientes. Además `fallbackAgentPlan` fabricaba un saludo o una acción DATA si el plan del proveedor era inválido. El mismo saludo podía proceder del modelo o de la plantilla `pos_greeting`. La frase «No te entendí» no está codificada en esos servidores. Se ensaya con un CLARIFY simulado. Un formulario sin etiquetas separado por comas terminaba completo en dirección.
 
