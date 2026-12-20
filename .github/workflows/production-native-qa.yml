@@ -17,7 +17,7 @@ jobs:
         run: node --test server/qa/autonomous-contract-test.cjs
       - run: npm ci --prefix server && npm test --prefix server
       - run: |
-          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
           bash -n server/installer/intelligence-setup.sh
           node --test pet/remote-gate-test.mjs
           node --test server/qa/installer-resume-test.cjs
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify Termux service layout
         run: |
-          node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
+          TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs pet/isolation-test.cjs server/commercial/intelligence-test.cjs
           bash -n server/installer/intelligence-setup.sh
           node --test server/qa/installer-resume-test.cjs
           bash -n pet/install.sh
