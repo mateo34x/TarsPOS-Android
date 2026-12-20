@@ -1206,7 +1206,7 @@ const send=(j,text)=>s.sendMessage(j,{text});const reply=text=>send(chat,text);
 const speech=commercialSpeech(body);
 const explicitChangeRequest=/^puedo pedir (?:cambiar|modificar|corregir)\b/.test(phrase(body));
 const abandonEdit=active?.stage==='editing_details'&&cancelsEdit(body);
-if(!own&&speech!=='statement'&&!explicitChangeRequest&&!abandonEdit){
+if(!own&&!agentOnly&&speech!=='statement'&&!explicitChangeRequest&&!abandonEdit){
  if(speech==='withdrawal'&&active?.cancelRequested){delete active.cancelRequested;save();}
  await reply(speech==='withdrawal'?'De acuerdo, mantenemos los datos actuales.':'Puedes solicitar el cambio de forma explícita. Tu pedido se mantiene.');
  return true;
@@ -1324,15 +1324,8 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
     'No tengo cantidades de inventario verificadas. Puedes consultar al encargado.\n'+menu():service().message,false,'product_catalog'));
    return true;
   }
-  if(menuIntent(n)){
-   if(!service().open||/\bprecios\b/.test(n)){
-    await reply(await verifiedRead(intelligence,'pos',()=>service().open?menu():service().message,false,'product_catalog'));
-   }else{
-    intelligence.noteRoute?.('pos','local');
-    await draftFlow.sendMenu(s,chat,active);
-   }
-   return true;
-  }
+  // Menu requests stay inside the AI planner. The catalog is sent only when
+  // the planner selects MENU, through the verified send_menu tool below.
   if(humanIntent(n)){
    await changeHuman(s,active||open[0]||begin(false),true,'customer',m.key,body);
    intelligence.noteRoute?.('pos','local');
@@ -1694,7 +1687,8 @@ function serial(operation) {
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText:menu,save,trackDraft,closeDraft,
  total,cop,quote:quoteDelivery,deliveryAvailable:type=>profile()[type]!==false,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,inboxLog,
- transferInfo,captureProof,assistOrder:async raw=>orderProjection(raw,PRODUCTS)?.pairs??null});
+ transferInfo,captureProof,assistOrder:async raw=>orderProjection(raw,PRODUCTS)?.pairs??null,
+ legacyDialogue:!agentOnly});
 let recoveredAlerts=false;
 for(const h of Object.values(humanChats()))for(const k of ['alerted','ownerReminder','apologyNotice','fallbackNotice'])if(h[k]==='pending'){h[k]='uncertain';recoveredAlerts=true;}
 for(const o of draftStore.all()){if(o.assistedOffer?.state==='pending'){o.assistedOffer.state='uncertain';recoveredAlerts=true;}if(o.assistedChange?.state==='sending'){o.assistedChange.state='uncertain';recoveredAlerts=true;}if(o.deliveryCapture?.quoteState==='calculating'){o.deliveryCapture.quoteState='unavailable';recoveredAlerts=true;}}
