@@ -271,7 +271,8 @@ function readProof(id,test){
 const draftTimers=()=>db.draftTimers??={};
 const cancellableDraft=o=>!!o&&!o.test&&(!o.source||o.source==='whatsapp')&&
  ['items','cart','recipient_name','recipient_phone','delivery','address','choose_delivery','collect_details','editing_details','location','quote','accept_total','payment','cash','confirm'].includes(o.stage)&&
- !o.proof&&!o.verified&&(draftStore.isDraft(o)||o.payment!=='transfer')&&!o.confirmedAt&&db.active[o.chat]===o.id;
+ !o.proof&&!o.verified&&(draftStore.isDraft(o)||o.payment!=='transfer')&&!o.confirmedAt&&
+ (db.active[o.chat]===o.id||Object.values(db.active||{}).includes(o.id));
 function trackDraft(o){if(cancellableDraft(o)&&o.stage!=='quote')draftTimers()[o.id]={at:Date.now()};}
 function closeDraft(o,reason){
  if(!cancellableDraft(o))return false;
@@ -1277,6 +1278,14 @@ if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof in
 // keeps the legacy numeric option 3 from reopening the review prompt.
 if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
  const cancelText=phrase(body);
+ // A reply to the inactivity reminder is a deterministic workflow control,
+ // not a question for the model. Resolve it before any AI call.
+ if(active&&cancellableDraft(active)&&draftTimers()[active.id]?.state==='sent'&&simpleDecline(cancelText)){
+  closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;
+ }
+ if(active&&cancellableDraft(active)&&draftTimers()[active.id]?.state==='sent'&&/^(?:si|si gracias|si por favor|continuar|quiero continuar)$/.test(cancelText)){
+  await reply('¡Perfecto! Continuemos. '+stagePrompt(active));return true;
+ }
  const explicitCancel=cancelIntent(cancelText)||(active?.stage==='accept_total'&&cancelText==='3');
  if(active?.cancelRequested){
   if(yes(cancelText)&&!/[?¿]/.test(body)){
