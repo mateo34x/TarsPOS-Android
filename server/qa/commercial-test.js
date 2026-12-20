@@ -1287,6 +1287,18 @@ test('POS draft confirmations never fall back to the conversational model',async
  assert.equal(calls,1);
 });
 
+test('POS sends unconstrained natural confirmation to AI, then validates locally',async t=>{
+ const f=fixture(t);let calls=0,seen=[];
+ const ai={enabled:()=>true,agentTurn:async(k,raw,options)=>{calls++;seen.push({raw,stage:options.stage});return {action:raw.startsWith('La información')?'CONFIRM':'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+ const id=f.read().active[customer];assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(pos,customer,'La información está correcta, por favor continúa con el pago');
+ assert.equal(calls,2);assert.equal(seen[1].raw,'La información está correcta, por favor continúa con el pago');assert.equal(seen[1].stage,'accept_total');
+ assert.ok(Object.values(f.read().orders).some(o=>o.stage==='confirmed'));
+});
+
 test('POS Intelligence keeps unrelated items and revalidates a corrected mixed payment across restart',async t=>{
  const f=fixture(t);const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
  let pos=f.make({intelligence:ai,agentOnly:true});
