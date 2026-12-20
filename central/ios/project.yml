@@ -23,3 +23,5 @@ targets:
         UILaunchScreen: {}
 
 # Trigger native validation for Intelligence telemetry release.
+
+# Native IPA validation trigger for Central Intelligence 0.0.19.
