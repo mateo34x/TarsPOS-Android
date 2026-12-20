@@ -33,7 +33,7 @@ function petReceipt(a,brand={},copy=false){
  parts.push(Buffer.from([27,97,0]));line('-'.repeat(41));line((copy?'COPIA ':'')+'COMPROBANTE DE SERVICIO');wrap(a.id);line(a.date+' '+clock(a.start));wrap('Cliente: '+a.owner);wrap('Mascota: '+a.pet);wrap('Servicio: '+a.service);line('-'.repeat(41));
  parts.push(Buffer.from([27,69,1]));if(a.payment?.items?.length){line('Servicio $ '+Number(a.price).toLocaleString('es-CO'));for(const x of a.payment.items)wrap(x.quantity+' x '+x.name+' $ '+Number(x.total).toLocaleString('es-CO'));}line('TOTAL $ '+Number(a.payment?.total??a.price).toLocaleString('es-CO'));parts.push(Buffer.from([27,69,0]));if(a.payment){line('PAGADO');line('Efectivo $ '+a.payment.cash.toLocaleString('es-CO'));line('Transferencia $ '+a.payment.transfer.toLocaleString('es-CO'));}else line('Pago no registrado en TARS PET');line('Gracias por preferirnos');parts.push(Buffer.from([10,10,29,86,0]));return Buffer.concat(parts);
 }
-function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false,intelligence=defaultIntelligence,agentOnly=testMode?false:true,autonomousLab=false}={}){
+function createPet({dir,now=Date.now,downloadPhoto,sendMessage,businessProfile=()=>({}),printReceipt,testMode=false,intelligence=defaultIntelligence,agentOnly=process.env.TARS_TEST_MODE==='1'?false:true,autonomousLab=false}={}){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
  const file=path.join(dir,'agenda.json'),photos=path.join(dir,'photos'),proofs=path.join(dir,'payment-proofs');
  fs.mkdirSync(proofs,{recursive:true,mode:0o700});
