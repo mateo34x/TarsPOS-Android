@@ -7,7 +7,7 @@ const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor co
 const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe',observations:'Observaciones del pedido'};
 const keys={items:'items',address:'address',phone:'recipientPhone',payment:'payment',name:'recipientName'};
 const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash','mixed_amount']);
-const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
+const confirm=/^(?:1|si|si por favor|si gracias|si confirmo|si (?:esta|está) (?:correct[oa]|bien)|confirmo|confirmo (?:mi|el|la) (?:pedido|solicitud|orden)|confirmar(?: (?:mi|el|la) (?:pedido|solicitud|orden))?|todo correcto|todo esta correcto|todo está correcto|esta bien|está bien|de acuerdo|perfecto|correcto|correcta)$/;
 const edit=/^(?:2|modificar(?: informacion| mi pedido)?|cambiar(?: informacion| mi pedido)?|quiero modificar mi pedido)$/;
 const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','transferAmount','mixedHint','mixedCashHint','notes','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','reviewSummary','unresolved'];
 const manualLocation=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/;
@@ -295,7 +295,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    
  }
  async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
-   const p=phrase(text);
+   // WhatsApp users naturally write “Sí, está correcta”; punctuation must not
+   // prevent the deterministic confirmation parser from recognizing it.
+   const p=phrase(text).replace(/[,:;]+/g,' ').replace(/\s+/g,' ').trim();
    const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
    if((draft.messages||[]).some(m=>m.id===messageId))return true;
    inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
