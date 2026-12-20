@@ -197,7 +197,7 @@ const {preparePrinter,startUsbMonitor,printer}=require('./usb-printer');
     return {km:m/1000,fee,provider:'geoapify',surcharge};
   } catch {console.warn('[POS Geoapify] Ruta no disponible');return null;}
 }
-function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,agentOnly=false,autonomousLab=false,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
+function createPOS({dir=path.join(__dirname,'data-pos'),print=printer,quote=geoapifyQuote,downloadProof,intelligence=defaultIntelligence,agentOnly=true,autonomousLab=false,backgroundPrinting=DYNAMIC&&print===printer}={}){fs.mkdirSync(dir,{recursive:true,mode:0o700});const file=path.join(dir,'orders.json');const {db,save:persist,assertWritable}=require('./recovery-store').store(file);
 if(DYNAMIC&&!db.catalog)throw Error('Falta catálogo inicial; usa instalación limpia');
 const PRODUCTS=DYNAMIC?[...catalog.validate(db.catalog).slots]:LEGACY_PRODUCTS;
 const total=o=>orderTotal(o,PRODUCTS);
