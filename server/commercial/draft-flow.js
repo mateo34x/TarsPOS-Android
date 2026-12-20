@@ -30,7 +30,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null,legacyDialogue=true}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -117,6 +117,10 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    // the legacy welcome/menu/delivery bundle before that tool result; advance
    // will send the single authoritative next prompt.
    if(silent)return;
+   // In production the AI owns the conversation. The draft engine is still
+   // allowed to emit verified workflow prompts, but never the old welcome +
+   // menu bundle that made the legacy bot appear after an AI reply.
+   if(!legacyDialogue){await reply(socket,draft,deliveryPrompt());return;}
    const config=settings.view();
    if(!returning)await reply(socket,draft,config.welcome);
    if(!returning&&config.enabled)await sendMenu(socket,draft.chat,draft);
