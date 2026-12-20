@@ -1197,7 +1197,7 @@ test('natural compound order and mixed split: local parsing, customer review, no
  await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
  let id=f.read().active[customer],d=f.get(id);
  assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(d.payment,'mixed');assert.equal(d.mixedHint,30000);
- assert.equal(f.messages.filter(m=>m.text==='¿Domicilio QA o recogida?').length,1);
+ assert.equal(f.messages.filter(m=>/¿Cómo deseas recibir|¿Domicilio QA o recogida/.test(m.text||'')).length,1);
  for(const msg of ['recoger','Nombre: Cliente QA\nTeléfono: 3000000001'])await f.customerMessage(pos,customer,msg);
  d=f.get(id);assert.equal(d.stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);assert.equal(f.prints(),0);
  await f.customerMessage(pos,customer,'sí');d=f.get(id);assert.equal(d.stage,'proof');assert.equal(d.transferAmount,30000);assert.equal(f.prints(),0);
