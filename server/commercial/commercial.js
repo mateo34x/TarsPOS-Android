@@ -1288,13 +1288,12 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m))==='text'&&humanIntent(p
  return true;
 }
 if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){intelligence.noteEvent?.('pos','disabled');await reply(UNAVAILABLE);return true;}
-// Cancellation must be handled before the AI planner. A cancellation is a
-// high-priority transaction control, not an order/payment intent. This also
-// keeps the legacy numeric option 3 from reopening the review prompt.
+// Safety controls tied to an existing draft are local state transitions. They
+// do not generate a second conversational answer; the AI remains the sole
+// natural-language dialogue owner for messages that are not clear workflow
+// data or an explicit destructive control.
 if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
  const cancelText=phrase(body);
- // A reply to the inactivity reminder is a deterministic workflow control,
- // not a question for the model. Resolve it before any AI call.
  if(active&&cancellableDraft(active)&&draftTimers()[active.id]?.state==='sent'&&simpleDecline(cancelText)){
   closeDraft(active,'customer-declined');await reply('Entendido, cerramos tu solicitud. Gracias por contactarnos. 😊');return true;
  }
@@ -1303,14 +1302,10 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
  }
  const explicitCancel=cancelIntent(cancelText)||(active?.stage==='accept_total'&&cancelText==='3');
  if(active?.cancelRequested){
-  if(yes(cancelText)&&!/[?¿]/.test(body)){
-   if(cancellableDraft(active)&&active.cancelRequested?.revision===active.stateRevision){
-    closeDraft(active,'customer-cancel');await reply('Entendido, cerramos tu solicitud. No se registró ningún cobro.');return true;
-   }
+  if(yes(cancelText)&&!/[?¿]/.test(body)&&cancellableDraft(active)&&active.cancelRequested?.revision===active.stateRevision){
+   closeDraft(active,'customer-cancel');await reply('Entendido, cerramos tu solicitud. No se registró ningún cobro.');return true;
   }
-  if(no(cancelText)){
-   delete active.cancelRequested;save();await reply('De acuerdo, mantengo tu solicitud. '+stagePrompt(active));return true;
-  }
+  if(no(cancelText)){delete active.cancelRequested;save();await reply('De acuerdo, mantengo mi solicitud. '+stagePrompt(active));return true;}
   if(explicitCancel){delete active.cancelRequested;save();}
   else {await reply('Responde sí para cancelar o no para mantener la solicitud.');return true;}
  }
@@ -1319,10 +1314,9 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
   active.cancelRequested={at:Date.now(),id:sent?.key?.id||null,revision:active.stateRevision};save();return true;
  }
 }
-// Once a WhatsApp draft reaches a transactional stage, deterministic draft
-// handling must run before the conversational model. This prevents
-// confirmations, numeric options, payment amounts and structured customer
-// data from being answered by a second dialogue engine.
+// Clear, machine-validated workflow values are executed locally. Everything
+// else reaches the AI with its complete natural wording, so this is not a
+// phrase allowlist and cannot produce a second bot response.
 if(!own&&!admin&&!active?.test&&draftStore.isDraft(active)){
  const content=msgContent(m)||{},n=phrase(body),details=analyzeOrder(body,PRODUCTS);
  const transactionalStage=['accept_total','cash','mixed_amount','location','proof','verify_transfer'].includes(active.stage);
@@ -1401,6 +1395,13 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  if(agentPlan.action==='MENU'||agentPlan.action==='PRICE'){await draftFlow.sendMenu(s,chat,active);return true;}
  if(agentPlan.action==='STATUS'){const target=open[0]||active||past[0];await reply(target?(draftStore.isDraft(target)?'Tu solicitud sigue abierta. '+stagePrompt(target):'Tu pedido #'+target.id+': '+status(target)+'.'+queueText(target)):'Todavía no tienes un pedido registrado.');return true;}
  if(agentPlan.action==='HUMAN'){const target=active||open[0]||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
+ if(agentPlan.action==='CONFIRM'){
+  // Natural-language acceptance is a model interpretation, never an
+  // authorization by itself. Only the current, unchanged review can consume
+  // it; draft-flow performs the final timestamp and summary validation.
+  if(!active||active.stage!=='accept_total'||active.reviewReady!==true){await reply(active?stagePrompt(active):'No hay una propuesta pendiente para confirmar.');return true;}
+  body='si';t='si';
+ }
  if(agentPlan.action==='CANCEL'&&!evidence.itemMode){
   if(!cancelCue){await reply('¿Deseas cancelar el pedido completo? No he modificado nada.');return true;}
   if(!active&&!open.length){await reply('No tienes un pedido activo ni una solicitud pendiente.');return true;}
