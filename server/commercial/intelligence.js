@@ -188,11 +188,48 @@ function mediaKind(content={}){
  return Object.keys(content).some(k=>/^(video|sticker|contact)/.test(k))?'other':'text';
 }
 
-// Accept only a whole Markdown fence, never extract JSON from surrounding prose.
+// Models occasionally wrap an otherwise valid JSON answer in a Markdown fence
+// or a short lead-in (for example, "Aquí está el JSON:").  Strip only the
+// wrapper and leave schema validation to the caller; never accept the prose as
+// part of the answer.
 function modelAnswer(content){
  if(typeof content!=='string')return '';
- const answer=content.trim(),fence=answer.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
- return fence?fence[1].trim():answer;
+ const answer=content.trim();
+ const fence=answer.match(/```(?:json)?[ \t]*(?:\r?\n)?([\s\S]*?)(?:\r?\n)?```/i);
+ if(fence)return fence[1].trim();
+ // Extract one balanced top-level JSON value from a harmless model preface.
+ // This is not a general JSON parser: strings and escapes are tracked so a
+ // brace in quoted text cannot terminate the candidate early.
+ const candidates=['{','['].map(opening=>({opening,start:answer.indexOf(opening)})).filter(x=>x.start>=0).sort((a,b)=>a.start-b.start);
+ for(const {opening,start} of candidates){
+  const closing=opening==='{'?'}':']';let depth=0,inString=false,escaped=false;
+  for(let i=start;i<answer.length;i++){
+   const ch=answer[i];
+   if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}
+   if(ch==='"'){inString=true;continue;}
+   if(ch===opening)depth++;
+   else if(ch===closing){depth--;if(depth===0)return answer.slice(start,i+1);}
+  }
+ }
+ return answer;
+}
+
+// Keep the local executor usable when a provider returns a valid but slightly
+// non-conforming intent label. This never authorizes a transaction; it only
+// selects an existing allowlisted action and the local engine still validates
+// all data and confirmations.
+function fallbackAgentPlan(kind,raw){
+ const text=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+ const actions=AGENT_ACTIONS[kind]||[];
+ const pick=(action,message)=>actions.includes(action)?{action,message}:null;
+ if(/^(?:hola|buenas?|buenos dias|buenas tardes|buenas noches|saludos)\b/.test(text))return pick('GREETING',kind==='pet'?'¿En qué te ayudo con tu mascota? 🐾':'¿Te gustaría conocer nuestro menú o realizar un pedido?');
+ if(/\b(?:gracias|muchas gracias)\b/.test(text))return pick('THANKS',kind==='pet'?'¡Con mucho gusto! 🐾':'¡Con mucho gusto! 😊');
+ if(/\b(?:menu|carta|catalogo|productos|precios?|cuanto cuesta|cuanto vale)\b/.test(text))return pick(kind==='pos'?'MENU':'CATALOG','{{RESULT}}');
+ if(/\b(?:estado|seguimiento|como va|cómo va)\b/.test(text))return pick('STATUS','{{RESULT}}');
+ if(/\b(?:humano|encargado|asesor|persona|hablar con alguien)\b/.test(text))return pick('HUMAN','{{RESULT}}');
+ if(/\b(?:cancelar|cancela|anular|anula)\b/.test(text))return pick('CANCEL','{{RESULT}}');
+ if(/\b(?:reiniciar|desde cero|empezar de nuevo)\b/.test(text))return pick('RESTART','{{RESULT}}');
+ return pick('DATA','{{RESULT}}')||pick('CHAT',kind==='pet'?'Cuéntame qué necesitas para tu mascota. 🐾':'Cuéntame qué necesitas para tu pedido.');
 }
 
 // Per-turn arbitration: local handlers run first. A cloud call is made at most
@@ -228,7 +265,7 @@ function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false
 
 function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
- let busy=false,cooldown=null;
+ let busy=false,cooldown=null,lastFailure=null;
  const credentialKey=c=>crypto.createHash('sha256').update(c.account+'|'+c.token).digest('hex');
  const coolingDown=c=>!!(c&&cooldown&&cooldown.account===c.account&&now()<cooldown.until&&
   (!cooldown.credential||cooldown.credential===credentialKey(c)));
@@ -371,6 +408,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   return infer(kind,projectTurn(kind,raw,stage,media),{scope,test,turn:true});
  }
  async function agentTurn(kind,raw,{scope='',stage='idle',media='text',context={},test=false}={}){
+  lastFailure=null;
   if(!AGENT_ACTIONS[kind])return null;
   return infer(kind,agentProjection(kind,raw,{stage,media,context}),{scope,test,agent:true});
  }
@@ -432,7 +470,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
     finish(slot,kind,data,true);
     return null;
    }
-   const invalid=()=>{noteEvent(kind,'invalid_plan');finish(slot,kind,data,true);return autonomous?{invalidAutonomousPlan:true}:null;};
+   const invalid=()=>{lastFailure='invalid_plan';noteEvent(kind,'invalid_plan');finish(slot,kind,data,true);return autonomous?{invalidAutonomousPlan:true}:null;};
    let intent;
    if(autonomous){let parsed;try{parsed=JSON.parse(answer);}catch{return invalid();}if(!parsed||Object.keys(parsed).length!==2||typeof parsed.tool!=='string'||!(/^[a-z_]{1,40}$/).test(parsed.tool)||!parsed.args||typeof parsed.args!=='object'||Array.isArray(parsed.args)||JSON.stringify(parsed.args).length>8000)return invalid();intent=parsed;}
    else if(agent){let parsed;try{parsed=JSON.parse(answer);}catch{return invalid();}intent=normalizeAgentPlan(kind,parsed);if(!intent)return invalid();}
@@ -449,6 +487,6 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
   }catch(error){noteEvent(kind,error.name==='TimeoutError'?'provider_timeout':'provider_error');finish(slot,kind,null,true);cooldown={account:c.account,until:now()+60_000};return null;}finally{if(slot)noteEvent(kind,'turn',Math.round(performance.now()-started));busy=false;}
  }
- return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn};
+ return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn,lastFailure:()=>lastFailure};
 }
-module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
+module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,fallbackAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
