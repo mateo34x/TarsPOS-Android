@@ -1272,6 +1272,29 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m))==='text'&&humanIntent(p
  return true;
 }
 if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof intelligence.agentTurn!=='function')){intelligence.noteEvent?.('pos','disabled');await reply(UNAVAILABLE);return true;}
+// Cancellation must be handled before the AI planner. A cancellation is a
+// high-priority transaction control, not an order/payment intent. This also
+// keeps the legacy numeric option 3 from reopening the review prompt.
+if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
+ const cancelText=phrase(body);
+ const explicitCancel=cancelIntent(cancelText)||(active?.stage==='accept_total'&&cancelText==='3');
+ if(active?.cancelRequested){
+  if(yes(cancelText)&&!/[?¿]/.test(body)){
+   if(cancellableDraft(active)&&active.cancelRequested?.revision===active.stateRevision){
+    closeDraft(active,'customer-cancel');await reply('Solicitud cancelada. No se registró ningún cobro.');return true;
+   }
+  }
+  if(no(cancelText)){
+   delete active.cancelRequested;save();await reply('De acuerdo, mantengo tu solicitud. '+stagePrompt(active));return true;
+  }
+  if(explicitCancel){delete active.cancelRequested;save();}
+  else {await reply('Responde sí para cancelar o no para mantener la solicitud.');return true;}
+ }
+ if(explicitCancel&&active&&cancellableDraft(active)){
+  const sent=await reply('¿Seguro que deseas cancelar el pedido completo? Responde sí o no.');
+  active.cancelRequested={at:Date.now(),id:sent?.key?.id||null,revision:active.stateRevision};save();return true;
+ }
+}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
  const inquiry=n.match(/^(.+?)(?:\s+#?(\d{1,12}))?$/);
