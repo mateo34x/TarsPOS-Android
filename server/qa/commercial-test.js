@@ -1246,6 +1246,20 @@ test('POS exclusive AI dialogue covers greetings, checkout, resume and outage wi
  enabled=false;await f.customerMessage(pos,other,'Hola');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.read().active[other],undefined);assert.equal(f.prints(),0);
 });
 
+test('POS handles cancellation before the AI planner',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger');
+ const draftId=f.read().active[customer];assert.ok(draftId);
+ await f.customerMessage(pos,customer,'Quiero cancelar mi pedido','cancel-request');
+ assert.match(f.messages.at(-1).text,/cancelar.*pedido/i);
+ await f.customerMessage(pos,customer,'Sí','cancel-confirm');
+ assert.equal(f.get(draftId).stage,'cancelled');
+ assert.equal(calls,1);
+});
+
 test('POS Intelligence keeps unrelated items and revalidates a corrected mixed payment across restart',async t=>{
  const f=fixture(t);const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
  let pos=f.make({intelligence:ai,agentOnly:true});
