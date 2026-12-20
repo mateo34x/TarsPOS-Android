@@ -1281,7 +1281,7 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
  if(active?.cancelRequested){
   if(yes(cancelText)&&!/[?¿]/.test(body)){
    if(cancellableDraft(active)&&active.cancelRequested?.revision===active.stateRevision){
-    closeDraft(active,'customer-cancel');await reply('Solicitud cancelada. No se registró ningún cobro.');return true;
+    closeDraft(active,'customer-cancel');await reply('Entendido, cerramos tu solicitud. No se registró ningún cobro.');return true;
    }
   }
   if(no(cancelText)){
