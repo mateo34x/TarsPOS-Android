@@ -31,7 +31,7 @@ function fixture(t) {
   const options={dir:root,print:async()=>{prints++;},quote:async()=>null};
   const read=()=>JSON.parse(fs.readFileSync(file,'utf8'));
   const write=db=>fs.writeFileSync(file,JSON.stringify(db),{mode:0o600});
-  const make=(overrides={})=>createPOS({...options,...overrides});
+  const make=(overrides={})=>createPOS({agentOnly:false,...options,...overrides});
   const get=id=>read().orders[id]||read().whatsappDrafts?.[id];
   const customerMessage=(pos,jid,text,id=randomUUID())=>pos.handle({
     key:{remoteJid:jid,fromMe:false,id},message:{conversation:text},messageTimestamp:Math.floor(Date.now()/1000)
