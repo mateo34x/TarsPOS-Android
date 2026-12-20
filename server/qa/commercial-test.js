@@ -1260,6 +1260,21 @@ test('POS handles cancellation before the AI planner',async t=>{
  assert.equal(calls,1);
 });
 
+test('POS cancellation intent handles natural variants without phrase-specific patches',async t=>{
+ const variants=['Quiero anular la orden','Deseo retirar mi compra','Cancela el pedido actual','Ya no quiero continuar con la solicitud','Por favor deja sin efecto mi pedido'];
+ for(const variant of variants){
+  const f=fixture(t),ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
+  const pos=f.make({intelligence:ai,agentOnly:true});
+  await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+  await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger');
+  const id=f.read().active[customer];assert.ok(id,variant);
+  await f.customerMessage(pos,customer,variant);
+  assert.match(f.messages.at(-1).text,/cancelar.*pedido|cancelar.*solicitud|cancelar.*orden/i,variant);
+  await f.customerMessage(pos,customer,'Sí');
+  assert.equal(f.get(id).stage,'cancelled',variant);
+ }
+});
+
 test('POS Intelligence keeps unrelated items and revalidates a corrected mixed payment across restart',async t=>{
  const f=fixture(t);const ai={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
  let pos=f.make({intelligence:ai,agentOnly:true});
