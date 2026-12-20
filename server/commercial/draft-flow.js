@@ -30,7 +30,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,registerOrder,inboxLog,transferInfo,captureProof,assistOrder=async()=>null}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -61,22 +61,25 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      (draft.notes?'\nObservaciones: '+draft.notes:'')+'\nForma de pago: '+(draft.payment==='mixed'?'Mixto (efectivo y transferencia)':draft.payment==='cash'?'Efectivo':'Transferencia')+cash+proposed+
      '\n\n¿La información es correcta?\n\n1️⃣ Confirmar pedido.\n2️⃣ Modificar información.\n3️⃣ Cancelar solicitud.';
  }
- async function offer(socket,draft){
+ // Draft operations produce a single verified result. Only the caller owns delivery.
+ function result(tool,text,afterSent){return {tool,text,afterSent};}
+ function review(draft){
    draft.reviewReady=false;
    draft.offerAt=Date.now();
    change(draft,'accept_total');
-   const review=summary(draft);
-   const offerMessage=await reply(socket,draft,review);
-   draft.offerMessageId=offerMessage?.key?.id||null;
-   draft.reviewSummary=review;draft.reviewReady=true;
-   save();
+   const text=summary(draft);
+   return result('review_order',text,sent=>{
+     draft.offerMessageId=sent?.key?.id||null;
+     draft.reviewSummary=text;draft.reviewReady=true;
+     save();
+   });
  }
  function beginEdit(draft){
    if(draft.editReturn)return;
    const stage=draft.stage==='editing_details'?'accept_total':draft.stage;
    draft.editReturn={stage,fields:Object.fromEntries(editFields.filter(key=>Object.hasOwn(draft,key)).map(key=>[key,structuredClone(draft[key])]))};
  }
- async function leaveEdit(socket,draft){
+ function leaveEdit(draft){
    const previous=draft.editReturn;
    if(previous){
      for(const key of editFields)delete draft[key];
@@ -87,13 +90,17 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    const stage=previous?.stage||(missing(draft).length?'collect_details':
      draft.delivery==='delivery'&&!draft.deliveryPricingMode?(draft.quoteAddress?'quote':'location'):'accept_total');
    change(draft,stage,stage!=='quote');
-   await reply(socket,draft,'Entendido, no realizamos ningún cambio. Continuemos con tu pedido.');
-   if(stage==='accept_total')await offer(socket,draft);
-   else await reply(socket,draft,prompt(draft));
+   const next=stage==='accept_total'?review(draft):result('restore_edit',prompt(draft));
+   return {...next,text:'Entendido, no realizamos ningún cambio.\n\n'+next.text};
  }
- async function sendMenu(socket,chat,draft){
+ function menuResult(){
    const config=settings.view();const mode=config.menuMode??(settings.image()?'image':'text');
    const image=mode==='text'?null:settings.image();
+   const text=config.menuText?.trim()||(typeof menuText==='function'?menuText():menuText);
+   return {tool:'send_menu',mode,image,text};
+ }
+ async function sendMenu(socket,chat,draft){
+   const {image,mode,text}=menuResult();
    if(image){
      try{
        await socket.sendMessage(chat,{image:image.bytes,mimetype:image.mime});
@@ -104,7 +111,6 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
        console.warn('[POS menú] Envío de imagen falló; se usa catálogo textual');
      }
    }else console.info('[POS menú] Sin imagen configurada; se usa catálogo textual');
-   const text=config.menuText?.trim()||(typeof menuText==='function'?menuText():menuText);
    if(draft)await reply(socket,draft,text);
    else await socket.sendMessage(chat,{text});
  }
@@ -112,10 +118,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft.greeted)return;
    draft.greeted=true;
    save();
-   // When the first customer message already contains products or other
-   // order data, the caller will advance the draft immediately. Do not emit
-   // the legacy welcome/menu/delivery bundle before that tool result; advance
-   // will send the single authoritative next prompt.
+   // This adapter is used only by the legacy flow.
    if(silent)return;
    const config=settings.view();
    if(!returning)await reply(socket,draft,config.welcome);
@@ -192,178 +195,160 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      default:return 'Indica qué información quieres modificar.';
    }
  }
- async function advance(socket,draft,{chosen=false,invalid=[]}={}){
-   if(!draft.delivery){change(draft,'choose_delivery');await reply(socket,draft,deliveryPrompt());return;}
+ function advance(draft,{chosen=false,invalid=[]}={}){
+   if(!draft.delivery){change(draft,'choose_delivery');return result('choose_delivery',deliveryPrompt());}
    const firstTemplate=chosen&&!draft.items.length&&!draft.recipientName&&!draft.recipientPhone&&!draft.address&&!draft.payment;
-   if(firstTemplate)await reply(socket,draft,settings.view()[draft.delivery]);
+
    if(invalid.length){
      change(draft,'collect_details');
-     await reply(socket,draft,'Aclara estos datos antes de continuar:\n'+invalid.map(k=>'* '+(fieldLabels[k]||'Tipo de entrega')+'.').join('\n'));
-     return;
+     return result('advance_order','Aclara estos datos antes de continuar:\n'+invalid.map(k=>'* '+(fieldLabels[k]||'Tipo de entrega')+'.').join('\n'));
    }
-   if(draft.unresolved?.includes('delivery')){change(draft,'choose_delivery');await reply(socket,draft,deliveryPrompt());return;}
+   if(draft.unresolved?.includes('delivery')){change(draft,'choose_delivery');return result('advance_order',deliveryPrompt());}
    if(draft.editField||missing(draft).length){
      change(draft,draft.editField?'editing_details':'collect_details');
-     if(!firstTemplate)await reply(socket,draft,prompt(draft));
-     return;
+     return result('collect_details',firstTemplate?settings.view()[draft.delivery]:prompt(draft));
    }
    if(draft.delivery==='delivery'&&!draft.deliveryPricingMode){
      // Keep a merchant quote pending when only an unrelated field changes.
-     if(draft.stage==='quote'&&draft.quoteAddress===draft.address){change(draft,'quote',false);await reply(socket,draft,prompt(draft));return;}
+     if(draft.stage==='quote'&&draft.quoteAddress===draft.address){change(draft,'quote',false);return result('advance_order',prompt(draft));}
      draft.autoQuoteOffered=quoteMode()==='auto';
      change(draft,'location');
-     await reply(socket,draft,LOCATION_PROMPT);
-     return;
+     return result('advance_order',LOCATION_PROMPT);
    }
-   await offer(socket,draft);
+   return review(draft);
  }
  // Same confirmation implementation shared by legacy and autonomous entry points.
- async function confirmReviewed(socket,draft,originalMessage){
+ async function confirmReviewed(services,draft,originalMessage){
    if(draft.stage!=='accept_total')return false;
-     if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){await offer(socket,draft);return true;}
-     if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
-       draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
-       await advance(socket,draft,{invalid:['items']});return true;
-     }
-     draft.customerAcceptedAt=Date.now();
-     if(draft.payment==='mixed'){
-       const transfer=proposedTransfer(draft);
-       if(Number.isSafeInteger(transfer)&&transfer>0&&transfer<total(draft)){
-         draft.transferAmount=transfer;delete draft.mixedHint;delete draft.mixedCashHint;delete draft.cash;change(draft,'proof',false);
-         await reply(socket,draft,'Transfiere '+cop(draft.transferAmount)+' y paga '+cop(total(draft)-draft.transferAmount)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
-       }else{delete draft.mixedHint;delete draft.mixedCashHint;change(draft,'mixed_amount');await reply(socket,draft,'¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');}
-     }else if(draft.payment==='transfer'){
-       change(draft,'proof',false);
-       await reply(socket,draft,transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
-     }else if(draft.delivery==='delivery'&&draft.cash==null){
-       change(draft,'cash');
-       await reply(socket,draft,prompt(draft));
-     }else await finalize(socket,draft);
-     return true;
+   if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){return review(draft);}
+   if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
+     draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
+     return advance(draft,{invalid:['items']});
+   }
+   draft.customerAcceptedAt=Date.now();
+   if(draft.payment==='mixed'){
+     const transfer=proposedTransfer(draft);
+     if(Number.isSafeInteger(transfer)&&transfer>0&&transfer<total(draft)){
+       draft.transferAmount=transfer;delete draft.mixedHint;delete draft.mixedCashHint;delete draft.cash;change(draft,'proof',false);
+       return result('confirm_order','Transfiere '+cop(draft.transferAmount)+' y paga '+cop(total(draft)-draft.transferAmount)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
+     }else{delete draft.mixedHint;delete draft.mixedCashHint;change(draft,'mixed_amount');return result('confirm_order','¿Cuánto transferirás? El resto se pagará en efectivo al recibir o recoger.');}
+   }else if(draft.payment==='transfer'){
+     change(draft,'proof',false);
+     return result('confirm_order',transferInfo()+'\nEnvía una foto o PDF del comprobante. Un encargado verificará el ingreso.');
+   }else if(draft.delivery==='delivery'&&draft.cash==null){
+     change(draft,'cash');
+     return result('confirm_order',prompt(draft));
+   }else return services.register(draft);
  }
- async function acceptProof(socket,draft,content,messageId,originalMessage){
+ async function acceptProof(services,draft,content,messageId,originalMessage){
    if(draft.stage!=='proof')return false;
-     if(!messageId||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf')){
-       await reply(socket,draft,prompt(draft));return true;
-     }
-     draft.proof={id:messageId,receivedAt:Date.now()};
-     change(draft,'verify_transfer',false);
-     await captureProof?.(socket,draft,originalMessage);
-     await reply(socket,draft,'Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.');
-     await proofNotice(socket,draft);
-     return true;
-   
+   if(!messageId||(!content.imageMessage&&content.documentMessage?.mimetype!=='application/pdf')){
+     return result('receive_proof',prompt(draft));
+   }
+   draft.proof={id:messageId,receivedAt:Date.now()};
+   change(draft,'verify_transfer',false);
+   await services.capture(draft,originalMessage);
+   return result('receive_proof','Comprobante recibido. El encargado verificará el pago antes de preparar tu pedido.',()=>services.notifyProof(draft));
  }
- async function setMixedAmount(socket,draft,p){
+ async function setMixedAmount(services,draft,p){
    if(draft.stage!=='mixed_amount')return false;
-     const value=cashAmount(p,total(draft));
-     if(!Number.isSafeInteger(value)||value<=0||value>=total(draft)){await reply(socket,draft,'Indica un monto de transferencia mayor a cero y menor al total.');return true;}
-     draft.transferAmount=value;delete draft.cash;change(draft,'proof',false);
-     await reply(socket,draft,'Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');return true;
-   
+   const value=cashAmount(p,total(draft));
+   if(!Number.isSafeInteger(value)||value<=0||value>=total(draft)){return result('set_mixed_amount','Indica un monto de transferencia mayor a cero y menor al total.');}
+   draft.transferAmount=value;delete draft.cash;change(draft,'proof',false);
+   return result('set_mixed_amount','Transfiere '+cop(value)+' y paga '+cop(total(draft)-value)+' en efectivo al recibir o recoger.\n'+transferInfo()+'\nEnvía foto o PDF del comprobante.');
  }
- async function receiveLocation(socket,draft,content){
+ async function receiveLocation(services,draft,content){
    if(draft.stage!=='location')return false;
-     const loc=content.locationMessage;
-     if(loc){
-       const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
-       if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
-         await reply(socket,draft,'Ubicación no válida. Envía una ubicación fija o escribe «sin ubicación».');return true;
-       }
-       draft.coords={lat,lng};
+   const loc=content.locationMessage;
+   if(loc){
+     const lat=loc.degreesLatitude,lng=loc.degreesLongitude;
+     if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
+       return result('receive_location','Ubicación no válida. Envía una ubicación fija o escribe «sin ubicación».');
      }
-     delete draft.editReturn;
-     let rate;
-     if(loc&&draft.autoQuoteOffered&&quoteMode()==='auto'){
-       try{rate=await quote(draft.coords,draft.createdAt);}catch{console.warn('[POS rutas] Cotización automática no disponible');}
-     }
-     if(rate&&Number.isSafeInteger(rate.fee)&&rate.fee>=0&&rate.fee<=99999999){
-       Object.assign(draft,{km:rate.km,deliveryFee:rate.fee,routeProvider:rate.provider||null,
-         deliverySurcharge:rate.surcharge??0,deliveryPricingMode:'auto'});
-       await offer(socket,draft);
-     }else{
-       draft.quoteAddress=draft.address;
-       change(draft,'quote',false);
-       await reply(socket,draft,'Estamos consultando el valor del domicilio. Te enviaremos el total.');
-       await quoteNotice(socket,draft);
-     }
-     return true;
-   
+     draft.coords={lat,lng};
+   }
+   delete draft.editReturn;
+   let rate;
+   if(loc&&draft.autoQuoteOffered&&quoteMode()==='auto'){
+     try{rate=await quote(draft.coords,draft.createdAt);}catch{console.warn('[POS rutas] Cotización automática no disponible');}
+   }
+   if(rate&&Number.isSafeInteger(rate.fee)&&rate.fee>=0&&rate.fee<=99999999){
+     Object.assign(draft,{km:rate.km,deliveryFee:rate.fee,routeProvider:rate.provider||null,
+       deliverySurcharge:rate.surcharge??0,deliveryPricingMode:'auto'});
+     return review(draft);
+   }else{
+     draft.quoteAddress=draft.address;
+     change(draft,'quote',false);
+     return result('receive_location','Estamos consultando el valor del domicilio. Te enviaremos el total.',()=>services.notifyQuote(draft));
+   }
  }
- async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
+ async function evaluate(services,draft,text,content,messageId,originalMessage,precomputed=null){
    const p=phrase(text);
    const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
-   if((draft.messages||[]).some(m=>m.id===messageId))return true;
+   if(messageId&&(draft.messages||[]).some(m=>m.id===messageId))return null;
    inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);
    save();
    if((draft.editReturn||draft.stage==='editing_details')&&cancelsEdit(text)){
-     await leaveEdit(socket,draft);return true;
+     return leaveEdit(draft);
    }
-   if(draft.stage==='proof')return acceptProof(socket,draft,content,messageId,originalMessage);
-   if(draft.stage==='verify_transfer'){await reply(socket,draft,prompt(draft));return true;}
+   if(draft.stage==='proof')return acceptProof(services,draft,content,messageId,originalMessage);
+   if(draft.stage==='verify_transfer'){return result('update_draft',prompt(draft));}
    const hasCorrection=correction.clear?.length||Object.keys(correction.values).length;
-   if(draft.stage==='mixed_amount'&&!hasCorrection)return setMixedAmount(socket,draft,p);
+   if(draft.stage==='mixed_amount'&&!hasCorrection)return setMixedAmount(services,draft,p);
    if(!intakeStates.has(draft.stage))return false;
    if(correction.conflicts?.length||(correction.itemMode||correction.clear?.length||Object.keys(correction.values).length>1)&&correction.invalid.length){
      draft.reviewReady=false;save();
-     await reply(socket,draft,'Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
-     return true;
+     return result('update_draft','Conservamos los datos actuales. Aclara: '+(correction.conflicts?.length?correction.conflicts:correction.invalid).map(k=>fieldLabels[k]||k).join(', ')+'.');
    }
    if(correction.needsPayment){
      draft.reviewReady=false;draft.unresolved=[...new Set([...(draft.unresolved||[]),'payment'])];save();
-     await reply(socket,draft,'¿Qué forma de pago prefieres para el pedido?');
-     return true;
+     return result('update_draft','¿Qué forma de pago prefieres para el pedido?');
    }
    if(correction.clear?.length&&!Object.keys(correction.values).length){
      const [field]=correction.clear;
-     if(field==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'El pedido es para recoger. Si prefieres domicilio, indica el cambio de entrega.');return true;}
+     if(field==='address'&&draft.delivery==='pickup'){return result('update_draft','El pedido es para recoger. Si prefieres domicilio, indica el cambio de entrega.');}
      beginEdit(draft);
      draft.editField=field;
      delete draft.customerAcceptedAt;
      draft.reviewReady=false;
      change(draft,'editing_details');
-     await reply(socket,draft,prompt(draft));
-     return true;
+     return result('update_draft',prompt(draft));
    }
-   if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p)))return receiveLocation(socket,draft,content);
-   if(draft.unresolved?.includes('payment')&&!correction.values.payment&&confirm.test(p)){await reply(socket,draft,'Indica una forma de pago para revisar el pedido actualizado.');return true;}
-   if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text))return confirmReviewed(socket,draft,originalMessage);
+   if(draft.stage==='location'&&(content.locationMessage||manualLocation.test(p)))return receiveLocation(services,draft,content);
+   if(draft.unresolved?.includes('payment')&&!correction.values.payment&&confirm.test(p)){return result('update_draft','Indica una forma de pago para revisar el pedido actualizado.');}
+   if(draft.stage==='accept_total'&&confirm.test(p)&&!/[?¿]/.test(text))return confirmReviewed(services,draft,originalMessage);
    if(edit.test(p)&&(draft.stage==='accept_total'||(p!=='2'&&['cash','quote','collect_details'].includes(draft.stage)))){
      beginEdit(draft);
      draft.reviewReady=false;
      change(draft,'editing_details');
-     await reply(socket,draft,editMenu(draft));
-     return true;
+     return result('update_draft',editMenu(draft));
    }
    if(draft.stage==='cash'){
      const value=cashAmount(p,total(draft));
      if(value!==null){
-       if(value<total(draft)||value>99999999){await reply(socket,draft,'Escribe un valor de al menos '+cop(total(draft))+', o «exacto».');return true;}
+       if(value<total(draft)||value>99999999){return result('update_draft','Escribe un valor de al menos '+cop(total(draft))+', o «exacto».');}
        draft.cash=value;
-       await offer(socket,draft);
-       return true;
+       return review(draft);
      }
    }
    const choice=(draft.stage==='editing_details'||/^(?:(?:quiero|quisiera|necesito|puedo) )?(?:cambiar|cambia|modificar|modifica|corregir|corrige|actualizar|actualiza) /.test(p))?editChoice(p):undefined;
    if(choice==='location'||choice==='delivery'){
-     if(choice==='location'&&draft.delivery!=='delivery'){await reply(socket,draft,'Tu pedido es para recoger. No necesitamos ubicación.');return true;}
+     if(choice==='location'&&draft.delivery!=='delivery'){return result('update_draft','Tu pedido es para recoger. No necesitamos ubicación.');}
      beginEdit(draft);
      // A different location invalidates the previous quote and cash calculation.
      for(const key of ['coords','km','routeProvider','deliverySurcharge','deliveryPricingMode','quoteAddress','cash','customerAcceptedAt','editField'])delete draft[key];
      draft.deliveryFee=0;draft.reviewReady=false;
-     if(choice==='delivery'){delete draft.delivery;change(draft,'choose_delivery');await reply(socket,draft,deliveryPrompt());}
-     else{draft.autoQuoteOffered=quoteMode()==='auto';change(draft,'location');await reply(socket,draft,LOCATION_PROMPT);}
-     return true;
+     if(choice==='delivery'){delete draft.delivery;change(draft,'choose_delivery');return result('update_draft',deliveryPrompt());}
+     else{draft.autoQuoteOffered=quoteMode()==='auto';change(draft,'location');return result('update_draft',LOCATION_PROMPT);}
    }
    for(const [key,re] of Object.entries({...explicitEdit,items:/^(?:cambia(?:r)?|modifica(?:r)?) (?:el |mi |los )?(?:pedido|productos|arroz|cantidad)$/})){
      if(choice===key||re.test(p)){
-       if(key==='address'&&draft.delivery==='pickup'){await reply(socket,draft,'Tu pedido es para recoger. Si quieres domicilio, indica el cambio de entrega.');return true;}
+       if(key==='address'&&draft.delivery==='pickup'){return result('update_draft','Tu pedido es para recoger. Si quieres domicilio, indica el cambio de entrega.');}
        beginEdit(draft);
        draft.editField=key;
        draft.reviewReady=false;
        change(draft,'editing_details');
-       await reply(socket,draft,prompt(draft));
-       return true;
+       return result('update_draft',prompt(draft));
      }
    }
    const pending=draft.editField?[draft.editField]:missing(draft);
@@ -374,14 +359,14 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    const mode=deliveryType(text,draft.stage==='choose_delivery');
    if(mode){details.values.delivery=mode;details.explicitDelivery=true;}
    if(details.values.delivery&&!deliveryAvailable(details.values.delivery)&&details.values.delivery!==draft.delivery){
-     await reply(socket,draft,deliveryPrompt());return true;
+     return result('update_draft',deliveryPrompt());
    }
    const chosen=!!details.values.delivery&&details.values.delivery!==draft.delivery;
    if(!Object.keys(details.values).length&&!details.invalid.length){
-     await reply(socket,draft,prompt(draft));return true;
+     return result('update_draft',prompt(draft));
    }
    const priorStage=draft.stage;
-   if(!apply(draft,details)){await reply(socket,draft,'Para más de 30 unidades del mismo producto, pide atención humana.');return true;}
+   if(!apply(draft,details)){return result('update_draft','Para más de 30 unidades del mismo producto, pide atención humana.');}
    if(details.clear?.includes('name')&&!details.values.name){
      draft.unresolved=[...new Set([...(draft.unresolved||[]),'name'])];
      draft.editField='name';
@@ -389,13 +374,32 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(Object.keys(details.values).length)delete draft.editReturn;
    if(priorStage==='cash'&&draft.payment==='cash'&&draft.delivery==='delivery'&&draft.cash==null&&draft.deliveryPricingMode&&!missing(draft).length){
      change(draft,'cash');
-     await reply(socket,draft,prompt(draft));
-     return true;
+     return result('update_draft',prompt(draft));
    }
-   await advance(socket,draft,{chosen,invalid:details.invalid});
-   return true;
+   return advance(draft,{chosen:services.legacy&&chosen,invalid:details.invalid});
  }
- return {greet,handle,offer,prompt,summary,sendMenu,apply,missing,confirmReviewed,acceptProof,setMixedAmount,receiveLocation};
+ // Explicit compatibility adapter for offline legacy fixtures and operator actions.
+ function services(socket,legacy=false){
+   return {
+     legacy,register:draft=>registerOrder(socket,draft),
+     capture:(draft,message)=>captureProof?.(socket,draft,message),
+     notifyQuote:draft=>quoteNotice(socket,draft),
+     notifyProof:draft=>proofNotice(socket,draft)
+   };
+ }
+ function legacyOperation(operation){
+   return async (socket,draft,...args)=>{
+     const output=await operation(services(socket,true),draft,...args);
+     if(!output)return output===null;
+     const sent=await reply(socket,draft,output.text);
+     await output.afterSent?.(sent);
+     return true;
+   };
+ }
+ return {greet,handle:legacyOperation(evaluate),offer:legacyOperation((_,draft)=>review(draft)),
+   prompt,summary,sendMenu,menuResult,apply,missing,evaluate,services,
+   confirmReviewed:legacyOperation(confirmReviewed),acceptProof:legacyOperation(acceptProof),
+   setMixedAmount:legacyOperation(setMixedAmount),receiveLocation:legacyOperation(receiveLocation)};
 }
 
 module.exports={createDraftFlow};

@@ -77,6 +77,13 @@ function productParser(catalog) {
       const name=normalize(value);
       add(name,i);
       add(name.endsWith('l')?name+'es':name+'s',i);
+      // Match a size only when it resolves to a single live rice product.
+      // "personal" is ambiguous when two varieties share that size.
+      const rice=name.match(/^arroz(?: (?:paisa|chino))? (personal|media|grande)$/);
+      if(dynamic&&rice){
+        add(rice[1],i);
+        add(rice[1]+(rice[1]==='personal'?'es':'s'),i);
+      }
       if(dynamic)continue;
       if(name==='media')for(const alias of ['mediana','medianas','mediano','medianos'])names.set(alias,i);
       if(name==='personal')for(const alias of ['persnal','pers','personalito','personalitos'])names.set(alias,i);
@@ -141,6 +148,35 @@ function cashSplitHint(raw){
  const match=text.match(/\b(?:pago|pagare|pagar)\s+(\$?\s*[\d., ]+(?:mil)?)(?: pesos)? en efectivo\s*(?:y|,)\s*(?:el|lo) (?:resto|restante|que falta) (?:por|en|con) (?:transferencia|nequi|daviplata|bancolombia)\b/);
  return match?cashAmount(match[1],0):null;
 }
+// Some customers mix labelled and free fields, or put everything on one line.
+// Use the phone and payment as independent boundaries, never a fixed line index.
+function contactLines(source,segments){
+  if(/[¿?]/.test(source))return null;
+  const parts=source.split(/[,;\r\n]+/).map(clean).filter(Boolean);
+  if(segments.some(s=>s.key==='items'||s.key==='delivery')||segments.length>=parts.length)return null;
+  if(parts.length===1){
+    const compact=source.match(/^(.+?)\s+((?:\+?57\s*)?3\d{9})\s+(?:pago (?:en |por )?)?(efectivo|transferencia|nequi|daviplata|bancolombia)\s+(.+)$/iu);
+    if(!compact||!address(compact[1])||!recipient(compact[4]))return null;
+    return compact.slice(1);
+  }
+  const lines=[];
+  for(const part of parts){
+    const label=/^(?:direcci[oó]n|dir|tel[eé]fono|tel|celular|cel|forma de pago|m[eé]todo de pago|pago|nombre(?: de quien recibe)?|a nombre de|me llamo)(?:\s*:\s*|\s+(?:es\s+)?)/iu.exec(part);
+    const value=label?clean(part.slice(label[0].length)):part;
+    if(label){
+      const key=normalize(label[0]);
+      const valid=/^(?:tel|cel)/.test(key)?telephone(value):
+        /^(?:forma|metodo|pago)/.test(key)?paymentOnly.test(intentPhrase(value)):
+        /^dir/.test(key)?address(value):recipient(value);
+      if(!valid)return null;
+    }
+    if(/^(?:apto|apartamento|torre|bloque|piso|interior)\b/i.test(value)&&address(lines.at(-1))){
+      lines[lines.length-1]+=' '+value;
+    }else lines.push(value);
+  }
+  return lines.some(telephone)&&lines.some(v=>paymentOnly.test(intentPhrase(v)))?lines:null;
+}
+
 function analyzeOrder(input,catalog,{pending=[]}={}) {
   // NFC preserves accented customer data while normalized match indices stay aligned.
   const original=String(input??'').normalize('NFC').slice(0,4000);
@@ -179,8 +215,9 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
   }
   // WhatsApp customers often reply to a list of requested fields one per line,
   // without copying the labels. Classify each line independently, never by position alone.
-  const lines=source.split(/\r?\n/).map(line=>clean(line.replace(/^\s*[*•–-]\s+/u,''))).filter(Boolean);
-  if(!segments.length&&lines.length>1&&lines.length<=24&&!/[?¿]/.test(source)){
+  const contacts=contactLines(source,segments);
+  const lines=(contacts||source.split(/\r?\n/)).map(line=>clean(line.replace(/^\s*[*•–-]\s+/u,''))).filter(Boolean);
+  if((contacts||!segments.length)&&lines.length>1&&lines.length<=24&&!/[?¿]/.test(source)){
     const names=[],addresses=[];
     const expected=new Set(pending);
     const addressMarker=/\b(?:mz|mza|manzana|cs|casa|cl|calle|cra|kr|carrera|av|avenida|barrio|sector|vereda|edificio|conjunto|apto|apartamento|torre|bloque|etapa|lote|transversal|diagonal)\b/;

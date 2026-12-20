@@ -1140,14 +1140,16 @@ test('Salir de edición conserva el mismo pedido en el resumen, campo puntual, m
   await f.customerMessage(pos,chat,'2');
   if(index%3===1)await f.customerMessage(pos,chat,'Teléfono');
   if(index%3===2)await f.customerMessage(pos,chat,'Tipo de entrega');
+  const before=f.messages.length;
   await f.customerMessage(pos,chat,phrase);
+  assert.equal(f.messages.length,before+1);
   const restored=f.get(id);
   assert.equal(f.read().active[chat],id,phrase);
   assert.equal(restored.stage,'accept_total',phrase);
   assert.equal(restored.delivery,'pickup',phrase);
   assert.deepEqual(restored.items,initial.items,phrase);
   assert.equal(restored.recipientPhone,initial.recipientPhone,phrase);
-  assert.match(f.messages.at(-2).text,/no realizamos ningún cambio/);
+  assert.match(f.messages.at(-1).text,/no realizamos ningún cambio/);
   assert.match(f.messages.at(-1).text,/CONFIRMACIÓN/);
  }
  const chat=String(10000000050)+'@lid';
@@ -1213,21 +1215,19 @@ test('Locally proven product aliases enter normal draft without AI or premature 
  const d=f.get(f.read().active[customer]);assert.deepEqual(d.items,[{i:0,q:2},{i:2,q:1}]);assert.equal(calls,0);assert.equal(f.prints(),0);
 });
 
-test('POS local-first checkout works during outage; ambiguous query uses one AI call',async t=>{
- const f=fixture(t);let calls=0,down=false;const routes=[];
- const ai={enabled:()=>true,planTurn:async()=>{calls++;return down?null:{intent:'MENU',opening:'Con gusto.'}},noteRoute:(k,r)=>routes.push(r),extractOrder:async()=>{throw Error('unnecessary extraction')},classify:async()=>{throw Error('duplicate classifier')},composeReply:async()=>{throw Error('unnecessary composition')}};
+test('POS enabled without agentTurn cannot use a legacy classifier or start checkout',async t=>{
+ const f=fixture(t);let calls=0;const routes=[];
+ const ai={enabled:()=>true,planTurn:async()=>{calls++;return {intent:'MENU',opening:'Con gusto.'}},noteRoute:(k,r)=>routes.push(r)};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai});
  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
- await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
- assert.equal(calls,0);const id=f.read().active[customer];assert.equal(f.get(id).mixedHint,30000);
- await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,0);
- await f.customerMessage(pos,customer,'recoger','ai-dedup');assert.equal(calls,0);assert.equal(routes.length,2);
- down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');
- assert.equal(f.get(id).stage,'accept_total');assert.match(f.messages.at(-1).text,/Transferencia propuesta:.*30/);
- await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);assert.equal(f.prints(),0);assert.equal(calls,0);
- await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');assert.equal(calls,1);assert.match(f.messages.at(-1).text,/En qué podemos ayudarte/);
- down=false;await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');assert.equal(calls,2);assert.match(f.messages.at(-1).text,/Personal|personal/);
- assert.deepEqual(routes,['local','local','local','local','clarify','ai']);assert.equal(f.prints(),0);
+ await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande.');
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');
+ await f.customerMessage(pos,customer,'recoger','ai-dedup');
+ await f.customerMessage(pos,other,'Quisiera conocer las opciones de comida');
+ assert.equal(f.messages.length,3);assert.equal(calls,0);
+ for(const message of f.messages)assert.match(message.text,/no está disponible/);
+ assert.deepEqual(f.read().active,{});assert.equal(f.prints(),0);
+ assert.deepEqual(routes,['clarify','clarify','clarify']);
 });
 
 test('POS exclusive AI dialogue covers greetings, checkout, resume and outage without local fallback',async t=>{
@@ -1394,7 +1394,10 @@ test('Printer audit: USB failure and duplicate confirmation do not retry automat
 
 test('POS agentOnly exact menu respects text, image and both without changing orders',async t=>{
  const f=fixture(t);let calls=0;
- const ai={enabled:()=>true,agentTurn:async()=>{calls++;return null;}};
+ const ai={enabled:()=>true,agentTurn:async(_,raw,{context})=>{
+  calls++;assert.equal(context.isMenu,true);
+  return {action:raw==='precios'?'PRICE':'MENU',message:'{{RESULT}}'};
+ }};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
  const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
@@ -1410,15 +1413,20 @@ test('POS agentOnly exact menu respects text, image and both without changing or
  }
  await f.customerMessage(pos,customer,'precios');
  assert.match(f.messages.at(-1).text,/personal/i);
- assert.equal(calls,0);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
+ assert.equal(calls,4);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
 });
 
 
-test('POS wrapped voice note enters Inbox without model or sale',async t=>{
- const f=fixture(t);const {pos,req}=await api(t,f,()=>f.socket,{agentOnly:true,intelligence:{enabled:()=>true,agentTurn:()=>assert.fail('voice must not be interpreted')}});
+test('POS wrapped voice note sends only metadata to planner and enters Inbox once',async t=>{
+ const f=fixture(t);let calls=0;
+ const {pos,req}=await api(t,f,()=>f.socket,{agentOnly:true,intelligence:{enabled:()=>true,agentTurn:(_,raw,{media,context})=>{
+  calls++;assert.equal(raw,'');assert.equal(media,'audio');assert.equal(context.needsHuman,true);
+  return {action:'HUMAN',message:'{{RESULT}}'};
+ }}});
  assert.equal((await req('action',{action:'enabled',value:true})).status,200);
  const m={key:{remoteJid:customer,id:'voice-qa'},message:{ephemeralMessage:{message:{audioMessage:{ptt:true}}}}};
  await pos.handle(m,f.socket,'');await pos.handle(m,f.socket,'');
+ assert.equal(calls,1);assert.equal(f.messages.filter(x=>x.jid===customer).length,1);
  const [inbox]=pos.inboxList(false);
  assert.equal(inbox.assigned,'customer');assert.match(inbox.messages.at(-1).text,/Nota de voz/);
  assert.equal(f.prints(),0);

@@ -16,7 +16,11 @@ test('POS reads, pricing and catalog mutations stay within the selected business
  const messages=[];
  const chat='10000000001@lid';
  const socket={async sendMessage(jid,{text}){messages.push({jid,text});}};
- const intelligence={enabled:()=>true,agentTurn:()=>assert.fail('Local read called the provider')};
+ let calls=0;
+ const intelligence={enabled:()=>true,agentTurn:(_,raw,{context})=>{
+  calls++;
+  return {action:context.isPublicInfo?'INFO':context.isPrice?'PRICE':'MENU',message:'{{RESULT}}'};
+ }};
  async function business(name,product,price,hours){
   const folder=path.join(root,name);
   create(folder,{name,address:'',phone:''});
@@ -46,5 +50,5 @@ test('POS reads, pricing and catalog mutations stay within the selected business
  assert.match(await send(second,'¿Hay promociones?','promo'),/No tengo información verificada/);
  assert.match(await send(first,'Política de cambios','policy'),/dos horas/);
  assert.match(await send(first,'Inventario','stock'),/No tengo cantidades de inventario verificadas/);
- assert.equal(messages.length,10);
+ assert.equal(messages.length,10);assert.equal(calls,10);
 });

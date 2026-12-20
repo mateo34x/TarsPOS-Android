@@ -76,12 +76,12 @@ MOCK_BOOT
    if bash "$repo/server/installer/upgrade.sh"; then echo "Fallo esperado en $scenario" >&2; exit 1; fi
    grep -q 'previous runtime' "$root/runtime.cjs"
    grep -q 'previous' "$root/commercial.js"
-   [[ ! -e "$root/autonomous-agent.js" ]]
+   [[ ! -e "$root/autonomous-agent.js" && ! -e "$root/pos-dialogue.js" ]]
    unset TARS_TEST_FAIL
    ;;
  esac
  if [[ "$scenario" == success ]];then
-  for module in autonomous-turn-metrics sqlite-preflight inbound-ledger;do
+  for module in pos-dialogue autonomous-turn-metrics sqlite-preflight inbound-ledger;do
    cmp "$repo/server/commercial/$module.js" "$root/$module.js"
   done
   node - "$root" <<'NODE'

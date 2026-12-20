@@ -210,11 +210,14 @@ test('process killed during dispatch leaves durable started claim',async t=>{
  try{assert.equal(await db.dispatch('pet',key,()=>assert.fail()),'started');}finally{db.close();}
 });
 
-test('live agent reads only the caller records and never sends exact queries to the provider',async t=>{
+test('live agent plans every status read and tools return only caller records',async t=>{
  const {root,fs,path,key}=inboxFixture(t);
  const chat=key.remoteJid,other='10000000002@lid',answers=[],tools=[];
  let requests=0;
- const intelligence={enabled:()=>true,agentTurn:async()=>{requests++;return null;},beginAutonomousTurn:()=>({tool:n=>tools.push(n),end(){}})};
+ const intelligence={enabled:()=>true,agentTurn:async(_,raw,{context})=>{
+  requests++;assert.equal(context.isStatus,true);
+  return {action:'STATUS',message:'{{RESULT}}'};
+ },beginAutonomousTurn:()=>({tool:n=>tools.push(n),end(){}})};
  const sock={user:{id:'573000000000@s.whatsapp.net'},sendMessage:async(jid,{text})=>{assert.equal(jid,chat);answers.push(text);return {key:{id:'reply'}};}};
  const opts={dir:root,intelligence,agentOnly:true};
  async function ask(app,text){
@@ -237,7 +240,7 @@ test('live agent reads only the caller records and never sends exact queries to 
  app=load();
  assert.match(await ask(app,'Mi pago'),/varias solicitudes/);
  assert.match(await ask(app,'Mi pedido #0001'),/Efectivo recibido/);
- assert.equal(requests,0);assert.deepEqual(tools,Array(4).fill('order_status'));
+ assert.equal(requests,4);assert.deepEqual(tools,Array(4).fill('order_status'));
 
  intelligence.agentTurn=async()=>({action:'STATUS',message:'Pago pendiente {{RESULT}}'});
  const answer=await ask(app,'¿Me cuentas cómo va el pedido #0001 por favor?');

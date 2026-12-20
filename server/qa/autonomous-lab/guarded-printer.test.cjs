@@ -26,7 +26,8 @@ test('POS actual order confirmation calls protected printer once; duplicate mess
  const {createPOS}=require('../../commercial/commercial'),{file,dir}=fixture(t);let ledger=openLedger(file),calls=0;
  const businessDir=path.join(dir,'business');fs.mkdirSync(businessDir,{mode:0o700});const orderFile=path.join(businessDir,'orders.json');fs.writeFileSync(orderFile,JSON.stringify({enabled:true,next:1,orders:{},active:{},seen:[]}),{mode:0o600});
  const options={business:'synthetic-pos',kind:'pos',transport:async()=>{calls++;}};
- const make=()=>createPOS({dir:businessDir,print:guardedPrinter({...options,ledger}),quote:async()=>null});
+ const intelligence={enabled:()=>true,agentTurn:async()=>({action:'DATA',message:'{{RESULT}}'})};
+ const make=()=>createPOS({dir:businessDir,intelligence,print:guardedPrinter({...options,ledger}),quote:async()=>null});
  const jid='10000000001@lid',socket={user:{id:'10000000003@s.whatsapp.net'},async sendMessage(){return {key:{id:require('node:crypto').randomUUID()}};}};
  let pos=make();const send=(body,id)=>pos.handle({key:{remoteJid:jid,fromMe:false,id},message:{conversation:body},messageTimestamp:Math.floor(Date.now()/1000)},socket,body);
  try{
