@@ -108,10 +108,15 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft)await reply(socket,draft,text);
    else await socket.sendMessage(chat,{text});
  }
- async function greet(socket,draft,{returning=false}={}){
+ async function greet(socket,draft,{returning=false,silent=false}={}){
    if(draft.greeted)return;
    draft.greeted=true;
    save();
+   // When the first customer message already contains products or other
+   // order data, the caller will advance the draft immediately. Do not emit
+   // the legacy welcome/menu/delivery bundle before that tool result; advance
+   // will send the single authoritative next prompt.
+   if(silent)return;
    const config=settings.view();
    if(!returning)await reply(socket,draft,config.welcome);
    if(!returning&&config.enabled)await sendMenu(socket,draft.chat,draft);
