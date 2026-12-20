@@ -25,7 +25,9 @@ const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
 const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
-const cancelIntent = t=>/^(?:cancelar(?: (?:mi|el) pedido)?|cancela(?: (?:mi|el) pedido)?|quiero cancelar(?: (?:mi|el) pedido)?|ya no quiero(?: el pedido)?|no quiero el pedido|!poscancelar)$/.test(t);
+// “Solicitud” is the customer-facing word used by the draft flow. Treat it
+// exactly like “pedido” so cancellation never falls through to the AI chat.
+const cancelIntent = t=>/^(?:cancelar(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|cancela(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|quiero cancelar(?: (?:mi|el|la) (?:pedido|solicitud)(?: completo| actual)?)?|ya no quiero(?: (?:el|la) (?:pedido|solicitud))?|no quiero (?:el|la) (?:pedido|solicitud)|!poscancelar)$/.test(t);
 const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:esta|va) (?:mi|el) pedido|estado (?:de )?(?:mi|del|el) pedido|mi pedido|ya (?:salio|viene|esta listo)(?: el pedido)?|cuanto (?:falta|demora) (?:para )?(?:mi|el) pedido)$/.test(t);
 const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|encargado|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
 const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
