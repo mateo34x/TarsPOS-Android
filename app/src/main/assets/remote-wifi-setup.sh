@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 ip="$1"
-pin="f5af4b22e075acdbf8d89f0e5a97070c191b0b7e"
-branch="integration/pos-termux-20261217"
+pin="1fb9fde4df8182ba0f743a9831fd92fc97d07e4b"
+branch="fix/pos-dialogue-owner"
 folder="TARS-POS"
 repo=""
 command -v git >/dev/null || pkg install git -y

@@ -10,7 +10,7 @@ function cmd(f,label){
 }
 test('resume commands in both apps are equal; recover missing, dirty and interrupted downloads without deleting originals',()=>{
  const a=cmd(files[0],'Copiar reanudación'),b=cmd(files[1],'Copiar reanudación');assert.equal(a,b);
- for(const f of files)for(const label of ['Copiar instalación nueva','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'])execFileSync('bash',['-n','-c',cmd(f,label)]);
+ for(const f of files)for(const label of ['Copiar instalación nueva','Copiar actualización','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota'])execFileSync('bash',['-n','-c',cmd(f,label)]);
  const pin=a.match(/pin=([a-f0-9]{40})/)[1],branch=a.match(/git clone --branch ([^ ]+)/)[1],folder=a.match(/base="\$HOME\/([^"]+)"/)[1],script=a.match(/bash "\$d\/([^"]+)"/)[1];
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'tars-resume-'));
  try{
@@ -39,4 +39,19 @@ test('installer lock waits and avoids child descriptor leakage',()=>{
  const s=fs.readFileSync(path.join(root,pet?'pet/install.sh':'server/installer/setup-all.sh'),'utf8');
  assert.match(s,/flock -w 10 .*?-E 75/);assert.match(s,/Enter para reintentar aquí/);
  if(pet)assert.match(s,/flock -w 10 -o -E 75/);else{assert.match(s,/run\(\)\{ bash "\$here\/install.sh" "\$@" 9>&-; \}/);assert.match(s,/setup-remote.sh" --remote 9>&-/);}
+});
+
+test('update, resume and remote access on both clients pin the same POS runtime',()=>{
+ const source=cmd(files[0],'Copiar actualización');
+ assert.equal(source,cmd(files[1],'Copiar actualización'));
+ const pin=source.match(/checkout --detach ([0-9a-f]{40})/)[1];
+ const branch=source.match(/git clone --branch ([^ ]+)/)[1];
+ for(const file of files){
+  for(const label of ['Copiar instalación nueva','Copiar reanudación','Copiar alternativa Wi-Fi','Copiar configuración remota']){
+   const command=cmd(file,label);
+   assert.ok(command.includes(pin)&&command.includes(branch),file+' '+label);
+  }
+ }
+ const remote=fs.readFileSync(path.join(root,'app/src/main/assets/remote-wifi-setup.sh'),'utf8');
+ assert.ok(remote.includes(pin)&&remote.includes(branch));
 });

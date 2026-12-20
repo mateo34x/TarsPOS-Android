@@ -9,12 +9,12 @@ Usa Termux en su almacenamiento privado. Instala Termux:API y Termux:Boot de la 
 ```bash
 pkg install git nodejs-lts termux-services termux-api openssl-tool coreutils util-linux tar curl -y
 d="$(mktemp -d "$HOME/TARS-POS-QA.XXXXXX")" &&
-git clone --single-branch --branch integration/pos-termux-20261217 https://github.com/mateo34x/TarsPOS-Android.git "$d" &&
-git -C "$d" checkout --detach f5af4b22e075acdbf8d89f0e5a97070c191b0b7e &&
+git clone --single-branch --branch fix/pos-dialogue-owner https://github.com/mateo34x/TarsPOS-Android.git "$d" &&
+git -C "$d" checkout --detach 1fb9fde4df8182ba0f743a9831fd92fc97d07e4b &&
 cd "$d" && git rev-parse HEAD
 ```
 
-Continúa solo si la última línea coincide con `f5af4b22e075acdbf8d89f0e5a97070c191b0b7e`. Si existe un controlador USB, instala también clang, libusb y pkg-config antes de actualizar.
+Continúa solo si la última línea coincide con `1fb9fde4df8182ba0f743a9831fd92fc97d07e4b`. Si existe un controlador USB, instala también clang, libusb y pkg-config antes de actualizar.
 
 ## Instalación limpia o reanudación
 
