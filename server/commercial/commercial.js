@@ -1319,6 +1319,18 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
   active.cancelRequested={at:Date.now(),id:sent?.key?.id||null,revision:active.stateRevision};save();return true;
  }
 }
+// Once a WhatsApp draft reaches a transactional stage, deterministic draft
+// handling must run before the conversational model. This prevents
+// confirmations, numeric options, payment amounts and structured customer
+// data from being answered by a second dialogue engine.
+if(!own&&!admin&&!active?.test&&draftStore.isDraft(active)){
+ const content=msgContent(m)||{},n=phrase(body),details=analyzeOrder(body,PRODUCTS);
+ const transactionalStage=['accept_total','cash','mixed_amount','location','proof','verify_transfer'].includes(active.stage);
+ const structured=Object.keys(details.values||{}).length>0||!!details.clear?.length||!!details.itemMode||/^(?:1|2|3|si|sí|no|exacto|recoger|domicilio|sin ubicacion|sin ubicación)$/i.test(String(body).trim());
+ const mediaTransaction=!!content.locationMessage||!!content.imageMessage||content.documentMessage?.mimetype==='application/pdf';
+ const transactionWords=/^(?:quiero|deseo|necesito|confirmo|confirmar|cambiar|modificar|corregir|cancelar|anular|retirar|eliminar|dejar|por favor|si|sí|1|2|3|exacto)\b/i.test(n);
+ if(transactionalStage&&(structured||mediaTransaction||transactionWords))return draftFlow.handle(s,active,body,content,m.key.id,m);
+}
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
  const inquiry=n.match(/^(.+?)(?:\s+#?(\d{1,12}))?$/);
