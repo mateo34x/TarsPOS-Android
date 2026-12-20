@@ -416,6 +416,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   const expected=context.needsHuman?['HUMAN']:context.isPublicInfo?['INFO']:
    context.isStatus?['STATUS']:context.isPrice?['PRICE']:context.isMenu?['MENU']:
    context.isCancellation?['CANCEL','DATA']:context.isWithdrawal||context.hasPendingCancellation?['DATA','CANCEL']:
+   context.isResume?['RESUME']:
    context.hasForm||context.hasData||context.draft&&context.hasSelection?['DATA','ORDER']:null;
   if(!expected||expected.includes(first.action))return first;
   noteEvent(kind,'invalid_plan');

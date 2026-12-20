@@ -1246,7 +1246,8 @@ async function customerTurn({m,s,chat,alias,body,active,matches,ambiguous}){
   hasData:correction,hasForm:Object.keys(values).length>1||/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),
   isCorrection:!!active&&correction,isConfirmation:yes(n)&&!/[?¿]/.test(body),
   isCancellation:cancel,isWithdrawal:speech==='withdrawal'||undoEdit||!!active?.cancelRequested&&no(n),
-  isRestart:restart,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat,
+  isRestart:restart,isRepeat:repeat,
+  isResume:!!active&&/^(?:(?:quiero )?(?:continuar|seguir|retomar)(?: (?:mi|el|la) (?:pedido|solicitud))?|que (?:mas )?(?:necesitas|necesitan|falta|te falta|les falta)(?: para continuar)?)$/.test(n),
   isMenu:menuIntent(conversationalIntent(body)||n),isPrice:!correction&&/\bprecios?\b/.test(n),
   isStatus:statusIntent(query)||paymentQuestion,isPublicInfo:!!publicField||hours||stock,
   needsHuman:human||unsupported||ambiguous

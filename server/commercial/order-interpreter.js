@@ -15,7 +15,7 @@ function conversationalIntent(input){
  const text=intentPhrase(input).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
  const core=text.replace(/^(?:hola|buenas(?: tardes| noches)?|buenos dias) +(?=.+)/,'').replace(/ (?:por favor|gracias)$/,'').trim();
  // Anchored phrases only: never act on arbitrary embedded words or negations.
- if(/^(?:(?:me (?:puede[n]? )?(?:regala[n]?|manda[n]?|envia[n]?|comparte[n]?|pasa[n]?)|(?:puedo )?ver|quisiera ver|quiero ver) (?:el |la )?(?:menu|carta|catalogo|lista de precios))$/.test(core))return 'menu';
+ if(/^(?:(?:me (?:puede[n]? )?(?:regala[n]?|manda[n]?|envia[n]?|comparte[n]?|pasa[n]?)|(?:puedo )?ver|(?:quiero|quisiera) (?:ver|conocer)) (?:el |la |su |tu )?(?:menu|carta|catalogo|lista de precios))$/.test(core))return 'menu';
  if(/^(?:como (?:va|sigue|esta) (?:lo mio|mi arroz|el arroz|mi pedido|el pedido)|(?:ya )?(?:esta|quedo) listo(?: mi pedido| el arroz)?|cuanto (?:se )?(?:demora|falta)(?: mi pedido| el pedido)?)$/.test(core))return 'como va mi pedido';
  if(/^(?:(?:me (?:puede[n]? )?(?:comunica[n]?|pasa[n]?|contacta[n]?)|(?:quiero|necesito|puedo|quisiera) hablar|hablar) con (?:alguien|(?:una|otra) persona|(?:un|el) (?:humano|asesor|encargado|administrador))|(?:necesito|quiero) (?:un asesor|atencion humana))$/.test(core))return 'quiero hablar con un humano';
  if(/^(?:ya no(?: muchas gracias)?|no muchas gracias|ya no voy a pedir|no voy a llevar nada)$/.test(text))return 'no nada gracias';

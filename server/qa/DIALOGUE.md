@@ -27,8 +27,8 @@ TARS_POS_TRACE=1 node server/qa/dialogue-test.cjs
 Para probar una exportación privada, fuera del repositorio, usar el siguiente comando con unzip disponible.
 
 ```bash
-TARS_POS_CHAT_ZIP="$HOME/Downloads/WhatsApp Chat - +57 312 5419904 (2).zip" \
+TARS_POS_CHAT_ZIP="$HOME/Downloads/exportacion-privada.zip" \
   node --test-name-pattern='replay privado' server/qa/dialogue-test.cjs
 ```
 
-El lector busca el saludo citado y la respuesta de incomprensión. Conserva los mensajes multilínea y falla si los límites no son reconocibles. El ensayo simula identificadores, modelo, catálogo y transporte, no envía el chat a ningún servicio. Los archivos de prueba usan un directorio temporal aislado. El archivo exportado no contiene las decisiones originales del modelo. La prueba con exportación real requiere el ZIP y es independiente de las pruebas sintéticas.
+El lector busca el saludo citado y las dos respuestas de incomprensión. La regresión privada verifica las seis entradas, el menú con imagen y texto, la transferencia, el formulario completo y la consulta del dato pendiente tras reiniciar. Conserva los mensajes multilínea y falla si los límites no son reconocibles. El ensayo simula identificadores, modelo, catálogo y transporte, no envía el chat a ningún servicio. Los archivos de prueba usan un directorio temporal aislado. El archivo exportado no contiene las decisiones originales del modelo. La prueba con exportación real requiere el ZIP y es independiente de las pruebas sintéticas.

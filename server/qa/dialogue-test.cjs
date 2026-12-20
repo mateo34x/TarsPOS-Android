@@ -14,7 +14,7 @@ const items=[{i:0,q:1}];
 const pickup='Pedido: un arroz personal\nEntrega: recoger\nNombre: Ana Ruiz\nTeléfono: 3001234567\nPago: efectivo';
 const greeting='¿Te gustaría conocer nuestro menú o realizar un pedido?';
 
-async function fixture(t){
+async function fixture(t,{both=false}={}){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'pos-dialogue-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  cfg.create(home,business);
@@ -38,6 +38,8 @@ async function fixture(t){
  let pos=make();
  await pos.appAction(null,{action:'catalog',operation:'add',revision:0,name:'Arroz personal',price:22000},false);
  await pos.appAction(null,{action:'enabled',value:true},false);
+ if(both)await pos.updateMenu({revision:0,menuMode:'both',menuText:'Menú de prueba',
+  image:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='});
  const socket={user:{id:'10000000003@s.whatsapp.net'},async sendMessage(jid,payload){
   if(jid!==chat)return {key:{id:'admin'}};
   const id='out-'+(sends.length+1);
@@ -51,9 +53,13 @@ async function fixture(t){
   plan=failed?action:{action,message:action==='GREETING'?greeting:'{{RESULT}}'};
   const corrected=confuse;
   assert.equal(await receive(body,id,quote),true);
-  if(corrected)assert.deepEqual(requests.at(-1).accionesPermitidas,['DATA','ORDER']);
+  if(corrected)assert.deepEqual(requests.at(-1).accionesPermitidas,action==='RESUME'?['RESUME']:['DATA','ORDER']);
   assert.equal(requests.length-calls,corrected?2:1,'agentTurn debe decidir cada turno');
-  assert.equal(sends.length-before,1,'una respuesta WhatsApp por entrada');
+  const withImage=both&&action==='MENU';
+  const outgoing=sends.slice(before);
+  assert.equal(outgoing.length,withImage?2:1);
+  assert.equal(outgoing.filter(m=>m.text).length,1,'una respuesta conversacional por entrada');
+  if(withImage)assert.ok(outgoing[0].image);
   const sent=sends.at(-1);
   assert.doesNotMatch(sent.text,/Bienvenido a TARS|No te entendí|\{\{RESULT\}\}/i);
   if(failed)assert.equal(sent.text,UNAVAILABLE);
@@ -64,8 +70,10 @@ async function fixture(t){
   assert.equal(Object.keys(db.orders).length,stage==='confirmed'?1:0);
   for(const [key,value] of Object.entries(expected))assert.deepEqual(row[key],value,key);
   const trace=logs.filter(e=>e.incomingMessageId===id);
-  assert.equal(trace.length,1);
-  const [event]=trace;
+  assert.deepEqual(trace.map(e=>e.outgoingMessageId),outgoing.map(m=>m.id));
+  assert.deepEqual(trace.map(e=>e.format),withImage?['image','text']:['text']);
+  if(withImage)assert.ok(trace.every(e=>e.owner==='IA'&&e.sender==='sendAgentResponse'&&e.tool==='send_menu'));
+  const event=trace.at(-1);
   assert.equal(event.owner,failed?'fallback':'IA');
   assert.equal(event.route,failed?'fallback':action==='GREETING'?'IA':'herramienta');
   assert.equal(event.sender,'sendAgentResponse');
@@ -174,29 +182,38 @@ test('pago en efectivo dentro de un formulario mixto conserva los demás campos'
  await f.turn('Calle 10 # 12-34, apto 301\n3001234567\nPago en efectivo\nAna Ruiz','DATA','location',{items,delivery:'delivery',address:'Calle 10 # 12-34 apto 301',...details});
 });
 
-// Optional private regression; never send export data to a live provider.
-// WhatsApp exports contain neither model plans nor Baileys IDs. Simulate both.
-if(process.env.TARS_POS_CHAT_ZIP)test('replay privado del saludo al formulario de domicilio',async t=>{
- const messages=require('./whatsapp-export.cjs').readCase(process.env.TARS_POS_CHAT_ZIP);
- const f=await fixture(t);
- let prompts=0;
- for(const [index,text] of messages.entries()){
-  const n=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-  const action=index===0?'GREETING':/\b(menu|carta)\b/.test(n)?'MENU':
-   /\b(pedido|pedir|arroz|personal)\b/.test(n)?'ORDER':'DATA';
-  const last=index===messages.length-1;
-  if(last)f.misclassify();
-  const output=await f.turn(text,action,last?'location':null);
-  if(/como deseas recibir/.test(output.text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()))prompts++;
-  if(last){
-   const draft=output.row;
-   assert.ok(draft.items.length&&draft.delivery==='delivery');
-   assert.ok(draft.recipientName&&draft.recipientPhone&&draft.payment&&draft.address);
-   assert.ok(!draft.address.includes(draft.recipientPhone));
-  }
- }
- assert.ok(prompts<=1);
-});
+// Only user turns come from the export. Simulate model errors, never supply the
+// original transcript to a provider, and keep assertions free of customer values.
+async function deliveryReplay(t,messages){
+ const f=await fixture(t,{both:true});
+ assert.equal(messages.length,6);
+ const [hello,menu,order,delivery,form,question]=messages;
+ await f.turn(hello,'GREETING','idle');
+ const catalog=await f.turn(menu,'MENU','idle');
+ assert.equal(catalog.context.isMenu,true);
+ const selected=await f.turn(order,'ORDER','choose_delivery',{items});
+ assert.equal((selected.text.match(/cómo deseas recibir/gi)||[]).length,1);
+ await f.turn(delivery,'DATA','collect_details',{items,delivery:'delivery'});
+ f.misclassify();
+ const saved=await f.turn(form,'DATA','location',{items,delivery:'delivery',payment:'transfer'});
+ const fields=form.split(/\r?\n/).map(v=>v.trim());
+ assert.equal(fields.length,4);
+ assert.ok(saved.row.address===fields[0]&&saved.row.recipientPhone===fields[1]&&
+  /^nequi$/i.test(fields[2])&&saved.row.recipientName===fields[3],'los cuatro campos deben coincidir');
+ assert.match(saved.text,/ubicación/);
+ f.restart();
+ f.misclassify();
+ const next=await f.turn(question,'RESUME','location',{items,delivery:'delivery',payment:'transfer'});
+ assert.equal(next.context.isResume,true);
+ assert.match(next.text,/ubicación/);
+ assert.ok(require('node:util').isDeepStrictEqual(saved.row,next.row),'retomar no modifica el pedido');
+}
+test('menú con imagen y texto, formulario y consulta del dato pendiente',t=>deliveryReplay(t,[
+ 'Buenos días','Quisiera conocer su menú por favor','Me regalas un arroz personal','A domicilio',
+ 'Mz B cs 22\n3001234567\nNequi\nAna Ruiz','¿Qué necesitas?'
+]));
+if(process.env.TARS_POS_CHAT_ZIP)test('replay privado con seis entradas y dos aclaraciones erróneas',t=>
+ deliveryReplay(t,require('./whatsapp-export.cjs').readCase(process.env.TARS_POS_CHAT_ZIP)));
 test('dos etiquetas con campos libres no absorben el teléfono dentro de la dirección',async t=>{
  const f=await fixture(t);
  await f.turn('Un arroz personal a domicilio','ORDER','collect_details',{items,delivery:'delivery'});
