@@ -2,6 +2,8 @@
 
 Base de integración verificada en GitHub: `321204c` en `integration/pet-termux-20261217`. La primera revisión quedó en `af994ab` ([PR 5](https://github.com/mateo34x/TarsPOS-Android/pull/5)).
 
+Validación de producción PET: la rama `production/pet-integration` ejecuta el agente IA exclusivo por defecto. Con `TARS_TEST_MODE=1`, la suite combinada `intelligence-test.cjs` + `pet-test.cjs` pasó 162/162 pruebas (sin fallos), incluyendo reservas, múltiples mascotas, cancelación, reagendamiento, pagos mixtos, inventario y recuperación.
+
 | Área | Estado y evidencia |
 | --- | --- |
 | Inventario y horarios | El flujo activo de Intelligence lee el horario configurado y el catálogo comercial. Los productos sin existencias quedan fuera de la respuesta. Las consultas directas de cupos leen la agenda para la fecha solicitada sin crear una reserva. La consulta de catálogo comparte el filtro con el agente de laboratorio. |
