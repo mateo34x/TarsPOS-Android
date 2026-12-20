@@ -149,14 +149,14 @@ test('Gemma fenced JSON regression: plan, composer, strict schema and failed met
   answer=fence('MENU','');
   assert.equal(await ai.classify('pos','quisiera conocer sus opciones'),'MENU');
   answer='Texto adicional\n'+fence(JSON.stringify(petPlan));
-  assert.equal(await ai.planTurn('pet','quiero cita hoy'),null);
+  assert.deepEqual(await ai.planTurn('pet','quiero cita hoy'),petPlan);
   answer=fence(JSON.stringify({...petPlan,price:1}));
   assert.equal(await ai.planTurn('pet','quiero cita mañana'),null);
   answer=fence(JSON.stringify({intent:'BOOK',opening:'Cita confirmada'}));
   assert.equal(await ai.planTurn('pet','quiero cita el viernes'),null);
   answer=fence(JSON.stringify({choice:9,opening:'Entiendo.'}));
   assert.equal(await ai.composeReply('pos',posPlan,'idle','verified',['Conservar íntegro el resultado verificado del motor local.']),null);
-  assert.equal(ai.status('pet').metrics.failed,3);
+  assert.equal(ai.status('pet').metrics.failed,2);
   assert.equal(ai.status('pos').metrics.failed,1);
   assert.equal(ai.status('pet').metrics.total,150);
   assert.equal(ai.status('pos').metrics.total,90);
