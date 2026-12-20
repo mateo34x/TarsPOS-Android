@@ -32,7 +32,8 @@ function projectTurn(kind,raw,stage,media){
  const sensitive=['recipient_name','recipient_phone','address','collect_details','editing_details','intake','owner','phone','pet','breed','size','species','observations','location','proof','verify_transfer','cash','mixed_amount'].includes(safeStage);
  const natural=redactNaturalText(raw);
  const folded=natural.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- const words=folded.match(/[a-z]+/g)||[];
+ const privateForm=/(?:^|\n)\s*\**\s*(?:nombre|cliente|telefono|tel[eé]fono|celular|direccion|direcci[oó]n|raza|mascota|servicio|documento)\b[^:\n]{0,30}:/i.test(String(raw??''));
+ const words=privateForm?[]:(folded.match(/[a-z]+/g)||[]);
  const safeMedia=['text','image','document','location','audio','other'].includes(media)?media:'other';
  return JSON.stringify({negocio:kind,etapa:safeStage,tipo:safeMedia,mensaje:natural,palabras:words.join(' ')||'sin texto'});
 }
@@ -95,7 +96,8 @@ function agentProjection(kind,raw,{stage='idle',media='text',context={}}={}){
  // Do not whitelist vocabulary: unknown words often carry the meaning of a
  // customer's request. Keep the complete redacted sentence for semantic
  // interpretation; private values remain local placeholders.
- const words=natural.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z]+/g)||[];
+ const privateForm=/(?:^|\n)\s*\**\s*(?:nombre|cliente|telefono|tel[eé]fono|celular|direccion|direcci[oó]n|raza|mascota|servicio|documento)\b[^:\n]{0,30}:/i.test(String(raw??''));
+ const words=privateForm?[]:(natural.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z]+/g)||[]);
  const facts={};
  if(['owner','phone','pet','breed','species','size','service'].includes(context.expectedField))facts.expectedField=context.expectedField;
  for(const k of ['draft','knownCustomer','knownPet','previousService','previousOrder','activeAppointment','activeOrder','hasSchedule','hasCount','hasData','isConfirmation','isCancellation','isRestart','isResume','isRepeat','hasService','hasForm','hasNumber','hasDate','hasHour','hasSelection','hasPhoto','hasEvidence','hasItems','hasPayment','hasPendingCorrection','hasPendingConfirmation','hasRecipient','hasDelivery','hasOwner','hasPetProfile','hasObservations','hasPendingPayment'])if(typeof context[k]==='boolean')facts[k]=context[k];
