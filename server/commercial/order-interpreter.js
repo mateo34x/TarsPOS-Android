@@ -36,7 +36,9 @@ const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 
 function deliveryType(input, numeric = false) {
   const text=intentPhrase(input).replace(/\bpaso x\b/g,'paso por');
-  if(/\b(?:no|tal vez|o|de pronto|quizas)\b/.test(text)||/[?¿]/.test(String(input)))return null;
+  if(/\bno (?:quiero|deseo|voy a|prefiero) (?:recoger|recojer|pasar por|ir por|buscar)\b.*\b(?:domicilio|casa|traigan|lleven|envien|manden)\b/.test(text))return 'delivery';
+  if(/\bno (?:quiero|deseo|voy a|prefiero|necesito) (?:que )?(?:me )?(?:lo |la )?(?:traigan|lleven|envien|manden)|\bno (?:quiero|necesito) domicilio\b/.test(text))return 'pickup';
+  if(/\b(?:tal vez|o|de pronto|quizas)\b/.test(text)||/[?¿]/.test(String(input)))return null;
   if (numeric&&text==='1') return 'delivery';
   if (numeric&&text==='2') return 'pickup';
   const delivery=/\b(?:domici(?:li|l)o|domi|me l[oa] pued[ea]n? traer|me l[oa] (?:trae[n]?|envia[n]?)|enviamel[oa]|a (?:mi|la) casa|para la casa)\b/.test(text);
@@ -114,7 +116,7 @@ const fields = {
 };
 const labels=new RegExp('(?:^|[,;\\n\\s])(?:\\*\\s*)?('+Object.values(fields).map(x=>'(?:'+x+')').join('|')+')\\s*:', 'g');
 const natural=[
-  ['address',/\b(?:me l[oa] (?:pued[ea]n? )?(?:trae[nr]?|envia[nr]?) (?:al?|para|hasta)|(?:enviamel[oa]|traemel[oa]) (?:al?|para)|(?:mi |la )?direccion (?:es|correcta es)|cambia(?:r)? la direccion (?:a|por)|entrega en)\s+/g],
+  ['address',/\b(?:me l[oa] (?:pued[ea]n? )?(?:trae[nr]?|envia[nr]?) (?:al?|para|hasta)|(?:enviamel[oa]|traemel[oa]) (?:al?|para)|(?:mi |la )?direccion (?:es|correcta es)|(?:a|para) la direccion|(?:a )?domicilio (?:para|a|hasta) (?:la)?|cambia(?:r)? la direccion (?:a|por)|entrega en)\s+/g],
   ['phone',/\b(?:(?:mi |el )?(?:numero(?: de (?:telefono|contacto))?|telefono|celular) (?:nuevo )?(?:es|cambia a)|me pueden llamar al?|llamar al?)\s+/g],
   ['payment',/\b(?:(?:voy a |quiero )?pagar (?:en|por|con)|(?:yo )?pago (?:en|por|con)|(?:la |mi )?forma de pago es)\s+/g],
   ['name',/\b(?:(?:quien |la persona que )?recibe(?: es)?|(?:mi |el )?nombre es|me llamo|a nombre de|(?:lo )?recoge)\s+/g]
@@ -147,8 +149,13 @@ function analyzeOrder(input,catalog,{pending=[]}={}) {
   const noPayment=/^\s*no (?:quiero|voy a|deseo) pagar\b/i.test(original);
   const replacement=original.match(/^\s*no (?:quites|quitar|retires|elimines) [^,;\n]+[,;\n]\s*((?:quita|retira|elimina)\s+.+)$/iu);
   const pickupByRelative=/\b(?:recoge|recogera|va a recoger) (?:mi|un|una) (?:herman[oa]|pareja|hij[oa]|amig[oa]|papa|mama|padre|madre)\b/.test(normalize(original));
-  const source=replacement?.[1]??original;
-  if(noPayment||/[¿?]/.test(original)&&/\b(?:pago|pagar|cancelar|quita|cambia)\b/.test(normalize(original))){
+  const rawSource=replacement?.[1]??original;
+  // A customer may provide a complete order and append a read-only price or
+  // delivery-cost question. Parse the factual clause and keep the question
+  // from invalidating the data already supplied.
+  const source=rawSource.replace(/[,;]?\s*(?:(?:me )?(?:puede[ns]?|podria[ns]?) decir\s+)?(?:cuanto|cuánto|qué tanto|que tanto|cual)\s+(?:seria|sería|sale|cuesta|vale|es)(?:\s+(?:el )?(?:total|domicilio|pedido))?\s*[?¿!]*\s*$/iu,'').trim();
+  const explicitOrder=/\b(?:arroz|arroces|personal(?:es)?|medias?|medianas?|grandes?|pedido:|producto:|entrega:|direccion:|direcci[oó]n\b|domicilio\b|recoger\b)\b/i.test(original);
+  if(noPayment||!explicitOrder&&/[¿?]/.test(original)&&/\b(?:pago|pagar|cancelar|quita|cambia)\b/.test(normalize(original))){
     return {values:{},invalid:[],clear:[],itemMode:null,addItems:false,needsPayment:noPayment};
   }
   const folded=normalize(source);

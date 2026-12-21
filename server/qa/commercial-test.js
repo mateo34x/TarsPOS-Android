@@ -977,7 +977,9 @@ test('Español colombiano: abreviaturas, variantes y frases de WhatsApp sin alte
  assert.equal(deliveryType('Me lo trae a la casa'),'delivery');
  assert.equal(deliveryType('Yo paso x él'),'pickup');
  assert.equal(deliveryType('Domi'),'delivery');
- assert.equal(deliveryType('No quiero domicilio'),null);
+ assert.equal(deliveryType('No quiero domicilio'),'pickup');
+ assert.equal(deliveryType('No, yo quiero que me lo traigan a la casa'),'delivery');
+ assert.equal(deliveryType('No quiero que me lo traigan'),'pickup');
  assert.equal(deliveryType('Domicilio o recoger'),null);
  assert.deepEqual(analyzeOrder('2 pers y 1 med',catalog).values.items,[{i:0,q:2},{i:1,q:1}]);
  assert.deepEqual(analyzeOrder('Me regala 1 gde xfa',catalog).values.items,[{i:2,q:1}]);
@@ -1235,13 +1237,13 @@ test('POS exclusive AI dialogue covers greetings, checkout, resume and outage wi
  const ai={enabled:()=>enabled,agentTurn:async(k,raw)=>{calls++;if(down)return null;const action=raw==='Hola'?'GREETING':raw.includes('continuar')?'RESUME':raw.includes('regálame')?'ORDER':'DATA';return {action,message:action==='GREETING'?'¡Hola! ¿Qué deseas pedir?':'{{RESULT}}'};}};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
  await req('action',{action:'enabled',value:true});
- await f.customerMessage(pos,customer,'Hola');assert.equal(calls,1);assert.match(f.messages.at(-1).text,/Hola/);assert.equal(f.read().active[customer],undefined);
+ await f.customerMessage(pos,customer,'Hola');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/Hola/);assert.equal(f.read().active[customer],undefined);
  await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
  const id=f.read().active[customer];assert.ok(id);assert.equal(f.get(id).mixedHint,30000);
- await f.customerMessage(pos,customer,'recoger','data');await f.customerMessage(pos,customer,'recoger','data');assert.equal(calls,3);
- await f.customerMessage(pos,customer,'Quiero continuar la solicitud');assert.equal(calls,4);assert.equal(f.get(id).stage,'collect_details');
- down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.get(id).stage,'collect_details');
- down=false;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.equal(f.get(id).stage,'accept_total');
+ await f.customerMessage(pos,customer,'recoger','data');await f.customerMessage(pos,customer,'recoger','data');assert.equal(calls,1);
+ await f.customerMessage(pos,customer,'Quiero continuar la solicitud');assert.equal(calls,1);assert.equal(f.get(id).stage,'collect_details');
+ down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.doesNotMatch(f.messages.at(-1).text,/no está disponible/);assert.equal(f.get(id).stage,'accept_total');
+ down=false;
  await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);
  enabled=false;await f.customerMessage(pos,other,'Hola');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.read().active[other],undefined);assert.equal(f.prints(),0);
 });
@@ -1273,6 +1275,66 @@ test('POS cancellation intent handles natural variants without phrase-specific p
   await f.customerMessage(pos,customer,'Sí');
   assert.equal(f.get(id).stage,'cancelled',variant);
  }
+});
+
+test('POS real regression keeps menu, product, delivery and address from a compound question',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async(k,raw)=>{calls++;return {action:/arroz personal/i.test(raw)?'ORDER':'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Hola buenas tardes');
+ assert.equal(calls,0);assert.match(f.messages.at(-1).text,/^¡Hola!/);
+ await f.customerMessage(pos,customer,'Que venden?');
+ assert.equal(calls,0);assert.doesNotMatch(f.messages.at(-1).text,/Qué deseas consultar/);
+ await f.customerMessage(pos,customer,'Que productos venden?');
+ assert.equal(calls,0);assert.doesNotMatch(f.messages.at(-1).text,/Qué deseas consultar/);
+ await f.customerMessage(pos,customer,'Quiero un arroz personal, a domicilio para la MZ A CS 19 barrio chico salado, cuánto sería?');
+ const id=f.read().active[customer],draft=f.get(id);
+ assert.equal(calls,1);assert.deepEqual(draft.items,[{i:0,q:1}]);assert.equal(draft.delivery,'delivery');
+ assert.equal(draft.address,'MZ A CS 19 barrio chico salado');assert.equal(draft.stage,'collect_details');
+ assert.match(f.messages.at(-1).text,/Teléfono/);assert.match(f.messages.at(-1).text,/Forma de pago/);assert.match(f.messages.at(-1).text,/Nombre de quien recibe/);
+ assert.doesNotMatch(f.messages.at(-1).text,/Tu pedido \(producto y cantidad\)|Dirección/);
+ await f.customerMessage(pos,customer,'A domicilio');
+ assert.equal(calls,1);assert.deepEqual(f.get(id).items,[{i:0,q:1}]);assert.equal(f.get(id).address,'MZ A CS 19 barrio chico salado');
+ await f.customerMessage(pos,customer,'Pero ya te di los datos');
+ assert.equal(calls,1);assert.match(f.messages.at(-1).text,/Conservo los datos válidos/);
+ await f.customerMessage(pos,customer,'Ok');
+ assert.equal(calls,1);assert.match(f.messages.at(-1).text,/Teléfono/);assert.deepEqual(f.get(id).items,[{i:0,q:1}]);
+});
+
+test('POS compound parser separates factual order data from a trailing cost question',()=>{
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const catalog=['personal','media','grande'].map(word=>({name:'Arroz '+word,word,active:true}));
+ const parsed=analyzeOrder('Quiero un arroz personal, a domicilio para la MZ A CS 19 barrio chico salado, cuánto sería?',catalog);
+ assert.deepEqual(parsed.values,{address:'MZ A CS 19 barrio chico salado',items:[{i:0,q:1}],delivery:'delivery'});
+ assert.deepEqual(parsed.invalid,[]);
+});
+
+test('POS checks the active order for ETA and never replaces delivery from an unsolicited location',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+ await f.customerMessage(pos,customer,'Sí');
+ const before=calls,snapshot=structuredClone(f.read().orders);
+ await f.customerMessage(pos,customer,'¿Cuánto se demora en llegar a mi casa?');
+ assert.equal(calls,before);assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);assert.match(f.messages.at(-1).text,/No tengo un tiempo exacto/i);
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
+ assert.equal(calls,before);assert.deepEqual(f.read().orders,snapshot);assert.match(f.messages.at(-1).text,/no modificaré/i);
+});
+
+test('POS turns an affirmative follow-up into a verified status read, not a confirmation',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async(k,raw)=>{calls++;return /información sobre la entrega/i.test(raw)?{action:'CHAT',message:'El tiempo depende de la zona. ¿Deseas que revisemos el estado de tu pedido actual?'}:{action:'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+ await f.customerMessage(pos,customer,'Sí');
+ await f.customerMessage(pos,customer,'Necesito información sobre la entrega');
+ assert.match(f.messages.at(-1).text,/estado de tu pedido actual/i);
+ const before=calls;await f.customerMessage(pos,customer,'Sí por favor');
+ assert.equal(calls,before);assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);assert.doesNotMatch(f.messages.at(-1).text,/No hay una propuesta pendiente/i);
 });
 
 test('POS draft confirmations never fall back to the conversational model',async t=>{
@@ -1465,7 +1527,7 @@ test('POS agentOnly exact menu respects text, image and both without changing or
  }
  await f.customerMessage(pos,customer,'precios');
  assert.match(f.messages.at(-1).text,/personal/i);
- assert.equal(calls,4);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
+ assert.equal(calls,0);assert.equal(f.read().active[customer],undefined);assert.equal(f.prints(),0);
 });
 
 

@@ -23,7 +23,7 @@ const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,' ').slice(0,240);
 // PAICHIN_NATURAL_V3
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
-const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
+const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|si (?:es|esta) (?:correct[oa]|bien)(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|confirmo(?: mi pedido| el pedido)?|confirmo que (?:la informacion|el pedido|la solicitud|la orden|todo) (?:es|esta) (?:correct[oa]|bien)|(?:la informacion) (?:es|esta) correcta(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
 // Deterministic safety boundary for cancellation. It is intentionally
 // semantic rather than a list of complete phrases: the model must not be
@@ -42,8 +42,24 @@ function cancelIntent(raw){
  return /^(?:ya no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra)|no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra))$/.test(n);
 }
 const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:esta|va) (?:mi|el) pedido|estado (?:de )?(?:mi|del|el) pedido|mi pedido|ya (?:salio|viene|esta listo)(?: el pedido)?|cuanto (?:falta|demora) (?:para )?(?:mi|el) pedido)$/.test(t);
+const deliveryEtaIntent=t=>/^(?:(?:cuanto|que tanto) (?:se )?(?:demora|tarda|falta)(?: el pedido)?(?: en| para)? (?:llegar|que llegue)(?: a (?:mi casa|mi domicilio|aca|aqui))?|(?:cuando|a que hora) (?:llega|llegaria|viene|vendria)(?: mi| el)? pedido(?: a (?:mi casa|mi domicilio|aca|aqui))?|(?:ya )?(?:viene|salio|despacharon)(?: mi| el)? pedido|(?:todavia|aun) falta mucho|donde viene (?:mi|el) pedido)$/.test(t);
+const definitionQuestion=t=>t.match(/^(?:que (?:quiere decir|significa)|cual es el significado de)\s+(.{2,60})$/);
+const DEFINITION_REPLIES=new Map([
+ ['artesanal','Artesanal significa que algo se elabora principalmente mediante métodos manuales o tradicionales. Si preguntas por un producto específico, puedo revisar la descripción publicada por el negocio.'],
+ ['gratinado','Gratinado es una preparación cuya superficie se dora con calor, normalmente en horno. Los ingredientes concretos dependen de la descripción del producto.'],
+ ['pago contra entrega','Pago contra entrega significa que pagas cuando recibes el pedido.'],
+ ['contra entrega','Pago contra entrega significa que pagas cuando recibes el pedido.'],
+ ['porcion personal','Una porción personal está pensada para una persona; el tamaño exacto depende de la información publicada por el negocio.'],
+ ['domicilio','En este negocio, domicilio se refiere al envío del pedido a una dirección indicada por el cliente.']
+]);
+const businessSignal=t=>/\b(?:menu|carta|producto|productos|comida|comidas|opcion|opciones|venden|tienen|ofrecen|arroz|personal|media|mediana|grande|pedido|orden|comprar|precio|precios|cuesta|vale|domicilio|entrega|recoger|local|direccion|ubicacion|pago|efectivo|transferencia|nequi|daviplata|bancolombia|comprobante|estado|demora|tarda|llega|horario|abren|cierran|ingrediente|ingredientes|porcion|artesanal|gratinado|asesor|encargado)\b/.test(t);
+const outsideScopeQuestion=(raw,t)=>/[?¿]/.test(String(raw))&&/^(?:que|cual|cuales|como|cuando|donde|quien|quienes|por que|porque|sabes|puedes|podrias|me dices|me cuentas)\b/.test(t)&&!businessSignal(t);
+const preferredNameFrom=raw=>{
+ const match=String(raw||'').trim().match(/^(?:me llamo|mi nombre es|puedes llamarme|ll[aá]mame)\s+([\p{L}][\p{L} .'’-]{0,39}?)(?:\s+por favor)?[.!]?$/iu);
+ return match?.[1]?.trim().replace(/\s+/g,' ')||null;
+};
 const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|encargado|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
-const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
+const menuIntent = t=>/^(?:menu|carta|precios|que (?:productos )?(?:venden|tienen|ofrecen)|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
 const greeting = t=>/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hola buenas(?: tardes| noches)?|hola buenos dias|como estas)$/.test(t);
 const thanks = t=>/^(?:(?:(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno) )?(?:gracias|muchas gracias|mil gracias|gracias por (?:la|tu) informacion)|(?:gracias|muchas gracias) (?:ok(?:ey|ay)?|vale|listo|perfecto))$/.test(t);
 const acknowledgement = t=>/^(?:ok(?:ey|ay)?|vale|listo|perfecto|entendido|bueno|bien|de acuerdo|esta bien|ah bueno|si|no|dale|correcto|genial|excelente|muchas gracias|hasta luego|chao|adios|feliz dia|feliz noche)$/.test(t);
@@ -1319,14 +1335,58 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
 // phrase allowlist and cannot produce a second bot response.
 if(!own&&!admin&&!active?.test&&draftStore.isDraft(active)){
  const content=msgContent(m)||{},n=phrase(body),details=analyzeOrder(body,PRODUCTS);
- const transactionalStage=['accept_total','cash','mixed_amount','location','proof','verify_transfer'].includes(active.stage);
- const structured=Object.keys(details.values||{}).length>0||!!details.clear?.length||!!details.itemMode||/^(?:1|2|3|si|sí|no|exacto|recoger|domicilio|sin ubicacion|sin ubicación)$/i.test(String(body).trim());
+ const transactionalStage=['choose_delivery','collect_details','editing_details','accept_total','cash','mixed_amount','location','proof','verify_transfer'].includes(active.stage);
+ const structured=Object.keys(details.values||{}).length>0||!!details.clear?.length||!!details.itemMode||yes(n)||/^(?:1|2|3|si|sí|no|exacto|recoger|domicilio|a domicilio|sin ubicacion|sin ubicación)$/i.test(String(body).trim());
  const mediaTransaction=!!content.locationMessage||!!content.imageMessage||content.documentMessage?.mimetype==='application/pdf';
  const transactionWords=/^(?:quiero|deseo|necesito|confirmo|confirmar|cambiar|modificar|corregir|cancelar|anular|retirar|eliminar|dejar|por favor|si|sí|1|2|3|exacto)\b/i.test(n);
  if(transactionalStage&&(structured||mediaTransaction||transactionWords))return draftFlow.handle(s,active,body,content,m.key.id,m);
+ if(/^(?:pero )?(?:ya te di|ya envie|ya te envie|ya mande|ya te mande) (?:los datos|esa informacion|la informacion|todo)$/.test(n)){
+  await reply('Conservo los datos válidos que ya enviaste. '+stagePrompt(active));return true;
+ }
+ if(/^(?:ok|okey|okay|vale|listo|entendido)$/.test(n)){
+  await reply(stagePrompt(active));return true;
+ }
 }
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
+ const dialogueSessions=db.agentDialogue??={},dialogue=dialogueSessions[chat]??={};db.agentDialogue=dialogueSessions;dialogueSessions[chat]=dialogue;
+ const pendingFollowUp=dialogue.followUp&&Date.now()-dialogue.followUp.at<=10*60000?dialogue.followUp:null;
+ if(dialogue.followUp&&!pendingFollowUp){delete dialogue.followUp;save();}
+ const scopeReply='Puedo ayudarte con el menú, los productos, los precios, los pedidos, los pagos y las entregas del negocio. ¿Qué deseas consultar?';
+ const currentStatus=()=>{const target=open[0]||past[0];return target?'Tu pedido #'+target.id+': '+status(target)+'.'+queueText(target):readOrderStatus(chat,alias);};
+ // Exact read-only and courtesy intents run locally. Menu routing is checked
+ // before the scope guard so a business question can never be rejected.
+ if(agentOnly&&kind==='text'&&menuIntent(n)){await draftFlow.sendMenu(s,chat,active);return true;}
+ if(agentOnly&&kind==='text'&&!active&&greeting(n)){
+  await reply('¡Hola'+(dialogue.preferredName?', '+dialogue.preferredName:'')+'! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;
+ }
+ if(agentOnly&&kind==='text'&&!active&&(thanks(n)||farewell(n)||declinePurchase(n))){
+  await reply(farewell(n)||declinePurchase(n)?'Con gusto. Que tengas un excelente día. 😊':'¡Con mucho gusto! 😊');return true;
+ }
+ const explicitName=preferredNameFrom(body);
+ const pendingName=pendingFollowUp?.intent==='NAME'&&String(body||'').trim().match(/^([\p{L}][\p{L} .'’-]{0,39}?)(?:\s+por favor)?[.!]?$/u)?.[1]?.trim();
+ if(agentOnly&&kind==='text'&&!active&&(explicitName||pendingName)){
+  const candidate=(explicitName||pendingName).replace(/\s+/g,' ');
+  if(candidate.length>=2&&candidate.length<=40){dialogue.preferredName=candidate;delete dialogue.followUp;save();await reply('¡Mucho gusto, '+candidate+'! 👋 Lo recordaré para atenderte en este chat.');return true;}
+ }
+ if(agentOnly&&kind==='text'&&!active&&/^(?:sabes )?(?:como me llamo(?: yo)?|cual es mi nombre)$/.test(n)){
+  if(dialogue.preferredName)await reply('Sí, prefieres que te llame '+dialogue.preferredName+'.');
+  else{dialogue.followUp={intent:'NAME',at:Date.now()};save();await reply('Todavía no tengo un nombre preferido guardado. ¿Cómo te gustaría que te llame?');}
+  return true;
+ }
+ const definition=definitionQuestion(n);
+ if(agentOnly&&kind==='text'&&definition){await reply(DEFINITION_REPLIES.get(definition[1])||scopeReply);return true;}
+ if(agentOnly&&kind==='text'&&!active&&outsideScopeQuestion(body,n)){await reply(scopeReply);return true;}
+ if(agentOnly&&kind==='text'&&open.length&&deliveryEtaIntent(n)){
+  dialogue.followUp={intent:'STATUS',at:Date.now()};save();
+  await reply(currentStatus()+'\nNo tengo un tiempo exacto de llegada verificado. No necesitas enviar nuevamente tu ubicación para consultar este pedido.');return true;
+ }
+ if(agentOnly&&kind==='location'&&!active&&open.length){
+  await reply(currentStatus()+'\nRecibí una ubicación, pero no modificaré la entrega de un pedido confirmado sin una solicitud explícita. Para cambiar la dirección, pide ayuda a un encargado.');return true;
+ }
+ if(agentOnly&&kind==='text'&&pendingFollowUp?.intent==='STATUS'&&yes(n)&&!/[?¿]/.test(body)){
+  delete dialogue.followUp;save();await reply(currentStatus());return true;
+ }
  const inquiry=n.match(/^(.+?)(?:\s+#?(\d{1,12}))?$/);
  const query=inquiry?.[1]||'';
  const paymentQuestion=/^(?:mi pago|mi transferencia|estado (?:de mi|del) pago|(?:ya )?(?:verificaron|confirmaron|recibieron) (?:mi|el|la) (?:pago|transferencia)|(?:mi pago|mi transferencia|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa]))$/.test(query);
@@ -1387,7 +1447,12 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  // The routing counter records AI ownership rather than each tool operation.
  try{intelligence.noteRoute?.('pos','ai');}catch{}
  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(agentPlan.action)){
-  await reply(agentPlan.message+(active&&agentPlan.action==='GREETING'?'\n'+stagePrompt(active):''));return true;
+  let message=agentPlan.message;
+  if(agentPlan.action==='GREETING'&&!/\b(?:hola|buenos dias|buenas tardes|buenas noches|bienvenid[oa])\b/i.test(message))message='¡Hola! 👋 '+message;
+  const asksStatus=agentPlan.action==='CHAT'&&/[?¿]/.test(message)&&/\b(?:estado|como va|revis\w*|consult\w*)\b/i.test(message)&&/\b(?:pedido|orden|solicitud)\b/i.test(message);
+  if(asksStatus){dialogue.followUp={intent:'STATUS',at:Date.now()};save();}
+  else if(dialogue.followUp){delete dialogue.followUp;save();}
+  await reply(message+(active&&agentPlan.action==='GREETING'?'\n'+stagePrompt(active):''));return true;
  }
  s=agentSocket(s,[chat,active?.chat],agentPlan);
  if(!service().open&&!['proof','verify_transfer'].includes(active?.stage)&&!['STATUS','HUMAN','CANCEL'].includes(agentPlan.action)){await reply(service().message);return true;}
@@ -1578,7 +1643,7 @@ if(!active){
       if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
     }
     if(turnPlan?.intent==='THANKS'){await reply('¡Con mucho gusto! 😊');return true;}
-    if(turnPlan?.intent==='GREETING'){await reply('¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
+    if(turnPlan?.intent==='GREETING'){await reply('¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
     router.clarify();await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }

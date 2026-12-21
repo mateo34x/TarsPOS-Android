@@ -1,0 +1,20 @@
+name: POS conversation continuity V2 QA
+on:
+  push:
+    branches: ['fix/pos-conversation-continuity-v2']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix server --ignore-scripts
+      - run: TARS_TEST_MODE=1 node --test server/qa/commercial-test.js server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
+      - run: node --check server/commercial/commercial.js
+      - run: node --check server/commercial/order-interpreter.js
