@@ -42,6 +42,22 @@ function cancelIntent(raw){
  return /^(?:ya no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra)|no (?:quiero|deseo|voy a) (?:continuar|seguir)(?: con)? (?:el|la) (?:pedido|solicitud|orden|compra))$/.test(n);
 }
 const statusIntent = t=>/^(?:como (?:va|esta|sigue) (?:mi|el) pedido|donde (?:esta|va) (?:mi|el) pedido|estado (?:de )?(?:mi|del|el) pedido|mi pedido|ya (?:salio|viene|esta listo)(?: el pedido)?|cuanto (?:falta|demora) (?:para )?(?:mi|el) pedido)$/.test(t);
+const deliveryEtaIntent=t=>/^(?:(?:cuanto|que tanto) (?:se )?(?:demora|tarda|falta)(?: el pedido)?(?: en| para)? (?:llegar|que llegue)(?: a (?:mi casa|mi domicilio|aca|aqui))?|(?:cuando|a que hora) (?:llega|llegaria|viene|vendria)(?: mi| el)? pedido(?: a (?:mi casa|mi domicilio|aca|aqui))?|(?:ya )?(?:viene|salio|despacharon)(?: mi| el)? pedido|(?:todavia|aun) falta mucho|donde viene (?:mi|el) pedido)$/.test(t);
+const definitionQuestion=t=>t.match(/^(?:que (?:quiere decir|significa)|cual es el significado de)\s+(.{2,60})$/);
+const DEFINITION_REPLIES=new Map([
+ ['artesanal','Artesanal significa que algo se elabora principalmente mediante métodos manuales o tradicionales. Si preguntas por un producto específico, puedo revisar la descripción publicada por el negocio.'],
+ ['gratinado','Gratinado es una preparación cuya superficie se dora con calor, normalmente en horno. Los ingredientes concretos dependen de la descripción del producto.'],
+ ['pago contra entrega','Pago contra entrega significa que pagas cuando recibes el pedido.'],
+ ['contra entrega','Pago contra entrega significa que pagas cuando recibes el pedido.'],
+ ['porcion personal','Una porción personal está pensada para una persona; el tamaño exacto depende de la información publicada por el negocio.'],
+ ['domicilio','En este negocio, domicilio se refiere al envío del pedido a una dirección indicada por el cliente.']
+]);
+const businessSignal=t=>/\b(?:menu|carta|producto|comida|opciones|arroz|personal|media|mediana|grande|pedido|orden|comprar|precio|cuesta|vale|domicilio|entrega|recoger|local|direccion|ubicacion|pago|efectivo|transferencia|nequi|daviplata|bancolombia|comprobante|estado|demora|tarda|llega|horario|abren|cierran|ingrediente|porcion|artesanal|gratinado|asesor|encargado)\b/.test(t);
+const outsideScopeQuestion=(raw,t)=>/[?¿]/.test(String(raw))&&/^(?:que|cual|cuales|como|cuando|donde|quien|quienes|por que|porque|sabes|puedes|podrias|me dices|me cuentas)\b/.test(t)&&!businessSignal(t);
+const preferredNameFrom=raw=>{
+ const match=String(raw||'').trim().match(/^(?:me llamo|mi nombre es|puedes llamarme|ll[aá]mame)\s+([\p{L}][\p{L} .'’-]{0,39}?)(?:\s+por favor)?[.!]?$/iu);
+ return match?.[1]?.trim().replace(/\s+/g,' ')||null;
+};
 const humanIntent = t=>/^(?:(?:quiero|necesito|puedo) (?:hablar|comunicarme) con (?:alguien|una persona|un humano|un asesor|el encargado)|atencion humana|asesor|humano|encargado|hablar con (?:alguien|una persona|un asesor|el encargado))$/.test(t);
 const menuIntent = t=>/^(?:menu|carta|precios|que venden|que tienen|que ofrecen|que hay|cuales son los precios|me (?:envias|mandas|regalas) (?:el menu|la carta|los precios)|ver (?:el )?menu)$/.test(t);
 const greeting = t=>/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hola buenas(?: tardes| noches)?|hola buenos dias|como estas)$/.test(t);
@@ -1327,6 +1343,50 @@ if(!own&&!admin&&!active?.test&&draftStore.isDraft(active)){
 }
 if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.agentTurn==='function'){
  const n=phrase(body),kind=mediaKind(msgContent(m)||{}),past=matches.filter(o=>o.stage==='confirmed').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0)),open=past.filter(o=>o.fulfillment!=='delivered'),prior=past.find(o=>o.fulfillment==='delivered');
+ const dialogueSessions=db.agentDialogue??={},dialogue=dialogueSessions[chat]??={};db.agentDialogue=dialogueSessions;dialogueSessions[chat]=dialogue;
+ const pendingFollowUp=dialogue.followUp&&Date.now()-dialogue.followUp.at<=10*60000?dialogue.followUp:null;
+ if(dialogue.followUp&&!pendingFollowUp){delete dialogue.followUp;save();}
+ const scopeReply='Puedo ayudarte con el menú, productos, precios, pedidos, pagos y entregas del negocio. ¿Qué deseas consultar?';
+ const previewEvidence=analyzeOrder(body,PRODUCTS);
+ // Cheap, deterministic dialogue never consumes an AI attempt.
+ if(agentOnly&&kind==='text'&&!active&&greeting(n)){
+  await reply('¡Hola'+(dialogue.preferredName?', '+dialogue.preferredName:'')+'! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;
+ }
+ if(agentOnly&&kind==='text'&&!active&&(thanks(n)||farewell(n)||declinePurchase(n))){
+  await reply(farewell(n)||declinePurchase(n)?'Con gusto. Que tengas un excelente día. 😊':'¡Con mucho gusto! 😊');return true;
+ }
+ if(agentOnly&&kind==='text'&&!active&&/^(?:oye )?una pregunta$/.test(n)){await reply('¡Claro! Puedo ayudarte con cualquier duda sobre el negocio, el menú o tus pedidos.');return true;}
+ if(agentOnly&&kind==='text'&&!active&&/^(?:me equivoque|fue un error|eso no fue lo que (?:te )?pregunte|te hice una pregunta responde)(?: lo siento)?$/.test(n)){await reply('No te preocupes. Cuéntame qué necesitas consultar sobre el negocio o tu pedido.');return true;}
+ const explicitName=preferredNameFrom(body);
+ const pendingName=pendingFollowUp?.intent==='NAME'&&String(body||'').trim().match(/^([\p{L}][\p{L} .'’-]{0,39}?)(?:\s+por favor)?[.!]?$/u)?.[1]?.trim();
+ if(agentOnly&&kind==='text'&&(explicitName||pendingName)){
+  const candidate=(explicitName||pendingName).replace(/\s+/g,' ');
+  if(candidate.length>=2&&candidate.length<=40){dialogue.preferredName=candidate;delete dialogue.followUp;save();await reply('¡Mucho gusto, '+candidate+'! 👋 Lo recordaré para atenderte en este chat.');return true;}
+ }
+ if(agentOnly&&kind==='text'&&/^(?:sabes )?(?:como me llamo(?: yo)?|cual es mi nombre)$/.test(n)){
+  if(dialogue.preferredName)await reply('Sí, prefieres que te llame '+dialogue.preferredName+'.');
+  else {dialogue.followUp={intent:'NAME',at:Date.now()};save();await reply('Todavía no tengo un nombre preferido guardado. ¿Cómo te gustaría que te llame?');}
+  return true;
+ }
+ if(agentOnly&&kind==='text'&&/^(?:quiero|deseo|me gustaria) que me saludes por mi nombre$/.test(n)){
+  if(dialogue.preferredName)await reply('Claro, '+dialogue.preferredName+'. Te saludaré por ese nombre en este chat.');
+  else {dialogue.followUp={intent:'NAME',at:Date.now()};save();await reply('Claro. ¿Qué nombre deseas que use?');}
+  return true;
+ }
+ const definition=definitionQuestion(n);
+ if(agentOnly&&kind==='text'&&definition){await reply(DEFINITION_REPLIES.get(definition[1])||scopeReply);return true;}
+ if(agentOnly&&kind==='text'&&outsideScopeQuestion(body,n)){await reply(scopeReply);return true;}
+ if(agentOnly&&kind==='text'&&open.length&&deliveryEtaIntent(n)){
+  dialogue.followUp={intent:'STATUS',at:Date.now()};save();
+  await reply(readOrderStatus(chat,alias)+'\nNo tengo un tiempo exacto de llegada verificado. No necesitas enviar nuevamente tu ubicación para consultar este pedido.');return true;
+ }
+ if(agentOnly&&kind==='location'&&!active&&open.length){
+  await reply(readOrderStatus(chat,alias)+'\nRecibí una ubicación, pero no modificaré la entrega de un pedido confirmado sin una solicitud explícita. Para cambiar la dirección, pide ayuda a un encargado.');return true;
+ }
+ const mentionsCatalog=PRODUCTS.some(p=>p?.active!==false&&p?.name&&n.includes(phrase(p.name)));
+ if(agentOnly&&kind==='text'&&!active&&!open.length&&!businessSignal(n)&&!mentionsCatalog&&!Object.keys(previewEvidence.values||{}).length&&!newOrderIntent(n)&&!menuIntent(n)&&!humanIntent(n)){
+  await reply(scopeReply);return true;
+ }
  const inquiry=n.match(/^(.+?)(?:\s+#?(\d{1,12}))?$/);
  const query=inquiry?.[1]||'';
  const paymentQuestion=/^(?:mi pago|mi transferencia|estado (?:de mi|del) pago|(?:ya )?(?:verificaron|confirmaron|recibieron) (?:mi|el|la) (?:pago|transferencia)|(?:mi pago|mi transferencia|el pago|la transferencia) (?:ya )?(?:esta|fue|quedo) (?:verificad[oa]|confirmad[oa]|aprobad[oa]))$/.test(query);
@@ -1363,14 +1423,11 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
    return true;
   }
  }
- const evidence=analyzeOrder(body,PRODUCTS);
+ const evidence=previewEvidence;
  const cancelCue=cancelIntent(n)&&!/\bno (?:quiero |deseo )?cancelar\b/.test(n),restartCue=/\b(?:desde cero|reiniciar|empezar de nuevo|comenzar de nuevo)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
  const repeat=/\b(?:lo de siempre|como siempre|de siempre|mismo pedido|pedido habitual|ultimo pedido|pedido anterior|mismo pedido de la ultima vez|repetir|repite)\b/.test(n);
  const correction=!!evidence.clear?.length||!!evidence.itemMode||Object.keys(evidence.values).some(k=>k!=='items');
  const context={hasPendingCorrection:!!active?.editField||!!active?.unresolved?.length,hasPendingConfirmation:active?.stage==='accept_total'&&!!active?.reviewReady,hasRecipient:!!active?.recipientName&&!!active?.recipientPhone,hasDelivery:!!active?.delivery,hasPendingPayment:['proof','verify_transfer','mixed_amount'].includes(active?.stage),isCorrection:!!active&&correction,draft:!!active,knownCustomer:matches.length>0,activeOrder:open.length>0,previousOrder:!!prior,hasItems:!!evidence.values.items||!!active?.items?.length,hasPayment:!!evidence.values.payment||!!active?.payment,hasEvidence:['image','document'].includes(kind),hasNumber:/^\d+$/.test(n),hasSelection:/^[123]$/.test(n),hasData:!!active&&!!body,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),isConfirmation:yes(n)&&!/[?¿]/.test(body),isCancellation:cancelCue,isRestart:restartCue,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat};
- const dialogueSessions=db.agentDialogue??={},dialogue=dialogueSessions[chat]??={};db.agentDialogue=dialogueSessions;dialogueSessions[chat]=dialogue;
- const pendingFollowUp=dialogue.followUp&&Date.now()-dialogue.followUp.at<=10*60000?dialogue.followUp:null;
- if(dialogue.followUp&&!pendingFollowUp){delete dialogue.followUp;save();}
  if(kind==='text'&&pendingFollowUp?.intent==='STATUS'&&yes(n)&&!/[?¿]/.test(body)){
   delete dialogue.followUp;save();
   await reply(readOrderStatus(chat,alias));return true;
@@ -1434,7 +1491,7 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
   if(active&&!correction&&!evidence.values.items&&!evidence.values.delivery){await reply(stagePrompt(active));return true;}
   if(!active&&!evidence.values.items&&!evidence.values.delivery){active=begin(false);trackDraft(active);save();await draftFlow.greet(s,active,{returning:!!open.length});return true;}
  }else if(agentPlan.action==='DATA'){
-  if(!active&&!evidence.values.items){await reply('¿Qué productos deseas pedir? '+menu());return true;}
+  if(!active&&!Object.keys(evidence.values).length){await reply(scopeReply);return true;}
   if(repeat||restartCue||cancelCue||context.isResume){await reply(active?stagePrompt(active):'¿Quieres iniciar un pedido?');return true;}
   // A question is never a payment confirmation or private data entry.
   if(/[¿?]/.test(body)&&!Object.keys(evidence.values).length){await reply(active?stagePrompt(active):menu());return true;}

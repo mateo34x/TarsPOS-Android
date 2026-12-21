@@ -977,7 +977,9 @@ test('Español colombiano: abreviaturas, variantes y frases de WhatsApp sin alte
  assert.equal(deliveryType('Me lo trae a la casa'),'delivery');
  assert.equal(deliveryType('Yo paso x él'),'pickup');
  assert.equal(deliveryType('Domi'),'delivery');
- assert.equal(deliveryType('No quiero domicilio'),null);
+ assert.equal(deliveryType('No quiero domicilio'),'pickup');
+ assert.equal(deliveryType('No, yo quiero que me lo traigan a la casa'),'delivery');
+ assert.equal(deliveryType('No quiero que me lo traigan'),'pickup');
  assert.equal(deliveryType('Domicilio o recoger'),null);
  assert.deepEqual(analyzeOrder('2 pers y 1 med',catalog).values.items,[{i:0,q:2},{i:1,q:1}]);
  assert.deepEqual(analyzeOrder('Me regala 1 gde xfa',catalog).values.items,[{i:2,q:1}]);
@@ -1235,11 +1237,11 @@ test('POS exclusive AI dialogue covers greetings, checkout, resume and outage wi
  const ai={enabled:()=>enabled,agentTurn:async(k,raw)=>{calls++;if(down)return null;const action=raw==='Hola'?'GREETING':raw.includes('continuar')?'RESUME':raw.includes('regálame')?'ORDER':'DATA';return {action,message:action==='GREETING'?'¡Hola! ¿Qué deseas pedir?':'{{RESULT}}'};}};
  const {pos,req}=await api(t,f,()=>f.socket,{intelligence:ai,agentOnly:true});
  await req('action',{action:'enabled',value:true});
- await f.customerMessage(pos,customer,'Hola');assert.equal(calls,1);assert.match(f.messages.at(-1).text,/Hola/);assert.equal(f.read().active[customer],undefined);
+ await f.customerMessage(pos,customer,'Hola');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/Hola/);assert.equal(f.read().active[customer],undefined);
  await f.customerMessage(pos,customer,'Hola, regálame dos arroces personales y uno grande. Voy a pagar 30 mil por transferencia y el resto en efectivo.');
  const id=f.read().active[customer];assert.ok(id);assert.equal(f.get(id).mixedHint,30000);
- await f.customerMessage(pos,customer,'recoger','data');await f.customerMessage(pos,customer,'recoger','data');assert.equal(calls,3);
- await f.customerMessage(pos,customer,'Quiero continuar la solicitud');assert.equal(calls,4);assert.equal(f.get(id).stage,'collect_details');
+ await f.customerMessage(pos,customer,'recoger','data');await f.customerMessage(pos,customer,'recoger','data');assert.equal(calls,2);
+ await f.customerMessage(pos,customer,'Quiero continuar la solicitud');assert.equal(calls,3);assert.equal(f.get(id).stage,'collect_details');
  down=true;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.match(f.messages.at(-1).text,/no está disponible/);assert.equal(f.get(id).stage,'collect_details');
  down=false;await f.customerMessage(pos,customer,'Nombre: Cliente QA\nTeléfono: 3000000001');assert.equal(f.get(id).stage,'accept_total');
  await f.customerMessage(pos,customer,'sí');assert.equal(f.get(id).stage,'proof');assert.equal(f.get(id).transferAmount,30000);
@@ -1311,6 +1313,43 @@ test('POS greets explicitly and remembers a status follow-up question',async t=>
  assert.equal(calls,before);
  assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);
  assert.doesNotMatch(f.messages.at(-1).text,/No hay una propuesta pendiente/i);
+});
+
+test('POS scope gate answers courtesy, definitions and preferred name without AI tokens',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+ let pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Hola buenas noches');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/Hola/);
+ await f.customerMessage(pos,customer,'¿Sabes cómo me llamo yo?');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/nombre preferido/i);
+ await f.customerMessage(pos,customer,'Mateo por favor');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/Mateo/);
+ await f.customerMessage(pos,customer,'¿Qué significa artesanal?');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/métodos manuales o tradicionales/i);
+ await f.customerMessage(pos,customer,'¿Qué significa poesía?');assert.equal(calls,0);assert.doesNotMatch(f.messages.at(-1).text,/Nuestro menú/);assert.match(f.messages.at(-1).text,/negocio/);
+ await f.customerMessage(pos,customer,'¿Puedes explicarme la fotosíntesis?');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/productos|negocio/);
+ pos=f.make({intelligence:ai,agentOnly:true});
+ await f.customerMessage(pos,customer,'Hola');assert.equal(calls,0);assert.match(f.messages.at(-1).text,/Hola, Mateo/);
+});
+
+test('POS prioritizes an order in preparation for delivery ETA and ignores an unsolicited replacement location',async t=>{
+ const f=fixture(t);let calls=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+ const pos=f.make({intelligence:ai,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+ await f.customerMessage(pos,customer,'Sí');
+ const before=calls;
+ await f.customerMessage(pos,customer,'¿Cuánto se demora en llegar a mi casa?');
+ assert.equal(calls,before);assert.match(f.messages.at(-1).text,/Tu pedido #\d+:.*prepar/i);assert.match(f.messages.at(-1).text,/No tengo un tiempo exacto/i);
+ const snapshot=structuredClone(f.read().orders);
+ await pos.handle({key:{remoteJid:customer,fromMe:false,id:randomUUID()},message:{locationMessage:{degreesLatitude:4.45,degreesLongitude:-75.2}}},f.socket,'');
+ assert.equal(calls,before);assert.deepEqual(f.read().orders,snapshot);assert.doesNotMatch(f.messages.at(-1).text,/Nuestro menú/);assert.match(f.messages.at(-1).text,/no modificaré/i);
+});
+
+test('POS parses a greeting, product, address, cash and delivery question in one message',()=>{
+ const {analyzeOrder}=require('../commercial/order-interpreter');
+ const catalog=['personal','media','grande'].map(word=>({name:'Arroz '+word,word,active:true}));
+ const parsed=analyzeOrder('Hola quiero pedir un arroz personal, a la dirección Mz a cs 20 pago en efectivo cuando reciba me puede decir cuánto es el domicilio',catalog);
+ assert.deepEqual(parsed.values,{address:'Mz a cs 20',payment:'cash',items:[{i:0,q:1}],delivery:'delivery'});
 });
 
 test('POS sends unconstrained natural confirmation to AI, then validates locally',async t=>{
