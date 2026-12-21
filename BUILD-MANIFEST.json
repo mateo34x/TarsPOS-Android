@@ -1,0 +1,20 @@
+{
+  "release": "2026-12-20",
+  "repository": "mateo34x/TarsPOS-Android",
+  "artifacts_directory": "builds/2026-12-20",
+  "applications": {
+    "tars_pos": {
+      "source_branch": "production/pos-integration",
+      "source_commit": "77b37c6f0305e464cbffc9779b51913b8fe5355c",
+      "android": "TARS-POS-Android-v100-77b37c6.apk",
+      "ios": "TARS-POS-iOS-77b37c6-unsigned.ipa"
+    },
+    "tars_pet": {
+      "source_branch": "production/pet-integration",
+      "source_commit": "c07837cc59deb1da49ba0c43246054aab9b6b96d",
+      "android": "TARS-PET-0.0.25-natural-ai.apk",
+      "ios": "TARS-PET-0.0.25-natural-ai-unsigned.ipa"
+    }
+  }
+}
+
