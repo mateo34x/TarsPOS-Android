@@ -502,12 +502,12 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   p=createPet({dir,now,intelligence:ai,agentOnly:true,sendMessage:async(_,j,text)=>sent.push(text)});
   const msg=(body,id=String(++n))=>p.handle({key:{remoteJid:jid,id},message:{conversation:body}},{},body);
   const draft=()=>JSON.parse(fs.readFileSync(file)).drafts[jid];
-  await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,1);
+  await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,0);
   await msg('Quiero agendar para 1 cocker hoy a las 3 de la tarde, si hay agenda?');assert.equal(draft().count,1);assert.equal(draft().stage,'returnService');assert.equal(draft().plan.hour,'15:00');assert.match(sent.at(-1),/Molly/);
   await msg('Quiero continuar la solicitud');assert.match(sent.at(-1),/servicio.*Molly/);assert.equal(draft().stage,'returnService');
   await msg('Lo de siempre','repeat');assert.match(sent.at(-1),/último servicio realizado.*Baño y corte/);assert.match(sent.at(-1),/macho o hembra/);assert.equal(draft().stage,'returnSex');assert.equal(contexts.at(-1).options.context.previousService,true);
   await msg('Hembra');assert.match(sent.at(-1),/15:00/);assert.equal(draft().stage,'confirm');assert.equal(draft().members[0].sex,'F');
-  await msg('Lo de siempre','repeat');assert.equal(contexts.length,5);
+  await msg('Lo de siempre','repeat');assert.equal(contexts.length,4);
   assert.equal(p.list('2026-12-16').appointments.length,0);
   down=true;await msg('SI');assert.match(sent.at(-1),/no está disponible/);assert.equal(draft().stage,'confirm');
   down=false;await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
@@ -520,6 +520,30 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   enabled=false;await msg('Quiero agendar');assert.equal(draft(),undefined);assert.match(sent.at(-1),/no está disponible/);
   assert.equal(JSON.parse(fs.readFileSync(file)).appointments['PET-AAAAAAAA'].status,'delivered');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PET deterministic conversation remembers the client, limits scope and prioritizes the active appointment',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-continuity-')),jid='573001234567@s.whatsapp.net',sent=[];
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let calls=0,n=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'CHAT',message:'Respuesta del modelo.'};}};
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:ai,sendMessage:async(_,j,text)=>sent.push(text)});
+ let p=make();p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ const send=(body,message={conversation:body})=>p.handle({key:{remoteJid:jid,id:String(++n)},message},{},body);
+ await send('Hola buenas noches');assert.match(sent.at(-1),/¡Hola!/);assert.equal(calls,0);
+ await send('¿Sabes cómo me llamo yo?');assert.match(sent.at(-1),/Cómo te gustaría/);assert.equal(calls,0);
+ await send('Mateo por favor');assert.match(sent.at(-1),/Mucho gusto, Mateo/);assert.equal(calls,0);
+ await send('¿Qué significa deslanado?');assert.match(sent.at(-1),/pelo muerto/i);assert.equal(calls,0);
+ await send('¿Qué significa poesía?');assert.match(sent.at(-1),/citas, servicios, precios/);assert.equal(calls,0);
+ await send('Explícame la fotosíntesis');assert.match(sent.at(-1),/citas, servicios, precios/);assert.equal(calls,0);
+ p=make();await send('Hola');assert.match(sent.at(-1),/Hola, Mateo/);assert.equal(calls,0);
+ const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file)),start=instant('2026-12-16','10:00');
+ db.appointments['PET-ACTIVA1']={id:'PET-ACTIVA1',jid,date:'2026-12-16',start,end:start+90*60000,status:'in_service',pet:'Toby',service:'Baño y corte',minutes:90};
+ fs.writeFileSync(file,JSON.stringify(db));p=make();
+ await send('¿Cuánto falta para que mi mascota esté lista?');assert.match(sent.at(-1),/Toby.*Baño y corte.*En servicio/);assert.equal(calls,0);
+ const before=JSON.parse(fs.readFileSync(file)).appointments;
+ await send('',{locationMessage:{degreesLatitude:4.4389,degreesLongitude:-75.2322}});
+ assert.match(sent.at(-1),/no la necesita.*no modificaré ningún registro/i);assert.deepEqual(JSON.parse(fs.readFileSync(file)).appointments,before);assert.equal(calls,0);
 });
 
 test('PET structured booking survives restart and corrections invalidate the reviewed slot',async t=>{
@@ -722,7 +746,7 @@ for(const count of [20,30,50])test('PET lab · '+count+' turns with restart and 
  const start=performance.now();
  for(let i=0;i<count;i++){if(i===10)lab.restart();await lab.send(['Hola','Continuar','¿Puedo cancelar mi cita?'][i%3]);}
  assert.deepEqual(lab.read().drafts[lab.jid],before);
- assert.equal(lab.calls(),count-Math.floor(count/3));
+ assert.equal(lab.calls(),Math.floor((count+1)/3));
  assert.equal(Object.values(lab.read().appointments).length,2);
  t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()}));
 });
@@ -753,7 +777,7 @@ test('PET exact live conversation preserves Lucas, golden, species, count and to
   assert.equal(draft.plan.date,'2026-12-17');assert.equal(draft.stage,'intake');
   assert.doesNotMatch(lab.sent.at(-1).text,/cuántas mascotas|1 al 6/i);
   assert.equal(Object.keys(lab.read().appointments).length,2);
-  assert.equal(lab.calls(),3);
+  assert.equal(lab.calls(),2);
  }
 });
 

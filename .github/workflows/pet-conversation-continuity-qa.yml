@@ -1,0 +1,19 @@
+name: PET conversation continuity QA
+on:
+  push:
+    branches: ['fix/pet-conversation-continuity']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix server --ignore-scripts
+      - run: TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
+      - run: node --check server/commercial/pet.js
