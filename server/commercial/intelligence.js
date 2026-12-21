@@ -42,7 +42,7 @@ function projectTurn(kind,raw,stage,media){
 // authoritative result of the local motor and never crosses the cloud boundary.
 const PUBLIC_REPLIES=[
  {type:'pos_help',texts:['¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.','¿Qué necesitas hoy? Puedo mostrarte el menú, consultar el estado de tu pedido o ayudarte a contactar a un encargado.','Cuéntame en qué te puedo ayudar: puedes ver el menú, consultar tu pedido o hablar con un encargado.']},
- {type:'pos_greeting',texts:['¿Te gustaría conocer nuestro menú o realizar un pedido?','¿Quieres que te muestre el menú o ya sabes qué te gustaría pedir?','¿Prefieres ver el menú primero o hacer tu pedido?']},
+ {type:'pos_greeting',texts:['¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?','¡Hola! 👋 ¿Quieres que te muestre el menú o ya sabes qué te gustaría pedir?','¡Hola! 👋 ¿Prefieres ver el menú primero o hacer tu pedido?']},
  {type:'pet_help',texts:['¿Quieres solicitar una cita, consultar nuestros servicios, conocer precios de referencia o revisar el estado de tu mascota? 🐾','¿En qué te ayudo con tu mascota? Puedo ayudarte con una cita, explicarte los servicios, los precios de referencia o consultar su estado. 🐾','Cuéntame qué necesitas para tu peludito: solicitar una cita, consultar servicios o precios de referencia, o saber cómo va. 🐾']},
  {type:'thanks_pos',texts:['¡Con mucho gusto! 😊','¡Para eso estamos! 😊','¡Con gusto, gracias por escribirnos! 😊']},
  {type:'thanks_pet',texts:['¡Con mucho gusto! 🐾','¡Para eso estamos! 🐾','¡Con gusto, gracias por escribirnos! 🐾']},
