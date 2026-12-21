@@ -1275,16 +1275,42 @@ test('POS cancellation intent handles natural variants without phrase-specific p
  }
 });
 
-test('POS draft confirmations never fall back to the conversational model',async t=>{
+test('POS draft confirmations accept natural consent without falling back to the conversational model',async t=>{
+ for(const consent of ['Sí, está correcta','Sí es correcta, confirmo el pedido','La información es correcta, confirmo mi pedido','Confirmo que todo está bien']){
+  const f=fixture(t);let calls=0;
+  const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+  const pos=f.make({intelligence:ai,agentOnly:true});
+  await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+  await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+  const id=f.read().active[customer];assert.equal(f.get(id).stage,'accept_total',consent);
+  await f.customerMessage(pos,customer,consent);
+  assert.equal(Object.values(f.read().orders).some(o=>o.stage==='confirmed'),true,consent);
+  assert.equal(calls,1,consent);
+ }
+});
+
+test('POS greets explicitly and remembers a status follow-up question',async t=>{
  const f=fixture(t);let calls=0;
- const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
+ const ai={enabled:()=>true,agentTurn:async(k,raw)=>{
+  calls++;
+  if(raw==='Hola')return {action:'GREETING',message:'¿Te gustaría conocer nuestro menú o realizar un pedido?'};
+  if(raw.includes('demora'))return {action:'CHAT',message:'El tiempo depende de la ubicación. ¿Deseas que revisemos el estado de tu pedido actual?'};
+  return {action:'DATA',message:'{{RESULT}}'};
+ }};
  const pos=f.make({intelligence:ai,agentOnly:true});
  await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Hola');
+ assert.match(f.messages.at(-1).text,/^¡Hola! 👋/);
  await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
- const id=f.read().active[customer];assert.equal(f.get(id).stage,'accept_total');
- await f.customerMessage(pos,customer,'Sí, está correcta');
+ await f.customerMessage(pos,customer,'Sí es correcta, confirmo el pedido');
  assert.equal(Object.values(f.read().orders).some(o=>o.stage==='confirmed'),true);
- assert.equal(calls,1);
+ await f.customerMessage(pos,customer,'¿Cuánto demora la entrega?');
+ assert.match(f.messages.at(-1).text,/estado de tu pedido actual/i);
+ const before=calls;
+ await f.customerMessage(pos,customer,'Sí por favor');
+ assert.equal(calls,before);
+ assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);
+ assert.doesNotMatch(f.messages.at(-1).text,/No hay una propuesta pendiente/i);
 });
 
 test('POS sends unconstrained natural confirmation to AI, then validates locally',async t=>{
