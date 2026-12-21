@@ -23,7 +23,7 @@ const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const safe = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,' ').slice(0,240);
 // PAICHIN_NATURAL_V3
 const phrase = s=>norm(s).replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
-const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|confirmo(?: mi pedido| el pedido)?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
+const yes = t=>/^(?:1|si(?: por favor| gracias| confirmo| esta bien)?|si (?:es|esta) (?:correct[oa]|bien)(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|confirmo(?: mi pedido| el pedido)?|confirmo que (?:la informacion|el pedido|la solicitud|la orden|todo) (?:es|esta) (?:correct[oa]|bien)|(?:la informacion) (?:es|esta) correcta(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|confirmar|acepto(?: el total| el pedido)?|de acuerdo|esta bien|dale|listo|correcto|perfecto|claro)$/.test(t);
 const no = t=>/^(?:no(?: gracias| por favor)?|no confirmo)$/.test(t);
 // Deterministic safety boundary for cancellation. It is intentionally
 // semantic rather than a list of complete phrases: the model must not be
@@ -1320,7 +1320,7 @@ if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m)||{})==='text'){
 if(!own&&!admin&&!active?.test&&draftStore.isDraft(active)){
  const content=msgContent(m)||{},n=phrase(body),details=analyzeOrder(body,PRODUCTS);
  const transactionalStage=['accept_total','cash','mixed_amount','location','proof','verify_transfer'].includes(active.stage);
- const structured=Object.keys(details.values||{}).length>0||!!details.clear?.length||!!details.itemMode||/^(?:1|2|3|si|sí|no|exacto|recoger|domicilio|sin ubicacion|sin ubicación)$/i.test(String(body).trim());
+ const structured=Object.keys(details.values||{}).length>0||!!details.clear?.length||!!details.itemMode||yes(n)||/^(?:1|2|3|si|sí|no|exacto|recoger|domicilio|sin ubicacion|sin ubicación)$/i.test(String(body).trim());
  const mediaTransaction=!!content.locationMessage||!!content.imageMessage||content.documentMessage?.mimetype==='application/pdf';
  const transactionWords=/^(?:quiero|deseo|necesito|confirmo|confirmar|cambiar|modificar|corregir|cancelar|anular|retirar|eliminar|dejar|por favor|si|sí|1|2|3|exacto)\b/i.test(n);
  if(transactionalStage&&(structured||mediaTransaction||transactionWords))return draftFlow.handle(s,active,body,content,m.key.id,m);
@@ -1368,6 +1368,13 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  const repeat=/\b(?:lo de siempre|como siempre|de siempre|mismo pedido|pedido habitual|ultimo pedido|pedido anterior|mismo pedido de la ultima vez|repetir|repite)\b/.test(n);
  const correction=!!evidence.clear?.length||!!evidence.itemMode||Object.keys(evidence.values).some(k=>k!=='items');
  const context={hasPendingCorrection:!!active?.editField||!!active?.unresolved?.length,hasPendingConfirmation:active?.stage==='accept_total'&&!!active?.reviewReady,hasRecipient:!!active?.recipientName&&!!active?.recipientPhone,hasDelivery:!!active?.delivery,hasPendingPayment:['proof','verify_transfer','mixed_amount'].includes(active?.stage),isCorrection:!!active&&correction,draft:!!active,knownCustomer:matches.length>0,activeOrder:open.length>0,previousOrder:!!prior,hasItems:!!evidence.values.items||!!active?.items?.length,hasPayment:!!evidence.values.payment||!!active?.payment,hasEvidence:['image','document'].includes(kind),hasNumber:/^\d+$/.test(n),hasSelection:/^[123]$/.test(n),hasData:!!active&&!!body,hasForm:/(?:^|\n)\s*[^:\n]{1,45}:\s*\S/.test(body),isConfirmation:yes(n)&&!/[?¿]/.test(body),isCancellation:cancelCue,isRestart:restartCue,isResume:/\b(?:continuar|seguir|retomar)\b/.test(n),isRepeat:repeat};
+ const dialogueSessions=db.agentDialogue??={},dialogue=dialogueSessions[chat]??={};db.agentDialogue=dialogueSessions;dialogueSessions[chat]=dialogue;
+ const pendingFollowUp=dialogue.followUp&&Date.now()-dialogue.followUp.at<=10*60000?dialogue.followUp:null;
+ if(dialogue.followUp&&!pendingFollowUp){delete dialogue.followUp;save();}
+ if(kind==='text'&&pendingFollowUp?.intent==='STATUS'&&yes(n)&&!/[?¿]/.test(body)){
+  delete dialogue.followUp;save();
+  await reply(readOrderStatus(chat,alias));return true;
+ }
  try{agentPlan=await intelligence.agentTurn('pos',body,{scope:active?.chat||chat,stage:active?.stage||'idle',media:kind,context});}catch{}
  if(!validAgentPlan('pos',agentPlan)){
   // A malformed model envelope is recoverable: select a non-transactional
@@ -1387,7 +1394,12 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  // The routing counter records AI ownership rather than each tool operation.
  try{intelligence.noteRoute?.('pos','ai');}catch{}
  if(['CHAT','GREETING','THANKS','CLARIFY'].includes(agentPlan.action)){
-  await reply(agentPlan.message+(active&&agentPlan.action==='GREETING'?'\n'+stagePrompt(active):''));return true;
+  let message=agentPlan.message;
+  if(agentPlan.action==='GREETING'&&!/\b(?:hola|buenos dias|buenas tardes|buenas noches|bienvenid[oa])\b/i.test(message))message='¡Hola! 👋 '+message;
+  const asksStatus=agentPlan.action==='CHAT'&&/[?¿]/.test(message)&&/\b(?:estado|como va|revis\w*|consult\w*)\b/i.test(message)&&/\b(?:pedido|orden|solicitud)\b/i.test(message);
+  if(asksStatus){dialogue.followUp={intent:'STATUS',at:Date.now()};save();}
+  else if(dialogue.followUp){delete dialogue.followUp;save();}
+  await reply(message+(active&&agentPlan.action==='GREETING'?'\n'+stagePrompt(active):''));return true;
  }
  s=agentSocket(s,[chat,active?.chat],agentPlan);
  if(!service().open&&!['proof','verify_transfer'].includes(active?.stage)&&!['STATUS','HUMAN','CANCEL'].includes(agentPlan.action)){await reply(service().message);return true;}
@@ -1578,7 +1590,7 @@ if(!active){
       if(intent==='HUMAN'){const target=latest||begin(false);await changeHuman(s,target,true,'customer',m.key,body);await reply('Un encargado continuará atendiéndote por este chat.');return true;}
     }
     if(turnPlan?.intent==='THANKS'){await reply('¡Con mucho gusto! 😊');return true;}
-    if(turnPlan?.intent==='GREETING'){await reply('¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
+    if(turnPlan?.intent==='GREETING'){await reply('¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?');return true;}
     router.clarify();await reply('¿En qué podemos ayudarte? Puedes consultar el menú, el estado de tu pedido o pedir atención humana.');
     return true;
   }
