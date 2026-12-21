@@ -1,0 +1,143 @@
+name: Release TARS POS and PET mobile builds
+
+on:
+  push:
+    branches: [release/mobile-builds-20261220]
+    paths:
+      - BUILD-MANIFEST.json
+      - RELEASE-NOTES-TARS-POS-PET-2026-12-20.md
+      - .github/workflows/release-mobile-builds-20261220.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: pos
+            ref: 77b37c6f0305e464cbffc9779b51913b8fe5355c
+            package: com.tars.pos.installer
+            output: TARS-POS-Android-v100-77b37c6.apk
+          - app: pet
+            ref: c07837cc59deb1da49ba0c43246054aab9b6b96d
+            package: com.tars.pet
+            output: TARS-PET-0.0.25-natural-ai.apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: src
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Test, lint and build APK
+        working-directory: src
+        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+      - name: Verify and name APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=src/app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -tq "$apk"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='${{ matrix.package }}'"
+          "$tools/apksigner" verify --print-certs "$apk"
+          mkdir -p out
+          cp "$apk" "out/${{ matrix.output }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.app }}
+          path: out/${{ matrix.output }}
+          if-no-files-found: error
+
+  ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: pos
+            ref: 77b37c6f0305e464cbffc9779b51913b8fe5355c
+            bundle: com.tars.pos.ios.installer
+            output: TARS-POS-iOS-77b37c6-unsigned.ipa
+          - app: pet
+            ref: c07837cc59deb1da49ba0c43246054aab9b6b96d
+            bundle: com.tars.pet.ios
+            output: TARS-PET-0.0.25-natural-ai-unsigned.ipa
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: src
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd src/ios
+          xcodegen generate
+      - name: Build unsigned arm64 application
+        run: |
+          set -euo pipefail
+          xcodebuild -project src/ios/TARS.xcodeproj -scheme TARS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/tars-ios" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package and verify IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tars-package/Payload" out
+          cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
+          app="$RUNNER_TEMP/tars-package/Payload/TARS.app"
+          test -f "$app/TARS"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx '${{ matrix.bundle }}'
+          test "$(lipo -archs "$app/TARS")" = arm64
+          if codesign -dv "$app/TARS" 2>/dev/null; then codesign --remove-signature "$app/TARS"; fi
+          if codesign -dv "$app" 2>/dev/null || codesign -dv "$app/TARS" 2>/dev/null; then exit 1; fi
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/${{ matrix.output }}" Payload)
+          unzip -tq "out/${{ matrix.output }}"
+          unzip -Z1 "out/${{ matrix.output }}" | grep -Fx Payload/TARS.app/Info.plist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-${{ matrix.app }}
+          path: out/${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/mobile-builds-20261220
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-*'
+          path: release-output
+          merge-multiple: true
+      - name: Validate release and generate checksums
+        run: |
+          set -euo pipefail
+          test "$(find release-output -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 2
+          test "$(find release-output -maxdepth 1 -type f -name '*.ipa' | wc -l)" -eq 2
+          for file in release-output/*.apk release-output/*.ipa; do unzip -tq "$file"; done
+          (cd release-output && sha256sum *.apk *.ipa > SHA256SUMS)
+          mkdir -p builds/2026-12-20
+          cp release-output/* builds/2026-12-20/
+      - name: Commit verified binaries to release branch
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add builds/2026-12-20
+          git commit -m 'Add verified TARS POS and PET mobile builds' || exit 0
+          git push origin HEAD:release/mobile-builds-20261220
