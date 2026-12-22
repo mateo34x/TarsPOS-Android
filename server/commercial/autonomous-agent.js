@@ -29,7 +29,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   return {text:receipt||'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
  let verified=null,unresolved=false,info=[],followUp='';
- const fallbackInfo=()=>info.length?[...info,followUp].filter(Boolean).join('\n\n'):'';
+ const fallbackInfo=()=>[...info,followUp].filter(Boolean).join('\n\n');
  const interrupted=()=>{const fallback=verified&&!unresolved?verified:fallbackInfo();observe(fallback?'verified':'failed');return {text:fallback||'No pude completar la consulta en este momento. Intenta nuevamente.',results};};
  const attempted=new Set();
  const keyOf=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(keyOf).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+keyOf(v[k])).join(',')+'}'):JSON.stringify(v);

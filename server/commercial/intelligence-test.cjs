@@ -384,6 +384,14 @@ test('A verified read survives a later model interruption',async()=>{
  assert.equal(result.text,'Producto verificado: Arroz personal $25.000\n\n¿Deseas pedirlo?');
 });
 
+test('A successful draft update keeps its verified follow-up when the model repeats itself',async()=>{
+ const {runAgent}=require('./autonomous-agent');
+ const result=await runAgent({kind:'pos',intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'update_draft',args:{}})},
+  tools:{update_draft:'write',reply:'reply'},state:()=>({}),execute:async()=>({ok:true,missing:['phone'],followUp:'Para continuar, nos falta:\n\n* Teléfono.'})});
+ assert.equal(result.text,'Para continuar, nos falta:\n\n* Teléfono.');
+ assert.equal(result.results.filter(x=>x.ok===true).length,1);
+});
+
 
 test('Nested WhatsApp attachments preserve type and caption',()=>{
  const {messageContent,messageText,mediaKind}=require('./intelligence');

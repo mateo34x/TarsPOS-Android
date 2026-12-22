@@ -1398,10 +1398,10 @@ test('POS live business agent cannot become a general-purpose assistant',async t
 test('POS live agent preserves greetings, a new-order request and thanks after a completed order',async t=>{
  const key=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const f=fixture(t),answers=new Map([
-  ['hola buenos dias','¡Hola! 👋 ¿Qué deseas pedir hoy?'],
+  ['hola buenos dias','¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?'],
   ['hola buenos dias quiero hacer otro pedido','Claro. ¿Qué productos disponibles deseas pedir?'],
-  ['hola','¡Hola! 👋 ¿En qué te ayudo con tu pedido?'],
-  ['gracias','¡Con mucho gusto! Gracias por escribirnos hoy.']
+  ['hola','¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?'],
+  ['gracias','¡Con mucho gusto! 😊']
  ]);
  const intelligence={enabled:()=>true,autonomousEnabled:()=>true,
   agentTurn:()=>assert.fail('legacy planner must not own live turns'),
@@ -1664,4 +1664,19 @@ test('POS autonomous notes are grounded and a vague request cannot invent a prod
  next={items:[{i:0,q:2},{i:1,q:1}],observations:'sin cebolla'};
  await f.customerMessage(pos,customer,'agrégame un arroz mediano');
  draft=f.get(f.read().active[customer]);assert.deepEqual(draft.items,[{i:0,q:2},{i:1,q:1}]);assert.equal(draft.notes,'sin cebolla');
+});
+
+test('POS keeps the verified prompt after contact data and never routes exact courtesy to the previous tool',async t=>{
+ const f=fixture(t);let calls=0;
+ const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy'),
+  autonomousTurn:async(k,p)=>{calls++;return p.message.toLowerCase().includes('nombre')?{tool:'update_draft',args:{}}:{tool:'order_eta',args:{}};},noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Mi nombre es Mateo y el número de teléfono es 3107996853');
+ const draft=f.get(f.read().active[customer]);assert.equal(draft.recipientName,'Mateo');assert.equal(draft.recipientPhone,'3107996853');
+ assert.match(f.messages.at(-1).text,/Cómo deseas recibir tu pedido/i);assert.doesNotMatch(f.messages.at(-1).text,/Necesito aclarar algunos datos/i);
+ const before=calls;
+ for(const [input,answer] of [['Hola buenas tardes',/Hola/],['Gracias',/mucho gusto/i],['Hasta luego',/excelente día/i]]){
+  await f.customerMessage(pos,other,input);assert.match(f.messages.at(-1).text,answer);
+ }
+ assert.equal(calls,before);
 });

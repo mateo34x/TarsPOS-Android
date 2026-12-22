@@ -1059,6 +1059,18 @@ async function autonomousPOS(m,s,body,chat,alias){
  const draft=()=>draftStore.get(db.active[chat]);
  const closed=!service().open;
  const content=msgContent(m)||{};
+ const directCourtesy=async text=>{
+  await s.sendMessage(chat,{text});
+  const incoming=redactNaturalText(body);
+  session.history=[...(session.history||[]),{role:'user',text:incoming},{role:'assistant',text}].slice(-24);save();
+  return true;
+ };
+ if(mediaKind(content)==='text'&&!draft()){
+  const courtesy=phrase(body);
+  if(greeting(courtesy))return directCourtesy('¡Hola! 👋 ¿Te gustaría conocer nuestro menú o realizar un pedido?');
+  if(thanks(courtesy))return directCourtesy('¡Con mucho gusto! 😊');
+  if(farewell(courtesy))return directCourtesy('Con gusto. Que tengas un excelente día. 😊');
+ }
  const ownedOrders=()=>draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&['confirmed','cancelled'].includes(o.stage)).sort((a,b)=>(b.confirmedAt||b.createdAt)-(a.confirmedAt||a.createdAt));
  const paymentLabel=o=>hasTransfer(o)?(o.verified?'Transferencia verificada':o.proof?'Comprobante recibido; pendiente de verificación':'Comprobante pendiente'):(o.cashCollectedAt?'Efectivo recibido':'Efectivo pendiente de recibir');
  const customerOrder=o=>({id:o.id,stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),...pendingSplit(o,total(o)),items:o.items.map(i=>({i:i.i,name:PRODUCTS[i.i].name,q:i.q})),delivery:o.delivery});
@@ -1228,7 +1240,8 @@ async function autonomousPOS(m,s,body,chat,alias){
    if(!o)o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
    if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint,mixedCashHint,itemMode:fromModel?null:evidence.itemMode,addItems:!fromModel&&evidence.addItems}))return reject('Cambio no permitido');
    o.stage='collect_details';o.stateRevision=(o.stateRevision||0)+1;trackDraft(o);save();
-   return {ok:true,draft:safeDraft(o),missing:draftFlow.missing(o)};
+   const missing=draftFlow.missing(o),followUp=missing.length?draftFlow.prompt(o):o.delivery==='delivery'&&!o.deliveryPricingMode?'Compártenos tu ubicación fija desde WhatsApp para cotizar el domicilio.':'Ya tengo los datos necesarios. Continuemos con la revisión de tu pedido.';
+   return {ok:true,draft:safeDraft(o),missing,followUp};
   }
   if(tool==='review_order'){
    if(closed)return reject(service().message);
