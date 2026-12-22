@@ -137,6 +137,30 @@ function unverifiedCommercialClaim(raw){
  const availability=/\b(?:hay|tenemos|contamos con|quedan|esta|estan|tenemos)\s+(?:\w+\s+){0,3}(?:disponib\w*|cupos?)\b|\b(?:disponibilidad|cupos?)\s+(?:para|el|la|los|las|hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(n);
  return factual||availability;
 }
+function claimsSuccess(raw){
+ const n=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ return /\b(?:verificad[oa]s?|pagad[oa]s?|aprobad[oa]s?|reservad[oa]s?|enviad[oa]s?|confirmad[oa]s?|registrad[oa]s?|agregad[oa]s?|actualizad[oa]s?|guardad[oa]s?|cancelad[oa]s?|anotad[oa]s?|agregue|anote|registre|list[oa]s?)\b/.test(n);
+}
+// Every price, amount or time written by the model must already occur in the
+// trusted tool result. Punctuation differences such as 25.000 / 25000 are OK.
+function figuresVerified(text,source){
+ const figures=s=>(String(s).match(/\d+(?:[.,:]\d+)*/g)||[]).map(n=>n.replace(/[.,:]/g,''));
+ const known=new Set(figures(source));
+ return figures(text).every(n=>known.has(n));
+}
+// A tool result can authorize natural phrasing, never a new category of fact.
+function infoClaimsVerified(text,source){
+ const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const candidate=fold(text),trusted=fold(source),categories=[
+  /\b(?:gratis|gratuito|descuento|promocion|oferta|regalo|bono|cupon|2x1)\b/,
+  /\b(?:disponibilidad|disponible|cupos?|stock|existencias?|agotad[oa])\b/,
+  /\b(?:horario|abierto|cerrado|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/,
+  /\b(?:domicilio|entrega|recoger|recogida)\b/,
+  /\b(?:efectivo|transferencia|nequi|daviplata|pago mixto)\b/,
+  /\b(?:mas vendido|popular|favorito|mejor opcion|ideal para|rinde|alcanza para)\b/
+ ];
+ return categories.every(re=>!re.test(candidate)||re.test(trusted));
+}
 function validAgentPlan(kind,v){
  if(!v||typeof v!=='object'||Object.keys(v).length!==2||!AGENT_ACTIONS[kind]?.includes(v.action)||typeof v.message!=='string')return false;
  const m=v.message.trim();
@@ -476,7 +500,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   // Defense in depth: live callers may supply only redacted conversational
   // text. Catalog and workflow state remain structured business data.
   const policy={dialogueOwner:'model',fixedVocabulary:false,businessOnly:true,interpretFollowUps:true,verifiedFactsOnly:true,
-   guidance:'Comprende libremente el significado y el contexto. No exijas frases ni números predefinidos. Usa catalog_info para productos o precios, order_eta para tiempos, order_status para estado o pago y business_info para datos publicados. Si el cliente aporta datos usa update_draft antes de responder. Interpreta confirmaciones naturales y usa confirm solo frente a una revisión vigente. Un pago parcialmente por transferencia y el resto en efectivo es mixed aunque aún no tenga monto. Para modificar un pedido registrado usa handoff. No respondas asuntos ajenos al negocio.'};
+   guidance:'Comprende libremente el significado y el contexto. No exijas frases ni números predefinidos. Usa catalog_info para productos o precios, order_eta para tiempos, order_status para estado o pago y business_info para datos publicados. Si el cliente aporta datos usa update_draft antes de responder. En update_draft, items representa el carrito completo, pero cada cambio debe estar expresamente respaldado por el mensaje. Después de catalog_info o business_info usa reply para responder naturalmente solo con los datos devueltos. Si una escritura falla, explica qué dato falta sin afirmar que se guardó. Conserva todas las observaciones anteriores y añade únicamente instrucciones expresas del cliente. Interpreta confirmaciones naturales y usa confirm solo frente a una revisión vigente. Un pago parcialmente por transferencia y el resto en efectivo es mixed aunque aún no tenga monto. Para modificar un pedido registrado usa handoff. No respondas asuntos ajenos al negocio.'};
   const projected=live?{...payload,policy,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:{...payload,policy};
   const safe=JSON.stringify(projected);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true,task});
@@ -538,4 +562,4 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,autonomousEnabled,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn,lastFailure:()=>lastFailure};
 }
-module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,redactNaturalText,validAgentPlan,fallbackAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
+module.exports={claimsSuccess,figuresVerified,infoClaimsVerified,messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,redactNaturalText,validAgentPlan,fallbackAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};

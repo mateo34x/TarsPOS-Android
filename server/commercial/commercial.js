@@ -1062,11 +1062,11 @@ async function autonomousPOS(m,s,body,chat,alias){
  const ownedOrders=()=>draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&['confirmed','cancelled'].includes(o.stage)).sort((a,b)=>(b.confirmedAt||b.createdAt)-(a.confirmedAt||a.createdAt));
  const paymentLabel=o=>hasTransfer(o)?(o.verified?'Transferencia verificada':o.proof?'Comprobante recibido; pendiente de verificación':'Comprobante pendiente'):(o.cashCollectedAt?'Efectivo recibido':'Efectivo pendiente de recibir');
  const customerOrder=o=>({id:o.id,stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),...pendingSplit(o,total(o)),items:o.items.map(i=>({i:i.i,name:PRODUCTS[i.i].name,q:i.q})),delivery:o.delivery});
- const safeDraft=o=>o?{stage:o.stage,fulfillment:o.fulfillment||'pending',items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null,payment:o.payment||null,total:total(o),hasRecipientName:!!o.recipientName,hasRecipientPhone:!!o.recipientPhone,hasAddress:!!o.address,hasLocation:!!o.coords,hasProof:!!o.proof,reviewReady:o.reviewReady===true,awaitingConfirmation:o.stage==='accept_total'&&o.reviewReady===true}:null;
+ const safeDraft=o=>o?{stage:o.stage,fulfillment:o.fulfillment||'pending',items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null,payment:o.payment||null,observations:redactNaturalText(o.notes||o.observations||''),total:total(o),hasRecipientName:!!o.recipientName,hasRecipientPhone:!!o.recipientPhone,hasAddress:!!o.address,hasLocation:!!o.coords,hasProof:!!o.proof,reviewReady:o.reviewReady===true,awaitingConfirmation:o.stage==='accept_total'&&o.reviewReady===true}:null;
  const safeOrder=o=>({stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||null,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null});
  const state=()=>({business:profile().name,open:!closed,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:safeDraft(draft()),media:mediaKind(content),confirmationPending:draft()?.stage==='accept_total'&&draft()?.reviewReady===true,missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(safeOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null});
  const tools={
-  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string,mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
+  update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string (ALL current kitchen notes),mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs, but every changed product and quantity must be explicit in the customer message. Preserve prior items and observations unless the customer explicitly changes them. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and the customer naturally accepts that review, use confirm, not review_order.',
   confirm:'Interpret the customer naturally. Use only when the customer clearly accepts the currently pending review, regardless of their exact wording. The server validates that the reply belongs to that review. Args {}.',
   quote_delivery:'Use for a complete delivery draft with no quote. Args {}. With actual WhatsApp location use receive_location; otherwise request a location.',
@@ -1088,6 +1088,42 @@ async function autonomousPOS(m,s,body,chat,alias){
  };
  let sentByTool=false;
  const reject=error=>({ok:false,error});
+ const canonicalCart=items=>[...(items||[])].map(({i,q})=>({i,q})).sort((a,b)=>a.i-b.i);
+ const evidencedCart=(current,evidence)=>{
+  const incoming=evidence.values.items;if(!Array.isArray(incoming)||!incoming.length)return null;
+  if(!evidence.itemMode&&!evidence.addItems)return canonicalCart(incoming);
+  const quantities=new Map((current||[]).map(({i,q})=>[i,q]));
+  for(const {i,q} of incoming){
+   if(evidence.itemMode==='remove')quantities.delete(i);
+   else if(evidence.addItems)quantities.set(i,(quantities.get(i)||0)+q);
+   else quantities.set(i,q);
+  }
+  return [...quantities].sort(([a],[b])=>a-b).map(([i,q])=>({i,q}));
+ };
+ const semanticCartSupported=(proposed,current,customerText)=>{
+  const before=new Map((current||[]).map(({i,q})=>[i,q])),after=new Map(proposed.map(({i,q})=>[i,q]));
+  const changed=[...new Set([...before.keys(),...after.keys()])].filter(i=>(before.get(i)||0)!==(after.get(i)||0));
+  if(!changed.length)return true;
+  const words=phrase(customerText).match(/[a-z0-9]+/g)||[],wordSet=new Set(words);
+  const productWords=PRODUCTS.map(p=>new Set((phrase(p?.name||'').match(/[a-z0-9]+/g)||[]).filter(x=>x.length>2)));
+  const counts=new Map();for(const set of productWords)for(const word of set)counts.set(word,(counts.get(word)||0)+1);
+  const mentions=i=>[...productWords[i]].some(word=>counts.get(word)===1&&words.some(seen=>seen===word||seen.length>3&&word.length>3&&(seen.startsWith(word)||word.startsWith(seen))));
+  const onlyCurrent=before.size===1?[...before.keys()][0]:null,moreOfSame=/\b(?:otr[oa]|un[oa]?|dos|tres|cuatro|cinco|\d+)\s+mas\b/.test(phrase(customerText));
+  const numberWords={1:['1','un','uno','una'],2:['2','dos'],3:['3','tres'],4:['4','cuatro'],5:['5','cinco'],6:['6','seis'],7:['7','siete'],8:['8','ocho'],9:['9','nueve'],10:['10','diez']};
+  return changed.every(i=>{
+   const previous=before.get(i)||0,next=after.get(i)||0;
+   if(!mentions(i)&&!(i===onlyCurrent&&changed.length===1&&moreOfSame))return false;
+   if(next===0)return /\b(?:quita|quitar|elimina|eliminar|retira|retirar|sin)\b/.test(phrase(customerText));
+   const requested=/^(?:agrega|anade|suma|adiciona)/.test(phrase(customerText))?next-previous:next;
+   return requested===1||requested>0&&(numberWords[requested]||[String(requested)]).some(word=>wordSet.has(word));
+  });
+ };
+ const observationTokens=value=>(phrase(value).match(/[a-z0-9]+/g)||[]).filter(x=>x.length>1);
+ const supportedObservations=(candidate,previous,customerText)=>{
+  if(typeof candidate!=='string'||!candidate.trim()||candidate.length>240)return false;
+  const proposed=observationTokens(candidate),before=observationTokens(previous),source=new Set([...before,...observationTokens(customerText)]),kept=new Set(proposed);
+  return proposed.length>0&&proposed.every(token=>source.has(token))&&before.every(token=>kept.has(token));
+ };
  const cancellation=!/[?¿]/.test(body)&&phrase(body).match(/^(?:(?:quiero|quisiera|necesito|deseo) )?(?:cancelar|cancela) (?:mi |el )?pedido(?: (?:numero |nro |#)?(\d{1,12}))?(?: por favor)?$/);
  const exactConsent=safeModelConsent(body),exactDenial=/^(?:no|no gracias|no confirmo|no quiero cancelar|dejalo asi)$/.test(phrase(body));
  const cancelEligible=o=>!!o&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&o.payment==='cash'&&!o.proof&&!o.verified&&!o.cashCollectedAt&&received(o,total(o))===0&&!liveChange(o)&&!locationChangePending(o)&&!orderChange.captureActive(o);
@@ -1128,7 +1164,7 @@ async function autonomousPOS(m,s,body,chat,alias){
    if(!Array.isArray(ids)||!ids.length||ids.length>PRODUCTS.length||ids.some(i=>!Number.isInteger(i)||!activeProduct(i))||new Set(ids).size!==ids.length)return reject('Productos de catálogo inválidos');
    const rows=ids.map(i=>'• '+PRODUCTS[i].name+': '+cop(PRODUCTS[i].price));
    const pending=draft();
-   return {ok:true,terminal:true,verifiedText:'Productos y precios vigentes:\n'+rows.join('\n')+(pending?'\n\n'+draftFlow.prompt(pending):'')};
+   return {ok:true,info:'Productos y precios vigentes:\n'+rows.join('\n'),missing:pending?draftFlow.missing(pending):[],followUp:pending?draftFlow.prompt(pending):''};
   }
   if(tool==='business_info'){
    if(Object.keys(args).some(k=>k!=='topic')||!['hours','address','delivery','payment','promotions','policies'].includes(args.topic))return reject('Tema comercial inválido');
@@ -1140,7 +1176,7 @@ async function autonomousPOS(m,s,body,chat,alias){
     promotions:promotions||'No hay promociones vigentes publicadas.',
     policies:policies||'No hay una política comercial publicada. Un encargado puede confirmarla.'
    };
-   return {ok:true,terminal:true,verifiedText:answers[args.topic]};
+   return {ok:true,info:answers[args.topic]};
   }
   if(tool==='order_eta'){
    if(Object.keys(args).some(k=>k!=='id'))return reject('Argumentos de tiempo inválidos');
@@ -1154,16 +1190,22 @@ async function autonomousPOS(m,s,body,chat,alias){
    if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos inválidos');
    const prior=draft(),pending=prior?.editField?[prior.editField]:prior?draftFlow.missing(prior):[];
    const evidence=analyzeOrder(body,PRODUCTS,{pending});
-   const v={},proposedItems=evidence.values.items??args.items;
+   const v={},fromModel=args.items!==undefined,proposedItems=fromModel?args.items:evidence.values.items;
    if(proposedItems!==undefined){
     if(!Array.isArray(proposedItems)||!proposedItems.length||proposedItems.length>PRODUCTS.length||proposedItems.some(x=>!x||!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(proposedItems.map(x=>x.i)).size!==proposedItems.length)return reject('Productos o cantidades inválidos');
-    v.items=proposedItems.map(({i,q})=>({i,q}));
+    const proposed=canonicalCart(proposedItems),supported=evidencedCart(prior?.items,evidence),locallyExact=supported&&JSON.stringify(proposed)===JSON.stringify(supported);
+    if(fromModel&&!locallyExact&&!semanticCartSupported(proposed,prior?.items,body))return reject('El carrito propuesto no coincide con productos y cantidades expresamente indicados. Pregunta cuál producto desea y cuántos.');
+    v.items=proposed;
    }
    const deliveryValue=evidence.values.delivery??args.delivery;
    if(deliveryValue!==undefined){const value=typeof deliveryValue==='string'?phrase(deliveryValue):'';const type=({pickup:'pickup',recoger:'pickup',retiro:'pickup',para_recoger:'pickup','para recoger':'pickup',delivery:'delivery',domicilio:'delivery','a domicilio':'delivery',entrega:'delivery'})[value];if(!type||profile()[type]===false)return reject('Tipo de entrega no disponible. Usa pickup (recoger) o delivery (domicilio).');v.delivery=type;}
    // Personal values are recovered only by local validators from the original
    // WhatsApp message; they are never accepted back from the cloud model.
    for(const k of ['name','address','observations'])if(evidence.values[k]!==undefined){const value=evidence.values[k];if(typeof value!=='string'||!value.trim()||value.length>240)return reject('Dato inválido: '+k);v[k]=value.trim();}
+   if(Object.hasOwn(args,'observations')){
+    if(!supportedObservations(args.observations,prior?.notes||prior?.observations||'',body))return reject('Las observaciones deben conservar lo anterior y contener solo instrucciones expresas del cliente.');
+    v.observations=args.observations.trim();
+   }
    if(evidence.values.phone!==undefined){const phone=String(evidence.values.phone).replace(/[()\s+-]/g,'').replace(/^57(?=\d{10}$)/,'');if(!/^\d{10}$/.test(phone))return reject('Teléfono inválido');v.phone=phone;}
    const paymentValue=evidence.values.payment??args.payment;
    if(paymentValue!==undefined){const type=({cash:'cash',efectivo:'cash',transfer:'transfer',transferencia:'transfer',mixed:'mixed',mixto:'mixed',mixta:'mixed'})[typeof paymentValue==='string'?phrase(paymentValue):''];if(!type)return reject('Pago inválido. Usa cash, transfer o mixed.');v.payment=type;}
@@ -1184,7 +1226,7 @@ async function autonomousPOS(m,s,body,chat,alias){
    let o=draft();
    if(o&&!cancellableDraft(o))return reject('La solicitud ya no permite edición directa');
    if(!o)o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
-   if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint,mixedCashHint}))return reject('Cambio no permitido');
+   if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint,mixedCashHint,itemMode:fromModel?null:evidence.itemMode,addItems:!fromModel&&evidence.addItems}))return reject('Cambio no permitido');
    o.stage='collect_details';o.stateRevision=(o.stateRevision||0)+1;trackDraft(o);save();
    return {ok:true,draft:safeDraft(o),missing:draftFlow.missing(o)};
   }

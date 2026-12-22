@@ -368,6 +368,22 @@ test('Commercial claims cannot be injected into model chat or verified tool outp
  }
 });
 
+test('Verified information can be phrased naturally without inventing figures or commercial claims',()=>{
+ const {figuresVerified,infoClaimsVerified}=require('./intelligence');
+ const source='Productos y precios vigentes:\n• Arroz personal: $25.000\n• Arroz mediano: $45.000';
+ assert.equal(figuresVerified('Te recomiendo el arroz personal de $25.000.',source),true);
+ assert.equal(figuresVerified('Te recomiendo el arroz personal de $20.000.',source),false);
+ assert.equal(infoClaimsVerified('Te recomiendo el arroz personal de $25.000.',source),true);
+ assert.equal(infoClaimsVerified('Además tiene descuento y hay cupos.',source),false);
+});
+
+test('A verified read survives a later model interruption',async()=>{
+ const {runAgent}=require('./autonomous-agent');let calls=0;
+ const result=await runAgent({kind:'pos',intelligence:{enabled:()=>true,autonomousTurn:async()=>++calls===1?{tool:'catalog_info',args:{}}:null},
+  tools:{catalog_info:'read',reply:'reply'},state:()=>({}),execute:async()=>({ok:true,info:'Producto verificado: Arroz personal $25.000',followUp:'¿Deseas pedirlo?'})});
+ assert.equal(result.text,'Producto verificado: Arroz personal $25.000\n\n¿Deseas pedirlo?');
+});
+
 
 test('Nested WhatsApp attachments preserve type and caption',()=>{
  const {messageContent,messageText,mediaKind}=require('./intelligence');

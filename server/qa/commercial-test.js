@@ -1642,3 +1642,26 @@ test('POS published promotions and policies persist, clear and reject invalid ed
  assert.throws(()=>b.updateProfile({revision:1,promotions:'x'.repeat(2001)}));
  v=b.updateProfile({revision:1,promotions:'',policies:''});assert.equal(v.promotions,'');assert.equal(v.policies,'');
 });
+
+test('POS autonomous notes are grounded and a vague request cannot invent a product',async t=>{
+ const f=fixture(t);let next;
+ const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy'),
+  autonomousTurn:async(k,p)=>p.results.length?{tool:'reply',args:{text:'Necesito que me indiques el producto o la instrucción exacta.'}}:{tool:'update_draft',args:next},noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ next={items:[{i:0,q:2}],observations:'sin cebolla'};
+ await f.customerMessage(pos,customer,'dos personales sin cebolla');
+ let draft=f.get(f.read().active[customer]);assert.deepEqual(draft.items,[{i:0,q:2}]);assert.equal(draft.notes,'sin cebolla');
+
+ next={items:[{i:0,q:2},{i:1,q:1}]};
+ await f.customerMessage(pos,customer,'agrégame otra cosa');
+ draft=f.get(f.read().active[customer]);assert.deepEqual(draft.items,[{i:0,q:2}]);
+ assert.match(f.messages.at(-1).text,/indiques el producto/i);
+
+ next={observations:'sin cebolla y sin picante'};
+ await f.customerMessage(pos,customer,'hazlo especial');
+ draft=f.get(f.read().active[customer]);assert.equal(draft.notes,'sin cebolla');
+
+ next={items:[{i:0,q:2},{i:1,q:1}],observations:'sin cebolla'};
+ await f.customerMessage(pos,customer,'agrégame un arroz mediano');
+ draft=f.get(f.read().active[customer]);assert.deepEqual(draft.items,[{i:0,q:2},{i:1,q:1}]);assert.equal(draft.notes,'sin cebolla');
+});
