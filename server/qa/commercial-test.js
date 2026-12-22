@@ -1666,10 +1666,12 @@ test('POS autonomous notes are grounded and a vague request cannot invent a prod
  draft=f.get(f.read().active[customer]);assert.deepEqual(draft.items,[{i:0,q:2},{i:1,q:1}]);assert.equal(draft.notes,'sin cebolla');
 });
 
-test('POS keeps the verified prompt after contact data and never routes exact courtesy to the previous tool',async t=>{
+test('POS keeps the verified prompt after contact data and lets the model answer courtesy',async t=>{
  const f=fixture(t);let calls=0;
  const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy'),
-  autonomousTurn:async(k,p)=>{calls++;return p.message.toLowerCase().includes('nombre')?{tool:'update_draft',args:{}}:{tool:'order_eta',args:{}};},noteRoute(){},noteEvent(){}};
+  autonomousTurn:async(k,p)=>{calls++;if(p.message.toLowerCase().includes('nombre'))return {tool:'update_draft',args:{}};
+   const text=/gracias/i.test(p.message)?'Con mucho gusto':/luego/i.test(p.message)?'Que tengas un excelente día':'¡Hola! ¿En qué te ayudo con tu pedido?';
+   return {tool:'reply',args:{text}};},noteRoute(){},noteEvent(){}};
  const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
  await f.customerMessage(pos,customer,'Mi nombre es Mateo y el número de teléfono es 3107996853');
  const draft=f.get(f.read().active[customer]);assert.equal(draft.recipientName,'Mateo');assert.equal(draft.recipientPhone,'3107996853');
@@ -1678,5 +1680,5 @@ test('POS keeps the verified prompt after contact data and never routes exact co
  for(const [input,answer] of [['Hola buenas tardes',/Hola/],['Gracias',/mucho gusto/i],['Hasta luego',/excelente día/i]]){
   await f.customerMessage(pos,other,input);assert.match(f.messages.at(-1).text,answer);
  }
- assert.equal(calls,before);
+ assert.equal(calls,before+3);
 });
