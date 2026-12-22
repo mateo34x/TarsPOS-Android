@@ -19,12 +19,17 @@ final class IntelligenceSettingsPage extends InstallerPage{
   JSONObject autonomous=v.optJSONObject("autonomous");
   LinearLayout engine=activity.vertical();engine.setPadding(activity.dp(16),activity.dp(16),activity.dp(16),activity.dp(16));engine.setBackground(activity.bg(activity.PANEL,20));
   LinearLayout.LayoutParams engineParams=new LinearLayout.LayoutParams(-1,-2);engineParams.topMargin=activity.dp(12);content.addView(engine,engineParams);
-  engine.addView(activity.text("Agente autónomo",17,activity.INK,true));
-  engine.addView(activity.text(autonomous==null?"Servidor anterior · estado no disponible":"synthetic_lab".equals(autonomous.optString("mode"))?"Laboratorio · sin clientes reales":"Motor autónomo no habilitado",15,activity.PALE,true));
-  engine.addView(activity.text("La atención existente no cambia. La activación del nuevo motor requiere validación de producción.",13,activity.MUTED,false));
+  String agentMode=autonomous==null?"legacy":autonomous.optString("mode","legacy");
+  boolean agentActive=autonomous!=null&&autonomous.optBoolean("active");
+  String agentState=autonomous==null?"Servidor anterior · estado no disponible":"synthetic_lab".equals(agentMode)?"Laboratorio · sin clientes reales":"business_tools".equals(agentMode)?agentActive?"Agente comercial inteligente · activo":"Agente comercial inteligente · disponible pero inactivo":"Motor inteligente no disponible";
+  String agentHelp="business_tools".equals(agentMode)?"Interpreta lenguaje natural y elige funciones reales del negocio. El motor local valida datos, agenda, precios y confirmaciones antes de ejecutar.":"synthetic_lab".equals(agentMode)?"Entorno aislado para validar decisiones sin afectar conversaciones reales.":"Actualiza el servidor para usar el agente comercial con herramientas verificadas.";
+  engine.addView(activity.text("Agente comercial",17,activity.INK,true));
+  engine.addView(activity.text(agentState,15,activity.PALE,true));
+  engine.addView(activity.text(agentHelp,13,activity.MUTED,false));
   JSONObject metrics=v.optJSONObject("metrics"),turns=metrics==null?null:metrics.optJSONObject("autonomousTurns");
-  if(turns!=null&&"synthetic_lab".equals(turns.optString("mode"))&&turns.optInt("turns")>0){
-   engine.addView(activity.text("Laboratorio: "+turns.optInt("turns")+" interacciones · "+turns.optInt("modelCalls")+" llamadas IA",13,activity.MUTED,false));
+  if(turns!=null&&("synthetic_lab".equals(turns.optString("mode"))||"business_tools".equals(turns.optString("mode")))&&turns.optInt("turns")>0){
+   String label="business_tools".equals(turns.optString("mode"))?"Atención real":"Laboratorio";
+   engine.addView(activity.text(label+": "+turns.optInt("turns")+" interacciones · "+turns.optInt("modelCalls")+" llamadas IA",13,activity.MUTED,false));
    engine.addView(activity.text("Tokens conocidos: "+turns.optLong("knownInputTokens")+" entrada / "+turns.optLong("knownOutputTokens")+" salida",13,activity.MUTED,false));
    if(!turns.isNull("p95ms"))engine.addView(activity.text("Latencia p95: "+turns.optLong("p95ms")+" ms",13,activity.MUTED,false));
   }

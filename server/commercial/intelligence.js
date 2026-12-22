@@ -25,7 +25,12 @@ function redactNaturalText(raw){
  });
  text=text.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[correo]');
  text=text.replace(/(?:\+?57[\s.-]?)?3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}\b/g,'[teléfono]');
- text=text.replace(/((?:nombre(?: del cliente)?|cliente|tel[eé]fono|celular|direcci[oó]n|raza|mascota|servicio|documento)\s*:\s*)[^\n]*/gi,'$1[dato privado]');
+ text=text.replace(/((?:nombre(?: del cliente)?|cliente|tel[eé]fono|celular|direcci[oó]n|raza|mascota|servicio|observaciones|documento)\s*:\s*)[^\n]*/gi,'$1[dato privado]');
+ text=text.replace(/\b(?:mi\s+)?(?:tel[eé]fono|celular|n[uú]mero\s+de\s+contacto)\s+(?:es|ser[ií]a)\s+[^\n,;]+/giu,'teléfono [dato privado]');
+ text=text.replace(/\b(?:mi\s+direcci[oó]n\s+es|vivo\s+en|entregar\s+en)\s+[^\n,;]+/giu,'dirección [dato privado]');
+ text=text.replace(/\b(?:pedido|orden|cita|reserva)\s*(?:(?:n[uú]mero|nro\.?)\s*)?(?:#|c[oó]digo\s*)?[A-Z0-9-]{4,}\b/giu,'solicitud [identificador privado]');
+ text=text.replace(/\bPET-[A-Z0-9-]{4,}\b/giu,'[identificador privado]');
+ text=text.replace(/(\b(?:mi|el|la)\s+(?:mascota|perr[oa]|perrit[oa]|gat[oa]|gatit[oa])\s+(?:se\s+llama|llamad[oa])\s+)[\p{L}][\p{L} .'’-]{0,79}/giu,'$1[dato privado]');
  redactCue(/\b(?:soy|me llamo|mi nombre es|a nombre de)\s+([^\s,.;!?]+(?:\s+[^\s,.;!?]+){0,2})/gi,'');
  redactCue(/\bpara\s+([^\s,.;!?]+(?:\s+[^\s,.;!?]+){0,2})/gi,'para ');
  text=text.replace(/\b(?:calle|cra\.?|carrera|kr\.?|cl\.?|avenida|av\.?|diagonal|transversal)\s+[^\n,.;!?]*/gi,'[dirección]');
@@ -246,17 +251,18 @@ function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false
  };
 }
 
-function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false}={}){
+function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false,liveAutonomous=true}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
  let busy=false,cooldown=null;
  const credentialKey=c=>crypto.createHash('sha256').update(c.account+'|'+c.token).digest('hex');
  const coolingDown=c=>!!(c&&cooldown&&cooldown.account===c.account&&now()<cooldown.until&&
   (!cooldown.credential||cooldown.credential===credentialKey(c)));
- const turnMetrics=require('./autonomous-turn-metrics').createTurnMetrics();
+ const autonomousMode=syntheticAutonomous===true?'synthetic_lab':'business_tools';
+ const turnMetrics=require('./autonomous-turn-metrics').createTurnMetrics({mode:autonomousMode});
  // Publish aggregate snapshots only; Central runs in another process.
  const turnSnapshot=kind=>path.join(root,'autonomous-turns',kind+'.json');
  const beginAutonomousTurn=kind=>{
-  if(syntheticAutonomous!==true||!['pet','pos'].includes(kind))return null;
+  if(!['pet','pos'].includes(kind)||syntheticAutonomous!==true&&liveAutonomous!==true)return null;
   const task=turnMetrics.start(kind);
   return {...task,end(outcome){task.end(outcome);try{const file=turnSnapshot(kind);fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});record(file,{...turnMetrics.summary(kind),updatedAt:now()});}catch{}}};
  };
@@ -264,11 +270,11 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   const local=turnMetrics.summary(kind);
   if(!['pet','pos'].includes(kind)||local.turns>0)return local;
   try{const v=JSON.parse(fs.readFileSync(turnSnapshot(kind),'utf8'));
-   if(v.unit!=='agent_turn'||v.mode!=='synthetic_lab'||!Number.isSafeInteger(v.turns)||v.turns<0||v.turns>500||!Number.isSafeInteger(v.updatedAt))return local;
+   if(v.unit!=='agent_turn'||!['synthetic_lab','business_tools'].includes(v.mode)||!Number.isSafeInteger(v.turns)||v.turns<0||v.turns>500||!Number.isSafeInteger(v.updatedAt))return local;
    const keys=['verified','reply','clarification','failed','uncertain','disabled'],outcomes={};
    for(const key of keys){const n=v.outcomes?.[key];if(!Number.isSafeInteger(n)||n<0||n>500)return local;outcomes[key]=n;}
    if(Object.values(outcomes).reduce((a,b)=>a+b,0)!==v.turns)return local;
-   const out={...local,turns:v.turns,outcomes,updatedAt:v.updatedAt,snapshot:true};
+   const out={...local,mode:v.mode,turns:v.turns,outcomes,updatedAt:v.updatedAt,snapshot:true};
    for(const key of ['modelCalls','callsWithoutUsage','knownInputTokens','knownOutputTokens','p50ms','p95ms']){const n=v[key];if(n!==null&&(!Number.isSafeInteger(n)||n<0))return local;out[key]=n;}
    // Do not forward arbitrary persisted fields or tool names.
    return out;
@@ -358,7 +364,8 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(/[\d@]|https?:|www\.|\b(?:cedula|c[eé]dula|direcci[oó]n|calle|carrera|manzana|barrio|transferencia|comprobante|contrase[nñ]a|tarjeta|cuenta bancaria|me llamo|mi nombre|soy|ubicaci[oó]n exacta)\b/i.test(v))return '';
   const t=v.trim().toLowerCase();return t.length>=8&&t.split(/\s+/).length>=3?t:'';
  }
- function status(kind){const c=config();return {configured:!!c,enabled:c?.enabled===true,verified:c?.verified===true,model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*ESTIMATED_NEURONS_PER_ATTEMPT,reset:'UTC 00:00',cooldown:coolingDown(c),metrics:metrics(kind),autonomous:{available:false,active:false,mode:syntheticAutonomous===true?'synthetic_lab':'legacy',reason:'production_validation_pending'}};}
+ function autonomousEnabled(kind){const c=config();return ['pet','pos'].includes(kind)&&liveAutonomous===true&&syntheticAutonomous!==true&&c?.enabled===true&&!coolingDown(c);}
+ function status(kind){const c=config(),available=['pet','pos'].includes(kind)&&liveAutonomous===true&&syntheticAutonomous!==true,active=available&&c?.enabled===true&&!coolingDown(c);return {configured:!!c,enabled:c?.enabled===true,verified:c?.verified===true,model:MODEL,used:usage(),limit:CAP,estimatedReservedNeurons:usage()*ESTIMATED_NEURONS_PER_ATTEMPT,reset:'UTC 00:00',cooldown:coolingDown(c),metrics:metrics(kind),autonomous:{available,active,mode:syntheticAutonomous===true?'synthetic_lab':available?'business_tools':'legacy',reason:active?'enabled':!available?'not_available':!c?'not_configured':c.enabled!==true?'disabled':'cooldown'}};}
  function setEnabled(enabled){
   if(typeof enabled!=='boolean')throw Error('Estado de IA inválido');
   const c=config();if(!c)throw Error('Configura primero el plan gratuito y el token en Termux');
@@ -410,12 +417,15 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
  }
  async function autonomousTurn(kind,payload,{scope='',task}={}){
   if(!AGENT_ACTIONS[kind]||!payload||typeof payload!=='object')return null;
-  if(syntheticAutonomous!==true||!/^1000000000[1-9]@lid$/.test(scope))return null;
-  const safe=JSON.stringify(payload);if(safe.length>24000)return null;
+  const synthetic=syntheticAutonomous===true&&/^1000000000[1-9]@lid$/.test(scope);
+  const live=syntheticAutonomous!==true&&liveAutonomous===true&&['pet','pos'].includes(kind)&&/^[0-9]{5,24}@(s\.whatsapp\.net|lid)$/.test(scope);
+  if(!synthetic&&!live)return null;
+  const projected=live?{...payload,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:payload;
+  const safe=JSON.stringify(projected);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true,task});
   if(!first?.invalidAutonomousPlan)return first;
   // Retry once only for an invalid response format, never HTTP/auth/quota/cooldown failures.
-  const retry=JSON.stringify({...payload,formatCorrection:'La respuesta anterior no fue un objeto JSON válido. Devuelve exclusivamente un objeto con tool y args, sin texto.'});
+  const retry=JSON.stringify({...projected,formatCorrection:'La respuesta anterior no fue un objeto JSON válido. Devuelve exclusivamente un objeto con tool y args, sin texto.'});
   if(retry.length>24000)return null;
   const next=await infer(kind,retry,{scope,agent:true,autonomous:true,task});
   return next?.invalidAutonomousPlan?null:next;
@@ -469,6 +479,6 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
   }catch(error){noteEvent(kind,error.name==='TimeoutError'?'provider_timeout':'provider_error');finish(slot,kind,null,true);cooldown={account:c.account,until:now()+60_000};return null;}finally{if(slot)noteEvent(kind,'turn',Math.round(performance.now()-started));busy=false;}
  }
- return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn};
+ return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,autonomousEnabled,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn};
 }
-module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};
+module.exports={messageContent,messageText,unverifiedCommercialClaim,createIntelligence,createTurnRouter,MODEL,CAP,projectTurn,agentProjection,redactNaturalText,validAgentPlan,agentSocket,conversationSocket,prepareText,prepareReply,mediaKind,commercialSpeech,currentConfirmation,UNAVAILABLE};

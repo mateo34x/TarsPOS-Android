@@ -1,0 +1,62 @@
+name: PET live business agent QA
+on:
+  push:
+    branches: ['feat/pet-live-business-agent']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix server --ignore-scripts
+      - run: npm test --prefix server
+      - run: TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
+      - run: node --test central/cloudflare/core-test.mjs
+      - run: node --check server/commercial/pet.js && node --check server/commercial/intelligence.js && node --check server/commercial/autonomous-agent.js && node --check central/cloudflare/core.mjs
+  android:
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-PET-live-business-agent-Android-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  ios:
+    needs: server
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - run: xcodebuild -project ios/TARS.xcodeproj -scheme TARS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/tars-ios" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars-package/Payload" out
+          cp -R "$RUNNER_TEMP/tars-ios/Build/Products/Release-iphoneos/TARS.app" "$RUNNER_TEMP/tars-package/Payload/"
+          (cd "$RUNNER_TEMP/tars-package" && zip -qry "$GITHUB_WORKSPACE/out/TARS-PET-live-business-agent-unsigned.ipa" Payload)
+          unzip -tq out/TARS-PET-live-business-agent-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TARS-PET-live-business-agent-iOS-${{ github.sha }}
+          path: out/TARS-PET-live-business-agent-unsigned.ipa
+          if-no-files-found: error

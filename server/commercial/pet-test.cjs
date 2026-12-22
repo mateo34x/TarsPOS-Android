@@ -502,12 +502,12 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   p=createPet({dir,now,intelligence:ai,agentOnly:true,sendMessage:async(_,j,text)=>sent.push(text)});
   const msg=(body,id=String(++n))=>p.handle({key:{remoteJid:jid,id},message:{conversation:body}},{},body);
   const draft=()=>JSON.parse(fs.readFileSync(file)).drafts[jid];
-  await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,1);
+  await msg('Hola');assert.match(sent.at(-1),/Hola/);assert.equal(draft(),undefined);assert.equal(contexts.length,0);
   await msg('Quiero agendar para 1 cocker hoy a las 3 de la tarde, si hay agenda?');assert.equal(draft().count,1);assert.equal(draft().stage,'returnService');assert.equal(draft().plan.hour,'15:00');assert.match(sent.at(-1),/Molly/);
   await msg('Quiero continuar la solicitud');assert.match(sent.at(-1),/servicio.*Molly/);assert.equal(draft().stage,'returnService');
   await msg('Lo de siempre','repeat');assert.match(sent.at(-1),/último servicio realizado.*Baño y corte/);assert.match(sent.at(-1),/macho o hembra/);assert.equal(draft().stage,'returnSex');assert.equal(contexts.at(-1).options.context.previousService,true);
   await msg('Hembra');assert.match(sent.at(-1),/15:00/);assert.equal(draft().stage,'confirm');assert.equal(draft().members[0].sex,'F');
-  await msg('Lo de siempre','repeat');assert.equal(contexts.length,5);
+  await msg('Lo de siempre','repeat');assert.equal(contexts.length,4);
   assert.equal(p.list('2026-12-16').appointments.length,0);
   down=true;await msg('SI');assert.match(sent.at(-1),/no está disponible/);assert.equal(draft().stage,'confirm');
   down=false;await msg('Quiero cancelar esa solicitud en curso');assert.equal(draft(),undefined);assert.match(sent.at(-1),/cerré tu solicitud/);
@@ -520,6 +520,30 @@ test('AI exclusive PET conversation resumes, understands breed count and repeats
   enabled=false;await msg('Quiero agendar');assert.equal(draft(),undefined);assert.match(sent.at(-1),/no está disponible/);
   assert.equal(JSON.parse(fs.readFileSync(file)).appointments['PET-AAAAAAAA'].status,'delivered');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('PET deterministic conversation remembers the client, limits scope and prioritizes the active appointment',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-continuity-')),jid='573001234567@s.whatsapp.net',sent=[];
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let calls=0,n=0;
+ const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'CHAT',message:'Respuesta del modelo.'};}};
+ const make=()=>createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:ai,sendMessage:async(_,j,text)=>sent.push(text)});
+ let p=make();p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ const send=(body,message={conversation:body})=>p.handle({key:{remoteJid:jid,id:String(++n)},message},{},body);
+ await send('Hola buenas noches');assert.match(sent.at(-1),/¡Hola!/);assert.equal(calls,0);
+ await send('¿Sabes cómo me llamo yo?');assert.match(sent.at(-1),/Cómo te gustaría/);assert.equal(calls,0);
+ await send('Mateo por favor');assert.match(sent.at(-1),/Mucho gusto, Mateo/);assert.equal(calls,0);
+ await send('¿Qué significa deslanado?');assert.match(sent.at(-1),/pelo muerto/i);assert.equal(calls,0);
+ await send('¿Qué significa poesía?');assert.match(sent.at(-1),/citas, servicios, precios/);assert.equal(calls,0);
+ await send('Explícame la fotosíntesis');assert.match(sent.at(-1),/citas, servicios, precios/);assert.equal(calls,0);
+ p=make();await send('Hola');assert.match(sent.at(-1),/Hola, Mateo/);assert.equal(calls,0);
+ const file=path.join(dir,'agenda.json'),db=JSON.parse(fs.readFileSync(file)),start=instant('2026-12-16','10:00');
+ db.appointments['PET-ACTIVA1']={id:'PET-ACTIVA1',jid,date:'2026-12-16',start,end:start+90*60000,status:'in_service',pet:'Toby',service:'Baño y corte',minutes:90};
+ fs.writeFileSync(file,JSON.stringify(db));p=make();
+ await send('¿Cuánto falta para que mi mascota esté lista?');assert.match(sent.at(-1),/Toby.*Baño y corte.*En servicio/);assert.equal(calls,0);
+ const before=JSON.parse(fs.readFileSync(file)).appointments;
+ await send('',{locationMessage:{degreesLatitude:4.4389,degreesLongitude:-75.2322}});
+ assert.match(sent.at(-1),/no la necesita.*no modificaré ningún registro/i);assert.deepEqual(JSON.parse(fs.readFileSync(file)).appointments,before);assert.equal(calls,0);
 });
 
 test('PET structured booking survives restart and corrections invalidate the reviewed slot',async t=>{
@@ -722,7 +746,7 @@ for(const count of [20,30,50])test('PET lab · '+count+' turns with restart and 
  const start=performance.now();
  for(let i=0;i<count;i++){if(i===10)lab.restart();await lab.send(['Hola','Continuar','¿Puedo cancelar mi cita?'][i%3]);}
  assert.deepEqual(lab.read().drafts[lab.jid],before);
- assert.equal(lab.calls(),count-Math.floor(count/3));
+ assert.equal(lab.calls(),Math.floor((count+1)/3));
  assert.equal(Object.values(lab.read().appointments).length,2);
  t.diagnostic(JSON.stringify({turns:count,wallMs:Math.round(performance.now()-start),simulatedCalls:lab.calls()}));
 });
@@ -753,7 +777,7 @@ test('PET exact live conversation preserves Lucas, golden, species, count and to
   assert.equal(draft.plan.date,'2026-12-17');assert.equal(draft.stage,'intake');
   assert.doesNotMatch(lab.sent.at(-1).text,/cuántas mascotas|1 al 6/i);
   assert.equal(Object.keys(lab.read().appointments).length,2);
-  assert.equal(lab.calls(),3);
+  assert.equal(lab.calls(),2);
  }
 });
 
@@ -859,4 +883,31 @@ test('PET published information survives restart and can be explicitly cleared',
  assert.equal(p.admin({action:'botInfo'}).policies,'Consultar condiciones');
  p.admin({action:'setBotInfo',info:{...fields,promotions:'',policies:''}});
  assert.equal(p.admin({action:'botInfo'}).promotions,'');assert.equal(p.admin({action:'botInfo'}).policies,'');
+});
+
+test('PET live business agent uses real tools while private customer and pet data stay local',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-tools-')),jid='573001234567@s.whatsapp.net',sent=[],payloads=[];let calls=0;
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pet',agentTurn:()=>assert.fail('legacy planner must not own this turn'),
+  autonomousTurn:async(kind,payload)=>{calls++;payloads.push(structuredClone(payload));
+   if(!payload.results.length)return {tool:'update_draft',args:{owner:'MODEL-OWNER',phone:'9999999999',count:1,date:'2026-12-17',hour:'15:00',members:[{index:0,pet:'MODEL-PET',breed:'MODEL-BREED',observations:'MODEL-OBS',species:'dog',sex:'M',size:'Pequeño',service:'Baño'}]}};
+   return {tool:'reply',args:{text:'Envíame una foto actual de tu mascota para continuar con la valoración.'}};
+  },noteRoute(){},noteEvent(){}};
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence,sendMessage:async(_,j,text)=>{sent.push(text);return {key:{id:'out-'+sent.length}};}});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ const body='Nombre del cliente: PRIVATEOWNER\nTeléfono: 3001234567\nNombre de la mascota: PRIVATEPET\nRaza: Shih Tzu macho pequeño perro\nServicio: Baño\nObservaciones: sin alergias\nMañana a las 3 de la tarde';
+ await p.handle({key:{remoteJid:jid,id:'live-private'},message:{conversation:body}},{},body);
+ const db=JSON.parse(fs.readFileSync(path.join(dir,'agenda.json'))),draft=db.drafts[jid];
+ assert.equal(calls,2);assert.equal(draft.owner,'PRIVATEOWNER');assert.equal(draft.phone,'573001234567');assert.equal(draft.members[0].pet,'PRIVATEPET');
+ assert.equal(draft.members[0].breed,'Shih Tzu');assert.equal(draft.members[0].observations,'sin alergias');assert.equal(draft.members[0].service.name,'Baño');assert.equal(draft.date,'2026-12-17');assert.equal(draft.hour,'15:00');
+ const outbound=JSON.stringify(payloads);assert.doesNotMatch(outbound,/PRIVATEOWNER|PRIVATEPET|3001234567|MODEL-OWNER|MODEL-PET|MODEL-BREED|MODEL-OBS|9999999999/);
+ assert.match(outbound,/Baño|hasOwner|hasPetName/);assert.match(sent.at(-1),/foto actual/i);
+});
+
+test('PET live business agent blocks unrelated assistant questions without spending AI',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-scope-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));let calls=0;const sent=[];
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>true,autonomousEnabled:()=>true,autonomousTurn:async()=>{calls++;return {tool:'reply',args:{text:'La fotosíntesis transforma energía.'}};}},sendMessage:async(_,j,text)=>sent.push(text)});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ await p.handle({key:{remoteJid:'573001234567@s.whatsapp.net',id:'scope'},message:{conversation:'Explícame la fotosíntesis'}},{},'Explícame la fotosíntesis');
+ assert.equal(calls,0);assert.match(sent.at(-1),/citas|servicios|peluquería/i);assert.doesNotMatch(sent.at(-1),/transforma energía/i);
 });

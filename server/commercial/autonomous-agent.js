@@ -1,6 +1,6 @@
 'use strict';
 // Bounded tool loop. The model owns dialogue; tools own authorization and writes.
-// Free-form tool planning stays in the synthetic lab. Live reads use trusted bindings.
+// Live business planning and the synthetic lab share the same allowlisted, validated tools.
 const MAX_STEPS=4;
 async function runAgent(options){
  const {intelligence,kind,directTool}=options;
