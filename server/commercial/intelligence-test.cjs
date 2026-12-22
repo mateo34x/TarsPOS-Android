@@ -360,6 +360,11 @@ test('Commercial claims cannot be injected into model chat or verified tool outp
    assert.match(result.text,/No tengo información comercial verificada/);
   }
   assert.equal(validAgentPlan(kind,{action:'CHAT',message:'¿En qué te puedo ayudar?'}),true);
+  for(const courtesy of ['¡Hola! 👋 ¿Qué deseas pedir hoy?','¿Quieres conocer los productos disponibles?','Gracias por escribirnos hoy.']){
+   assert.equal(validAgentPlan(kind,{action:'CHAT',message:courtesy}),true);
+   const result=await runAgent({kind,intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'reply',args:{text:courtesy}})},tools:{reply:'read'},state:()=>({}),execute:()=>assert.fail('unexpected tool')});
+   assert.equal(result.text,courtesy);
+  }
  }
 });
 
