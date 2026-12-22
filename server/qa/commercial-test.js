@@ -1395,6 +1395,26 @@ test('POS live business agent cannot become a general-purpose assistant',async t
  assert.equal(calls,1);assert.match(payload.tools.reply,/exclusively within this business/i);assert.match(f.messages.at(-1).text,/productos|pedidos|negocio/i);assert.doesNotMatch(f.messages.at(-1).text,/proceso natural/i);
 });
 
+test('POS live agent preserves greetings, a new-order request and thanks after a completed order',async t=>{
+ const key=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const f=fixture(t),answers=new Map([
+  ['hola buenos dias','¡Hola! 👋 ¿Qué deseas pedir hoy?'],
+  ['hola buenos dias quiero hacer otro pedido','Claro. ¿Qué productos disponibles deseas pedir?'],
+  ['hola','¡Hola! 👋 ¿En qué te ayudo con tu pedido?'],
+  ['gracias','¡Con mucho gusto! Gracias por escribirnos hoy.']
+ ]);
+ const intelligence={enabled:()=>true,autonomousEnabled:()=>true,
+  agentTurn:()=>assert.fail('legacy planner must not own live turns'),
+  autonomousTurn:async(k,p)=>({tool:'reply',args:{text:answers.get(key(p.message))||'¿En qué te ayudo?'}}),
+  noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ for(const input of ['Hola buenos días','Hola buenos días quiero hacer otro pedido','Hola','Gracias']){
+  await f.customerMessage(pos,customer,input);
+  assert.equal(f.messages.at(-1).text,answers.get(key(input)));
+  assert.doesNotMatch(f.messages.at(-1).text,/información comercial verificada|encargado continuará/i);
+ }
+});
+
 test('POS draft confirmations never fall back to the conversational model',async t=>{
  const f=fixture(t);let calls=0;
  const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
