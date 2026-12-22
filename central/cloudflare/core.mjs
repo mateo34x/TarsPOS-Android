@@ -5,10 +5,10 @@ const equal=(a,b)=>hex64(a)&&hex64(b)&&[...a].reduce((n,c,i)=>n|(c.charCodeAt(0)
 const choice=(v,allowed)=>allowed.includes(v)?v:'unknown';
 // Only bounded aggregate counters are accepted from agents.
 export function intelligenceSummary(x){
- const v=x?.metrics?.autonomousTurns;if(!v||v.mode!=='synthetic_lab'||v.unit!=='agent_turn')return undefined;
+ const v=x?.metrics?.autonomousTurns;if(!v||!['synthetic_lab','business_tools'].includes(v.mode)||v.unit!=='agent_turn')return undefined;
  const n=(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<=max?x:null;
  const turns=n(v.turns,500);if(turns===null)return undefined;
- const out={turns,mode:'synthetic_lab'};
+ const out={turns,mode:v.mode};
  for(const key of ['modelCalls','callsWithoutUsage','knownInputTokens','knownOutputTokens','p50ms','p95ms'])out[key]=n(v[key],10000000000);
  out.updatedAt=n(v.updatedAt,8640000000000000);
  return out;

@@ -56,6 +56,22 @@ test('autonomous format error retries only once, HTTP limit never retries',async
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
+test('live autonomous planning accepts a real POS scope and redacts private conversation text',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-live-agent-'));let request;
+ try{
+  const root=path.join(home,'.tars-intelligence');fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify({enabled:true,verified:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  const ai=createIntelligence({home,fetcher:async(url,options)=>{request=JSON.parse(options.body);return {ok:true,json:async()=>({choices:[{message:{content:'{"tool":"reply","args":{"text":"¿Qué más necesitas para tu pedido?"}}'}}]})};}});
+  const result=await ai.autonomousTurn('pos',{message:'Nombre: PRIVATECANARY\nTeléfono: 3001234567\nDirección: Mz A 19 PRIVATEADDRESS',history:[{role:'user',text:'Mi teléfono es 3001234567 PRIVATEHISTORY'},{role:'assistant',text:'El pedido #12345678 está en preparación.'}],state:{catalog:[{i:0,name:'Arroz personal',price:25000}]},tools:{reply:'Respuesta comercial'},results:[]},{scope:'573001234567@s.whatsapp.net'});
+  assert.equal(result.tool,'reply');assert.equal(ai.autonomousEnabled('pos'),true);
+  const outbound=JSON.stringify(request);
+  assert.doesNotMatch(outbound,/PRIVATECANARY|PRIVATEADDRESS|PRIVATEHISTORY|3001234567|12345678|Mz A 19/);
+  assert.match(outbound,/\\"role\\":\\"assistant\\"/);
+  assert.match(outbound,/Arroz personal|Respuesta comercial/);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+
 
 test('exact trusted intent executes the same guarded tool without AI requests',async()=>{
  let calls=0,writes=0;
@@ -137,7 +153,19 @@ test('metrics failures cannot block tool execution',async()=>{
  const r=await runAgent({intelligence:{beginAutonomousTurn:()=>({tool(){throw Error('metrics');},end(){throw Error('metrics');}})},kind:'pos',directTool:'check',tools:{check:'Check'},execute:async()=>({ok:true,terminal:true,verifiedText:'Listo'})});assert.equal(r.text,'Listo');
 });
 
-test('production status never advertises experimental agent as active',()=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-mode-'));try{const ai=createIntelligence({home});assert.deepEqual(ai.status('pos').autonomous,{available:false,active:false,mode:'legacy',reason:'production_validation_pending'});assert.equal(createIntelligence({home,syntheticAutonomous:true}).status('pos').autonomous.active,false);}finally{fs.rmSync(home,{recursive:true,force:true});}});
+test('production exposes the bounded business tool agent only when intelligence is configured and enabled',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-mode-'));
+ try{
+  const ai=createIntelligence({home});
+  assert.deepEqual(ai.status('pos').autonomous,{available:true,active:false,mode:'business_tools',reason:'not_configured'});
+  const root=path.join(home,'.tars-intelligence');fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify({enabled:true,verified:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  assert.deepEqual(ai.status('pos').autonomous,{available:true,active:true,mode:'business_tools',reason:'enabled'});
+  assert.equal(ai.autonomousEnabled('pos'),true);assert.equal(ai.autonomousEnabled('pet'),false);
+  assert.equal(createIntelligence({home,syntheticAutonomous:true}).status('pos').autonomous.active,false);
+ }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
 
 test('provider interruption preserves verified outcome without repeating execution',async()=>{const {runAgent}=require('../commercial/autonomous-agent');for(const throws of [true,false]){let calls=0,writes=0,outcome;const intelligence={enabled:()=>true,beginAutonomousTurn:()=>({end:v=>outcome=v}),autonomousTurn:async()=>{if(++calls===1)return {tool:'save',args:{}};if(throws)throw Error('offline');return null;}};const r=await runAgent({intelligence,kind:'pos',scope:'synthetic',message:'fixture',history:[],state:()=>({}),tools:{save:{}},execute:async()=>{writes++;return {ok:true,verifiedText:'Datos guardados'};}});assert.equal(r.text,'Datos guardados');assert.equal(writes,1);assert.equal(outcome,'verified');}});
 test('non-text terminal receipt cannot be reported as verified',async()=>{const {runAgent}=require('../commercial/autonomous-agent');const r=await runAgent({intelligence:{enabled:()=>true},kind:'pos',tools:{save:{}},directTool:'save',execute:async()=>({ok:true,terminal:true,verifiedText:{invalid:true}})});assert.equal(typeof r.text,'string');assert.match(r.text,/No pude/);});

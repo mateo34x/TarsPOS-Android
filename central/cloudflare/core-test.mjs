@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initial,transition} from './core.mjs';
+import {initial,intelligenceSummary,transition} from './core.mjs';
 test('free backend activation, tenant isolation, throttling and consent',()=>{
  const db=initial(),adminHash='a'.repeat(64),one='b'.repeat(64),two='c'.repeat(64),a='d'.repeat(64),b='e'.repeat(64);
  let now=1700000000000;
@@ -113,5 +113,7 @@ test('autonomous diagnostics are bounded, tenant scoped and omit private fields'
  assert.equal(req('/v1/agent/poll',agent,{intelligence:{metrics:{autonomousTurns:v}}}).status,200);
  const stored=db.businesses[0].health.autonomousTurns;
  assert.equal(stored.turns,2);assert.equal(stored.knownInputTokens,12);assert.equal(stored.p95ms,null);assert.ok(!JSON.stringify(db).includes('PRIVATE-CANARY'));
+ assert.equal(intelligenceSummary({metrics:{autonomousTurns:{...v,mode:'business_tools'}}}).mode,'business_tools');
+ assert.equal(intelligenceSummary({metrics:{autonomousTurns:{...v,mode:'unbounded'}}}),undefined);
  assert.equal(req('/v1/businesses',agent,{}, {method:'GET'}).status,401);
 });

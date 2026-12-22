@@ -22,13 +22,16 @@ struct IntelligenceSettingsView:View{
                 if data.flag("configured"){Button(data.flag("enabled") ? "Desactivar IA":"Activar IA"){Task{await set(!data.flag("enabled"))}}.buttonStyle(.borderedProminent).disabled(busy || pos.mode=="test")}
             }}
             Panel{VStack(alignment:.leading,spacing:10){
-                Label("Agente autónomo",systemImage:"shield.checkered").font(.headline)
+                Label("Agente comercial",systemImage:"shield.checkered").font(.headline)
                 let a=data.obj("autonomous")
-                Text(data["autonomous"] == nil ? "Servidor anterior · estado no disponible":(a["mode"] as? String) == "synthetic_lab" ? "Laboratorio · sin clientes reales":"Motor autónomo no habilitado").font(.subheadline.bold())
-                Text("La atención existente no cambia. La activación del nuevo motor requiere validación de producción.").font(.caption).foregroundStyle(TarsTheme.muted)
+                let agentMode=(a["mode"] as? String) ?? "legacy"
+                let agentActive=(a["active"] as? Bool) == true
+                Text(data["autonomous"] == nil ? "Servidor anterior · estado no disponible":agentMode == "synthetic_lab" ? "Laboratorio · sin clientes reales":agentMode == "business_tools" ? agentActive ? "Agente comercial inteligente · activo":"Agente comercial inteligente · disponible pero inactivo":"Motor inteligente no disponible").font(.subheadline.bold())
+                Text(agentMode == "business_tools" ? "Interpreta lenguaje natural y elige funciones reales del negocio. El motor local valida datos, precios, pedidos y confirmaciones antes de ejecutar.":agentMode == "synthetic_lab" ? "Entorno aislado para validar decisiones sin afectar conversaciones reales.":"Actualiza el servidor para usar el agente comercial con herramientas verificadas.").font(.caption).foregroundStyle(TarsTheme.muted)
                 let t=data.obj("metrics").obj("autonomousTurns")
-                if (t["mode"] as? String) == "synthetic_lab" && t.num("turns")>0 {
-                    Text("Laboratorio: \(t.num("turns")) interacciones · \(t.num("modelCalls")) llamadas IA").font(.caption)
+                let turnMode=(t["mode"] as? String) ?? ""
+                if (turnMode == "synthetic_lab" || turnMode == "business_tools") && t.num("turns")>0 {
+                    Text("\(turnMode == "business_tools" ? "Atención real":"Laboratorio"): \(t.num("turns")) interacciones · \(t.num("modelCalls")) llamadas IA").font(.caption)
                     Text("Tokens conocidos: \(t.num("knownInputTokens")) entrada / \(t.num("knownOutputTokens")) salida").font(.caption)
                     if t["p95ms"] is NSNumber {Text("Latencia p95: \(t.num("p95ms")) ms").font(.caption)}
                 }

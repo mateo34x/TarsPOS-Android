@@ -1337,6 +1337,33 @@ test('POS turns an affirmative follow-up into a verified status read, not a conf
  assert.equal(calls,before);assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);assert.doesNotMatch(f.messages.at(-1).text,/No hay una propuesta pendiente/i);
 });
 
+test('POS live business agent chooses real tools while private values stay local',async t=>{
+ const f=fixture(t),payloads=[];let calls=0;
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pos',agentTurn:()=>assert.fail('legacy planner must not own this turn'),
+  autonomousTurn:async(k,payload)=>{calls++;payloads.push(structuredClone(payload));
+   if(!payload.results.length)return {tool:'update_draft',args:{items:[{i:0,q:1}],delivery:'delivery',name:'MODEL-NAME',phone:'9999999999',address:'MODEL-ADDRESS',payment:'cash'}};
+   return {tool:'quote_delivery',args:{}};
+  },noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Pedido: una personal\nEntrega: domicilio\nNombre: PRIVATECANARY\nTeléfono: 3001234567\nDirección: Mz A Cs 19 PRIVATEADDRESS\nPago: efectivo');
+ const id=f.read().active[customer],draft=f.get(id);
+ assert.equal(calls,2);assert.equal(draft.recipientName,'PRIVATECANARY');assert.equal(draft.recipientPhone,'3001234567');
+ assert.equal(draft.address,'Mz A Cs 19 PRIVATEADDRESS');assert.equal(draft.stage,'location');assert.deepEqual(draft.items,[{i:0,q:1}]);
+ assert.match(f.messages.at(-1).text,/ubicación fija/i);
+ const cloudPayload=JSON.stringify(payloads);
+ assert.doesNotMatch(cloudPayload,/PRIVATECANARY|PRIVATEADDRESS|3001234567|MODEL-NAME|MODEL-ADDRESS|9999999999/);
+ assert.match(cloudPayload,/update_draft|quote_delivery|Arroz/i);
+});
+
+test('POS live business agent cannot become a general-purpose assistant',async t=>{
+ const f=fixture(t);let calls=0;
+ const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy planner must not run'),autonomousTurn:async()=>{calls++;return {tool:'reply',args:{text:'La fotosíntesis es un proceso natural.'}};},noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.customerMessage(pos,customer,'Explícame la fotosíntesis');
+ assert.equal(calls,0);assert.match(f.messages.at(-1).text,/menú|productos|pedidos|negocio/i);assert.doesNotMatch(f.messages.at(-1).text,/proceso natural/i);
+});
+
 test('POS draft confirmations never fall back to the conversational model',async t=>{
  const f=fixture(t);let calls=0;
  const ai={enabled:()=>true,agentTurn:async()=>{calls++;return {action:'DATA',message:'{{RESULT}}'};}};
