@@ -1356,12 +1356,43 @@ test('POS live business agent chooses real tools while private values stay local
  assert.match(cloudPayload,/update_draft|quote_delivery|Arroz/i);
 });
 
+test('POS live AI owns natural price, confirmation, ETA, modification and mixed-payment language',async t=>{
+ const f=fixture(t),seen=[];
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pos',agentTurn:()=>assert.fail('legacy planner must never own a live turn'),
+  autonomousTurn:async(k,payload)=>{
+   seen.push(structuredClone(payload));const m=payload.message.toLowerCase(),done=payload.results.length>0;
+   if(m.includes('perfecto')&&m.includes('cuánto vale'))return done?{tool:'catalog_info',args:{ids:[0]}}:{tool:'update_draft',args:{items:[{i:0,q:1}],delivery:'delivery'}};
+   if(m.includes('una parte en nequi'))return done?{tool:'reply',args:{text:'Guardé el pago mixto. Continuemos con lo que falta.'}}:{tool:'update_draft',args:{payment:'mixed'}};
+   if(m.includes('pedido: una personal'))return done?{tool:'review_order',args:{}}:{tool:'update_draft',args:{items:[{i:0,q:1}],delivery:'pickup',payment:'cash'}};
+   if(m.includes('correctos los datos')||m.includes('confirmo el pedido'))return {tool:'confirm',args:{}};
+   if(m.includes('se demora'))return {tool:'order_eta',args:{}};
+   if(m.includes('cambiar mi pedido'))return {tool:'handoff',args:{}};
+   return {tool:'reply',args:{text:'¿En qué te ayudo con tu pedido?'}};
+  },noteRoute(){},noteEvent(){}};
+ const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+
+ await f.customerMessage(pos,customer,'Perfecto, me gustaría por favor un arroz personal a domicilio ¿cuánto vale?');
+ assert.match(f.messages.at(-1).text,/Arroz .*personal: \$22[.]000/i);assert.match(f.messages.at(-1).text,/Dirección/);
+ await f.customerMessage(pos,customer,'Mz 12 cs 15\n3107996853\nUna parte en Nequi y el resto en efectivo cuando llegue el domicilio\nMateo');
+ let draft=f.get(f.read().active[customer]);assert.equal(draft.payment,'mixed');assert.equal(draft.recipientName,'Mateo');assert.equal(draft.recipientPhone,'3107996853');
+
+ const second='10000000002@lid';
+ await f.customerMessage(pos,second,'Pedido: una personal\nEntrega: recoger\nNombre: Mateo\nTeléfono: 3000000001\nPago: efectivo');
+ draft=f.get(f.read().active[second]);assert.equal(draft.stage,'accept_total');
+ await f.customerMessage(pos,second,'Sí están correctos los datos');
+ const order=Object.values(f.read().orders).find(o=>o.chat===second&&o.stage==='confirmed');assert.ok(order);
+ await f.customerMessage(pos,second,'¿Se demora mucho?');assert.match(f.messages.at(-1).text,/Pedido #\d+ · En preparación/);assert.match(f.messages.at(-1).text,/tiempo exacto/i);
+ await f.customerMessage(pos,second,'La verdad quiero cambiar mi pedido');
+ const inbox=pos.inboxList(false).find(x=>x.activeOrder?.id===order.id);assert.equal(inbox.assigned,'customer');
+ assert.ok(seen.every(p=>p.tools&&p.message));
+});
+
 test('POS live business agent cannot become a general-purpose assistant',async t=>{
- const f=fixture(t);let calls=0;
- const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy planner must not run'),autonomousTurn:async()=>{calls++;return {tool:'reply',args:{text:'La fotosíntesis es un proceso natural.'}};},noteRoute(){},noteEvent(){}};
+ const f=fixture(t);let calls=0,payload;
+ const intelligence={enabled:()=>true,autonomousEnabled:()=>true,agentTurn:()=>assert.fail('legacy planner must not run'),autonomousTurn:async(k,p)=>{calls++;payload=p;return {tool:'reply',args:{text:'Solo puedo ayudarte con productos, pedidos, pagos y entregas de este negocio.'}};},noteRoute(){},noteEvent(){}};
  const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
  await f.customerMessage(pos,customer,'Explícame la fotosíntesis');
- assert.equal(calls,0);assert.match(f.messages.at(-1).text,/menú|productos|pedidos|negocio/i);assert.doesNotMatch(f.messages.at(-1).text,/proceso natural/i);
+ assert.equal(calls,1);assert.match(payload.tools.reply,/exclusively within this business/i);assert.match(f.messages.at(-1).text,/productos|pedidos|negocio/i);assert.doesNotMatch(f.messages.at(-1).text,/proceso natural/i);
 });
 
 test('POS draft confirmations never fall back to the conversational model',async t=>{

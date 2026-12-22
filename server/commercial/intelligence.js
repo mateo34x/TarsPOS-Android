@@ -469,7 +469,9 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   if(!synthetic&&!live)return null;
   // Defense in depth: live callers may supply only redacted conversational
   // text. Catalog and workflow state remain structured business data.
-  const projected=live?{...payload,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:payload;
+  const policy={dialogueOwner:'model',fixedVocabulary:false,businessOnly:true,interpretFollowUps:true,verifiedFactsOnly:true,
+   guidance:'Comprende libremente el significado y el contexto. No exijas frases ni números predefinidos. Usa catalog_info para productos o precios, order_eta para tiempos, order_status para estado o pago y business_info para datos publicados. Si el cliente aporta datos usa update_draft antes de responder. Interpreta confirmaciones naturales y usa confirm solo frente a una revisión vigente. Un pago parcialmente por transferencia y el resto en efectivo es mixed aunque aún no tenga monto. Para modificar un pedido registrado usa handoff. No respondas asuntos ajenos al negocio.'};
+  const projected=live?{...payload,policy,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:{...payload,policy};
   const safe=JSON.stringify(projected);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true,task});
   if(!first?.invalidAutonomousPlan)return first;

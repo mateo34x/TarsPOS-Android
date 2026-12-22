@@ -1,7 +1,7 @@
 name: POS live business agent QA
 on:
   push:
-    branches: ['feat/pos-live-business-agent']
+    branches: ['feat/pos-live-business-agent', 'fix/pos-ai-dialogue-owner']
   workflow_dispatch:
 permissions:
   contents: read
