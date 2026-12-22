@@ -129,7 +129,13 @@ function currentConfirmation(message,offeredAt,offerId){
 // Commercial claims must come from trusted tool output, never model prose.
 function unverifiedCommercialClaim(raw){
  const n=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- return /\b(?:promocion(?:es)?|ofertas?|descuentos?|rebajas?|gratis|gratuit[oa]s?|regal[oa]s?|bonos?|cupon(?:es)?|precios?|costos?|tarifas?|pesos|cuesta[n]?|vale[n]?|economicos?|disponib\w*|cupos?|existencias?|stock|agotad[oa]s?|horarios?|abiert[oa]s?|cerrad[oa]s?|hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|mediodia|medianoche)\b/.test(n);
+ // Block factual commercial claims, not ordinary conversational wording.
+ // Words such as "hoy" or "disponibles" are safe inside questions like
+ // "¿Qué deseas pedir hoy?" and "¿Quieres conocer los productos disponibles?".
+ // The old broad vocabulary check rejected those replies and broke greetings.
+ const factual=/\b(?:promocion(?:es)?|ofertas?|descuentos?|rebajas?|gratis|gratuit[oa]s?|regal[oa]s?|bonos?|cupon(?:es)?|precios?|costos?|tarifas?|pesos|cuesta[n]?|vale[n]?|economicos?|existencias?|stock|agotad[oa]s?|horarios?|abiert[oa]s?|cerrad[oa]s?|mediodia|medianoche)\b/.test(n);
+ const availability=/\b(?:hay|tenemos|contamos con|quedan|esta|estan|tenemos)\s+(?:\w+\s+){0,3}(?:disponib\w*|cupos?)\b|\b(?:disponibilidad|cupos?)\s+(?:para|el|la|los|las|hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(n);
+ return factual||availability;
 }
 function validAgentPlan(kind,v){
  if(!v||typeof v!=='object'||Object.keys(v).length!==2||!AGENT_ACTIONS[kind]?.includes(v.action)||typeof v.message!=='string')return false;
