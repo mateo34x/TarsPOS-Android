@@ -904,10 +904,28 @@ test('PET live business agent uses real tools while private customer and pet dat
  assert.match(outbound,/Baño|hasOwner|hasPetName/);assert.match(sent.at(-1),/foto actual/i);
 });
 
-test('PET live business agent blocks unrelated assistant questions without spending AI',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-scope-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));let calls=0;const sent=[];
- const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>true,autonomousEnabled:()=>true,autonomousTurn:async()=>{calls++;return {tool:'reply',args:{text:'La fotosíntesis transforma energía.'}};}},sendMessage:async(_,j,text)=>sent.push(text)});
+test('PET live business agent lets AI understand scope without a phrase vocabulary',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-scope-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));let calls=0,payload;const sent=[];
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence:{enabled:()=>true,autonomousEnabled:()=>true,autonomousTurn:async(k,p)=>{calls++;payload=p;return {tool:'reply',args:{text:'Solo puedo ayudarte con citas, servicios y productos de esta peluquería.'}};}},sendMessage:async(_,j,text)=>sent.push(text)});
  p.admin({action:'settings',settings:{...defaults,enabled:true}});
  await p.handle({key:{remoteJid:'573001234567@s.whatsapp.net',id:'scope'},message:{conversation:'Explícame la fotosíntesis'}},{},'Explícame la fotosíntesis');
- assert.equal(calls,0);assert.match(sent.at(-1),/citas|servicios|peluquería/i);assert.doesNotMatch(sent.at(-1),/transforma energía/i);
+ assert.equal(calls,1);assert.match(payload.tools.reply,/exclusively within this pet business/i);assert.match(sent.at(-1),/citas|servicios|peluquería/i);assert.doesNotMatch(sent.at(-1),/transforma energía/i);
+});
+
+test('PET live AI chooses verified tools for unconstrained natural wording',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-natural-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const sent=[],seen=[];
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pet',agentTurn:()=>assert.fail('legacy planner must not run'),autonomousTurn:async(k,payload)=>{
+  seen.push(structuredClone(payload));const text=payload.message.toLowerCase();
+  if(text.includes('más o menos'))return {tool:'service_price',args:{}};
+  if(text.includes('mis turnos'))return {tool:'appointment_status',args:{}};
+  if(text.includes('buenas noches'))return {tool:'reply',args:{text:'¡Buenas noches! 🐾 ¿Quieres agendar o consultar un servicio?'}};
+  return {tool:'reply',args:{text:'Cuéntame qué necesitas para tu mascota.'}};
+ },noteRoute(){},noteEvent(){}};
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence,sendMessage:async(_,j,text)=>{sent.push(text);return {key:{id:'pet-natural-'+sent.length}};}});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});
+ const ask=async(id,text)=>p.handle({key:{remoteJid:'573001234567@s.whatsapp.net',id},message:{conversation:text}},{},text);
+ await ask('natural-greeting','Hola, muy buenas noches por acá');assert.match(sent.at(-1),/Buenas noches/i);
+ await ask('natural-price','Para un baño de mi peludito, ¿en cuánto queda más o menos?');assert.match(sent.at(-1),/precio depende|valoración/i);
+ await ask('natural-status','Recuérdame por favor cómo van mis turnos pendientes');assert.match(sent.at(-1),/No tienes citas|cita/i);
+ assert.equal(seen.length,3);assert.ok(seen.every(x=>x.tools.service_price&&x.tools.appointment_status&&x.tools.reply));
 });

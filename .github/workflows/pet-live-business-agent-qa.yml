@@ -1,7 +1,7 @@
 name: PET live business agent QA
 on:
   push:
-    branches: ['feat/pet-live-business-agent']
+    branches: ['feat/pet-live-business-agent', 'fix/pet-ai-dialogue-owner']
   workflow_dispatch:
 permissions:
   contents: read

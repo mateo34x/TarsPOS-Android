@@ -420,7 +420,9 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   const synthetic=syntheticAutonomous===true&&/^1000000000[1-9]@lid$/.test(scope);
   const live=syntheticAutonomous!==true&&liveAutonomous===true&&['pet','pos'].includes(kind)&&/^[0-9]{5,24}@(s\.whatsapp\.net|lid)$/.test(scope);
   if(!synthetic&&!live)return null;
-  const projected=live?{...payload,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:payload;
+  const policy={dialogueOwner:'model',fixedVocabulary:false,businessOnly:true,interpretFollowUps:true,verifiedFactsOnly:true,
+   guidance:kind==='pet'?'Comprende libremente el significado y el contexto de la peluquería. No exijas frases ni números predefinidos. Usa las herramientas para servicios, precios, productos, disponibilidad, citas y datos publicados. Si el cliente aporta datos usa update_draft antes de responder. Interpreta confirmaciones naturales y usa confirm solo frente a una propuesta vigente. Para cancelar o reagendar usa primero su herramienta de revisión. No respondas asuntos ajenos al negocio.':'Comprende libremente el significado y el contexto del comercio. No exijas frases ni números predefinidos. Usa herramientas verificadas y no respondas asuntos ajenos al negocio.'};
+  const projected=live?{...payload,policy,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:{...payload,policy};
   const safe=JSON.stringify(projected);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true,task});
   if(!first?.invalidAutonomousPlan)return first;
