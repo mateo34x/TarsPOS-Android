@@ -16,7 +16,7 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix server --ignore-scripts
       - run: npm test --prefix server
-      - run: TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
+      - run: TARS_TEST_MODE=1 node --test server/commercial/pet-test.cjs server/commercial/pet-hardening-test.cjs server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs
       - run: node --test central/cloudflare/core-test.mjs
       - run: node --check server/commercial/pet.js && node --check server/commercial/intelligence.js && node --check server/commercial/autonomous-agent.js && node --check central/cloudflare/core.mjs
   android:

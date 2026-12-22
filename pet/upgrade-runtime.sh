@@ -45,7 +45,7 @@ if [[ -e "$driver" ]];then
  clang -std=gnu11 -O2 -Wall -Wextra -Werror '-DTARS_PRINTER_DIR="TarsPet"' "$repo/server/installer/printer_dynamic.c" -o "$stage/driver.new" $(pkg-config --cflags --libs libusb-1.0)
  chmod 700 "$stage/driver.new"
 fi
-for file in access.js app-api.js auth-store.js autonomous-agent.js autonomous-turn-metrics.js business-settings.js catalog.js commercial.js draft-flow.js draft-store.js emergency-alert.js inbound-ledger.js intelligence.js order-change.js order-interpreter.js pet-booking.js pet-intake.js pet-management.js pet.js read-model.js reconnect-policy.js recovery-store.js session-guard.js smart-orders.js sqlite-preflight.js usb-printer.js whatsapp-menu.js;do
+for file in access.js app-api.js auth-store.js autonomous-agent.js autonomous-turn-metrics.js business-settings.js catalog.js commercial.js draft-flow.js draft-store.js emergency-alert.js inbound-ledger.js intelligence.js order-change.js order-interpreter.js pet-booking.js pet-intake.js pet-management.js pet.js read-model.js reconnect-policy.js recovery-store.js session-guard.js smart-orders.js sqlite-preflight.js tool-schemas.js usb-printer.js whatsapp-menu.js;do
  cp "$repo/server/commercial/$file" "$stage/new/"
 done
 cp "$repo/server/installer/"{runtime.cjs,control.cjs,config.cjs} "$stage/new/"

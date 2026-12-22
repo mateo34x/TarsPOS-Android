@@ -28,8 +28,9 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   observe(receipt?'verified':'failed');
   return {text:receipt||'No pude completar la operación. Revisa los datos o vuelve a solicitarla.',results};
  }
- let verified=null,unresolved=false;
- const interrupted=()=>{observe(verified&&!unresolved?'verified':'failed');return {text:verified&&!unresolved?verified:'No pude completar la consulta en este momento. Intenta nuevamente.',results};};
+ let verified=null,unresolved=false,info=[],followUp='';
+ const fallbackInfo=()=>info.length?[...info,followUp].filter(Boolean).join('\n\n'):'';
+ const interrupted=()=>{const fallback=verified&&!unresolved?verified:fallbackInfo();observe(fallback?'verified':'failed');return {text:fallback||'No pude completar la consulta en este momento. Intenta nuevamente.',results};};
  const attempted=new Set();
  const keyOf=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(keyOf).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+keyOf(v[k])).join(',')+'}'):JSON.stringify(v);
  for(let i=0;i<MAX_STEPS;i++){
@@ -39,10 +40,13 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(!plan)return interrupted();
   if(plan.tool==='reply'){
    if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
-   if(unresolved){observe('clarification');return {text:'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?',results};}
    const candidate=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
-   const text=require('./intelligence').unverifiedCommercialClaim(candidate)?'No tengo información comercial verificada para esa consulta. Puedes consultar al encargado.':candidate;
-   observe(verified?'verified':text?'reply':'clarification');return {text:verified||text||'¿En qué te puedo ayudar?',results};
+   const ai=require('./intelligence'),source=info.join('\n');
+   // The model may phrase verified information or explain a rejected write,
+   // but it may never announce that an operation succeeded on its own.
+   const safe=candidate&&!(unresolved&&ai.claimsSuccess(candidate))&&(source?ai.figuresVerified(candidate,source)&&ai.infoClaimsVerified(candidate,source):!ai.unverifiedCommercialClaim(candidate));
+   const text=safe?candidate:fallbackInfo()||(unresolved?'No pude guardar esos datos todavía. ¿Puedes aclararlos para continuar?':candidate?'No tengo información comercial verificada para esa consulta. Puedes consultar al encargado.':'¿En qué te puedo ayudar?');
+   observe(verified?'verified':safe?'reply':'clarification');return {text:verified||text,results};
   }
   if(!Object.hasOwn(tools,plan.tool)){
    unresolved=true;verified=null;note('noteEvent','tool_rejected');results.push({tool:plan.tool,error:'Herramienta no autorizada'});continue;
@@ -58,10 +62,12 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(result.ok===false)unresolved=!Array.isArray(result.missing);
   else unresolved=false;
   results.push({...result,tool:plan.tool});
+  if(result.ok===true&&typeof result.info==='string')info.push(result.info);
+  if(typeof result.followUp==='string')followUp=result.followUp;
   // Do not allow another write or a fabricated success after a terminal operation.
   if(result.terminal){observe(result.ok===true&&verified?'verified':'failed');return {text:result.ok===true?(verified||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(typeof result.error==='string'&&result.error.length<=240?result.error:'')),results};}
  }
- observe(verified?'verified':'clarification');return {text:verified||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
+ observe(verified?'verified':'clarification');return {text:verified||fallbackInfo()||'Necesito aclarar algunos datos para continuar. ¿Me ayudas?',results};
 }
 // The model receives neither the incoming message nor the result on this path.
 async function verifiedRead(intelligence,kind,read,planned=false,tool=kind==='pet'?'appointment_status':'order_status'){

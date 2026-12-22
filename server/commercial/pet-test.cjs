@@ -350,7 +350,7 @@ test('PET 0.0.17: price range by breed, FAQs, voice notes and personalized atten
   await msg('¿Qué productos utilizan?');assert.match(sent.at(-1).t,/Champú para mascotas/);
   await msg('¿Puedo comprar un champú?');assert.match(sent.at(-1).t,/20\.000/);
   await msg('Tengo una consulta especial');assert.match(sent.at(-1).t,/atención personalizada/);assert.equal(a({action:'inbox'}).conversations[0].needsAttention,true);
-  let count=sent.length;await msg('hola');assert.equal(sent.length,count);
+  let count=sent.length;await msg('hola');assert.equal(sent.length,count+1);assert.match(sent.at(-1).t,/Un encargado te responderá/);await msg('hola otra vez');assert.equal(sent.length,count+1);
   a({action:'inboxMode',id:jid,manual:false});await msg('',{audioMessage:{}});assert.match(sent.at(-1).t,/encargado/);
   assert.match(a({action:'inboxThread',id:jid}).attentionReason,/Nota de voz/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
@@ -916,6 +916,7 @@ test('PET live AI chooses verified tools for unconstrained natural wording',asyn
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-natural-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const sent=[],seen=[];
  const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pet',agentTurn:()=>assert.fail('legacy planner must not run'),autonomousTurn:async(k,payload)=>{
   seen.push(structuredClone(payload));const text=payload.message.toLowerCase();
+  if(payload.results.at(-1)?.tool==='service_price')return {tool:'reply',args:{text:'El valor depende del tamaño, el estado del pelo y la valoración de la mascota.'}};
   if(text.includes('más o menos'))return {tool:'service_price',args:{}};
   if(text.includes('mis turnos'))return {tool:'appointment_status',args:{}};
   if(text.includes('buenas noches'))return {tool:'reply',args:{text:'¡Buenas noches! 🐾 ¿Quieres agendar o consultar un servicio?'}};
@@ -927,5 +928,36 @@ test('PET live AI chooses verified tools for unconstrained natural wording',asyn
  await ask('natural-greeting','Hola, muy buenas noches por acá');assert.match(sent.at(-1),/Buenas noches/i);
  await ask('natural-price','Para un baño de mi peludito, ¿en cuánto queda más o menos?');assert.match(sent.at(-1),/precio depende|valoración/i);
  await ask('natural-status','Recuérdame por favor cómo van mis turnos pendientes');assert.match(sent.at(-1),/No tienes citas|cita/i);
- assert.equal(seen.length,3);assert.ok(seen.every(x=>x.tools.service_price&&x.tools.appointment_status&&x.tools.reply));
+ assert.equal(seen.length,4);assert.ok(seen.every(x=>x.tools.service_price&&x.tools.appointment_status&&x.tools.reply));
+});
+
+test('PET live AI phrases verified catalog data and cannot invent an availability time',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-grounded-info-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const sent=[];
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pet',autonomousTurn:async(k,payload)=>{
+  const result=payload.results.at(-1);
+  if(result?.tool==='product_catalog')return {tool:'reply',args:{text:'El catálogo tiene Cepillo suave por $ 8.000 COP. ¿Deseas consultar otro producto?'}};
+  if(result?.tool==='availability')return {tool:'reply',args:{text:'Sí, tengo disponible el horario de las 18:00.'}};
+  if(payload.message.toLowerCase().includes('productos'))return {tool:'product_catalog',args:{}};
+  return {tool:'availability',args:{date:'2026-12-17',services:['Baño']}};
+ },noteRoute(){},noteEvent(){}};
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence,sendMessage:async(_,j,text)=>{sent.push(text);return {key:{id:'grounded-'+sent.length}};}});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});p.admin({action:'saveProduct',name:'Cepillo suave',price:8000,stock:2});
+ const jid='573001234567@s.whatsapp.net';let id=0;const ask=text=>p.handle({key:{remoteJid:jid,id:'grounded-'+ ++id},message:{conversation:text}},{},text);
+ await ask('¿Qué productos tienen?');assert.match(sent.at(-1),/Cepillo suave.*8[.,]000/s);
+ await ask('¿Qué horarios hay para baño mañana?');assert.match(sent.at(-1),/Disponibilidad verificada.*2026-12-17/s);assert.doesNotMatch(sent.at(-1),/18:00/);
+});
+
+test('PET live AI preserves the current pet and observations when a vague addition invents details',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pet-live-grounded-draft-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const sent=[];let phase='seed';
+ const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pet',autonomousTurn:async(k,payload)=>{
+  if(payload.results.length)return {tool:'reply',args:{text:phase==='seed'?'Envíame una foto actual para continuar.':'Dime los datos de la nueva mascota para poder agregarla sin inventarlos.'}};
+  if(phase==='seed')return {tool:'update_draft',args:{count:1,date:'2026-12-17',hour:'15:00',members:[{index:0,species:'dog',sex:'M',size:'Pequeño',service:'Baño'}]}};
+  return {tool:'update_draft',args:{count:2,members:[{index:1,species:'cat',sex:'F',size:'Pequeño',service:'Baño'}]}};
+ },noteRoute(){},noteEvent(){}};
+ const p=createPet({dir,now:()=>instant('2026-12-16','08:00'),agentOnly:true,intelligence,sendMessage:async(_,j,text)=>{sent.push(text);return {key:{id:'draft-'+sent.length}};}});
+ p.admin({action:'settings',settings:{...defaults,enabled:true}});const jid='573001234567@s.whatsapp.net';let id=0;const ask=text=>p.handle({key:{remoteJid:jid,id:'draft-'+ ++id},message:{conversation:text}},{},text);const read=()=>JSON.parse(fs.readFileSync(path.join(dir,'agenda.json')));
+ const initial='Nombre del cliente: Mateo\nTeléfono: 3001234567\nNombre de la mascota: Toby\nRaza: Shih Tzu\nEs un perro macho pequeño\nServicio: Baño\nObservaciones: sin perfumes\nMañana a las 3 de la tarde';
+ await ask(initial);const before=structuredClone(read().drafts[jid]);assert.equal(before.members[0].observations,'sin perfumes');
+ phase='vague';await ask('Agrégame otra mascota');const after=read().drafts[jid];
+ assert.deepEqual(after,before);assert.match(sent.at(-1),/datos de la nueva mascota|sin inventarlos/i);
 });

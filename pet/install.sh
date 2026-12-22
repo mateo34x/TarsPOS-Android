@@ -59,7 +59,7 @@ JS
  mv -T "$stage" "$root"
 else
  for f in runtime.cjs config.cjs control.cjs;do cmp -s "$root/$f" "$repo/server/installer/$f" || { echo 'Versión Pet distinta; se requiere migración explícita. Datos conservados.';exit 1; };done
- for f in pet.js pet-management.js app-api.js usb-printer.js intelligence.js pet-booking.js pet-intake.js autonomous-agent.js autonomous-turn-metrics.js sqlite-preflight.js inbound-ledger.js;do cmp -s "$root/$f" "$repo/server/commercial/$f" || { echo "Servidor PET distinto ($f). Usa Actualizar PET existente; datos conservados.";exit 1; };done
+ for f in pet.js pet-management.js app-api.js usb-printer.js intelligence.js pet-booking.js pet-intake.js autonomous-agent.js autonomous-turn-metrics.js sqlite-preflight.js inbound-ledger.js tool-schemas.js;do cmp -s "$root/$f" "$repo/server/commercial/$f" || { echo "Servidor PET distinto ($f). Usa Actualizar PET existente; datos conservados.";exit 1; };done
 fi
 service(){
  local name="$1" mode="$2" dest="$state/$1"

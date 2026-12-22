@@ -136,7 +136,9 @@ async function connect(){
   inbound(root,{install:true,storageOK:storage.ok})?.close();
   if(storage.ok)console.log('SQLite OK · WAL, reapertura y control de duplicados verificados.');
   else console.warn('SQLite no verificado. El registro autónomo sigue desactivado.');
-  assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
+  assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');
+  if(petMode)assert.equal(typeof require('./tool-schemas').validateArgs,'function','Esquemas PET ausentes');
+  require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){
   if(hasLinkedAuth())throw Error('Sesión ya vinculada; no se reemplaza.');
   // Refuse corrupted or partially unreadable existing credentials instead of overwriting.

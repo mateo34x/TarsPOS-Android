@@ -14,6 +14,7 @@ if [[ "$#" == 2 && "$1" == - && "$2" == "$HOME/.tars-pet" ]];then
 fi
 if [[ "$#" == 2 && "$1" == "$HOME/.tars-pet/runtime.cjs" && "$2" == --check ]];then
  [[ -f "$HOME/.tars-pet/autonomous-agent.js" ]] || exit 78
+ [[ -f "$HOME/.tars-pet/tool-schemas.js" ]] || exit 78
  [[ "${TARS_TEST_FAIL:-0}" != 1 ]] || exit 78
  exit 0
 fi
@@ -59,7 +60,7 @@ for scenario in success check-failure;do
   [[ ! -e "$root/autonomous-agent.js" ]]
  fi
  if [[ "$scenario" == success ]];then
-  for module in autonomous-turn-metrics sqlite-preflight inbound-ledger;do
+  for module in autonomous-turn-metrics sqlite-preflight inbound-ledger tool-schemas;do
    cmp "$repo/server/commercial/$module.js" "$root/$module.js"
   done
   node - "$root" <<'NODE'
@@ -72,7 +73,7 @@ assert.equal(checkStorage(root+'/runtime.cjs').ok,false);
 assert.deepEqual(fs.readdirSync(root),before);
 NODE
  else
-  [[ ! -e "$root/autonomous-turn-metrics.js" && ! -e "$root/sqlite-preflight.js" && ! -e "$root/inbound-ledger.js" ]]
+  [[ ! -e "$root/autonomous-turn-metrics.js" && ! -e "$root/sqlite-preflight.js" && ! -e "$root/inbound-ledger.js" && ! -e "$root/tool-schemas.js" ]]
  fi
  if [[ "$scenario" == success ]];then
   [[ -f "$root/node_modules/pino/package.json" && ! -e "$root/node_modules/previous" ]]

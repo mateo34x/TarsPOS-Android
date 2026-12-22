@@ -345,6 +345,22 @@ test('Commercial claims cannot be injected into model chat or verified tool outp
  }
 });
 
+test('Verified PET information can be phrased naturally without inventing figures or recommendations',()=>{
+ const {figuresVerified,infoClaimsVerified}=require('./intelligence');
+ const source='Productos disponibles:\nCepillo suave · $ 25.000 COP\nChampú neutro · $ 45.000 COP';
+ assert.equal(figuresVerified('El cepillo suave cuesta $25.000.',source),true);
+ assert.equal(figuresVerified('El cepillo suave cuesta $20.000.',source),false);
+ assert.equal(infoClaimsVerified('El catálogo incluye el cepillo suave de $25.000.',source),true);
+ assert.equal(infoClaimsVerified('Te recomiendo el cepillo: tiene descuento y hay cupos.',source),false);
+});
+
+test('A verified PET read survives a later model interruption',async()=>{
+ const {runAgent}=require('./autonomous-agent');let calls=0;
+ const result=await runAgent({kind:'pet',intelligence:{enabled:()=>true,autonomousTurn:async()=>++calls===1?{tool:'product_catalog',args:{}}:null},
+  tools:{product_catalog:'read',reply:'reply'},state:()=>({}),execute:async()=>({ok:true,info:'Producto verificado: Cepillo suave $25.000',followUp:'¿Deseas consultar otro producto?'})});
+ assert.equal(result.text,'Producto verificado: Cepillo suave $25.000\n\n¿Deseas consultar otro producto?');
+});
+
 
 test('Nested WhatsApp attachments preserve type and caption',()=>{
  const {messageContent,messageText,mediaKind}=require('./intelligence');
