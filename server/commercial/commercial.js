@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 52032)
-Total output lines: 2002
-
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -995,7 +992,97 @@ async function emergencyHuman(s,getSocket){
 async function humanEscalationNotice(s,h,field,jid,message,logCustomer=false){
  if(h[field]||!individualJid(jid))return;
  h[field]='pending';save();
- const sent=await sendDraftNotice(s,jid,messag…2032 tokens truncated…astAt):0;session.lastAt=Date.now();
+ const sent=await sendDraftNotice(s,jid,message);
+ h[field]=sent?'sent':'uncertain';
+ if(sent&&logCustomer)inboxLog(h,'out',message,'automatic:'+h.token+':'+field);
+ save();
+}
+async function escalateHuman(s,chat,h,getSocket){
+ const age=Date.now()-h.createdAt;
+ if(!Number.isFinite(age)||age<0||getSocket()!==s)return;
+ const own=[s.user?.id,s.user?.lid].map(individualJid).filter(Boolean);
+ const customer=individualJid(chat);
+ if(!customer||own.includes(customer)||own.includes(h.chatAlias))return;
+ // If a human reply was attempted but its outcome is uncertain, keep the thread for review.
+ const uncertain=Object.values(h.outbox||{}).some(v=>v?.state==='pending'||v?.state==='uncertain');
+ if(age>=HUMAN_MS&&!uncertain&&process.env.TARS_INBOX_AUTO_RESUME==='1'){
+   await humanEscalationNotice(s,h,'fallbackNotice',customer,
+    'Lamentamos no haber podido atenderte personalmente. Soy TARS, tu asistente virtual. Puedo seguir ayudándote con tu pedido.',true);
+   await finishHuman(s,chat,'sin respuesta humana');return;
+ }
+ if(age>=HUMAN_REMINDER_MS&&!h.reminderAt){h.reminderAt=Date.now();save();}
+ if(age>=HUMAN_OWNER_MS&&own.length){
+   await humanEscalationNotice(s,h,'ownerReminder',own[0],
+    'TARS POS: tienes una solicitud de atención humana pendiente. Abre Inbox para atenderla.');
+ }
+ if(age>=HUMAN_APOLOGY_MS&&!uncertain&&getSocket()===s){
+   await humanEscalationNotice(s,h,'apologyNotice',customer,
+    'Disculpa la demora. Nuestros encargados están ocupados en este momento. Agradecemos tu paciencia. 🙏',true);
+ }
+}
+async function expireHuman(s,getSocket){
+ if(!s||getSocket()!==s)return;
+ await emergencyHuman(s,getSocket);
+ const {enabled,wait}=emergencyConfig();
+ for(const [chat,h] of Object.entries(humanChats())){
+  if(awaitingHuman(h)){
+   try{await escalateHuman(s,chat,h,getSocket);}catch(e){console.error('[POS humano] Escalado no confirmado');}
+   continue;
+  }
+  if(String(h.by).startsWith('app:')||process.env.TARS_INBOX_AUTO_RESUME!=='1')continue;
+  const pendingAlert=enabled&&h.by==='customer'&&h.customerRequested===true&&draftStore.get(h.order)?.test===false
+   &&Number.isInteger(wait)&&wait>=60&&wait<=3600;
+  const idle=pendingAlert?Math.max(HUMAN_MS,wait*1000+25000):HUMAN_MS;
+  if(Date.now()-h.at<idle)continue;
+  if(getSocket()!==s)return;
+  try{await finishHuman(s,chat,'inactividad');}
+  catch{console.error('[POS humano] Cierre o aviso no confirmado');}
+ }
+}
+async function changeHuman(s,o,pause,who,inbound,message){if(!pause){await finishHuman(s,o.chat,'finalización manual');return;}const existing=humanChats()[o.chat];if(existing&&existing.by!=='customer'&&existing.by!==who)return;if(existing&&pause)return;
+ const customerRequested=who==='customer'&&inbound?.fromMe===false;
+ const h={createdAt:Date.now(),at:Date.now(),by:who,order:o.id,token:humanToken(),messages:[...(db.inboxArchive?.[archiveKey(o.chat,!!o.test)]?.messages||[])],customerRequested,
+  escalationVersion:customerRequested&&!o.test?1:0,
+  chatAlias:customerRequested?(inboundAlias(inbound,o.chat)||individualJid(o.whatsappAlias)||((inboundAlias(inbound,inbound.remoteJid)===individualJid(o.chat))?individualJid(inbound.remoteJid):null)):null};
+ if(customerRequested)inboxLog(h,'in',message||'Solicitud de atención humana',inbound.id);
+ humanChats()[o.chat]=h;save();if(db.adminGroup)await control(s,db.adminGroup,`👤 ${o.test?'[PRUEBA] ':''}Atención #${o.id} · ${o.recipientName||o.name}\n${who==='customer'?'Responde citando con Sí para atender.':'Atención asignada. Cita para responder o escribe Finalizar.'}\nLos mensajes se comparten con el equipo autorizado.`,{kind:'human',order:o.id,token:h.token});}
+async function humanIncoming(m,s,chat,body){const h=humanChats()[chat];if(!h)return false;intelligence.noteEvent?.('pos','manual');h.at=Date.now();inboxLog(h,"in",body||"[Archivo multimedia]",m.key?.id,msgContent(m).locationMessage);save();if(db.adminGroup){await control(s,db.adminGroup,`💬 ${draftStore.get(h.order)?.test?'[PRUEBA] ':''}Cliente #${h.order}\n${body||'[Archivo multimedia: consultar chat original]'}\n${h.by==='customer'?'Cita con Sí para atender.':'Cita para responder o escribe Finalizar.'}`,{kind:'human',order:h.order,token:h.token});}return true;}
+function stagePrompt(o){if(!o)return menu();if(draftStore.isDraft(o))return draftFlow.prompt(o);switch(o.stage){case 'items':return menu();case 'cart':return summary(o)+'\n¿Deseas agregar algo más o finalizar?';case 'recipient_name':return '¿Cuál es el nombre del destinatario?';case 'recipient_phone':return '¿Cuál es el teléfono del destinatario?';case 'delivery':return '¿Lo recoges en el local o lo enviamos a domicilio?';case 'address':return 'Escribe la dirección completa y el barrio.';case 'location':return 'Comparte la ubicación fija o escribe sin ubicación.';case 'quote':return 'Estamos consultando el valor del domicilio.';case 'accept_total':return summary(o)+'\n¿Confirmas, modificas o cancelas?';case 'payment':return '¿Pagas en efectivo o por transferencia?';case 'mixed_amount':return '¿Cuánto transferirás?';case 'cash':return '¿Con cuánto vas a pagar? Puedes escribir exacto.';case 'confirm':return summary(o)+'\n¿Confirmas tu pedido?';case 'proof':return 'Envía la foto o PDF de tu comprobante.';case 'verify_transfer':return 'Estamos verificando tu transferencia.';default:return menu();}}
+const closedDefault=()=> 'Gracias por comunicarte con '+profile().name+'. En este momento estamos fuera de servicio.';
+function service(){return {open:db.businessService?.open!==false,message:db.businessService?.message||closedDefault()};}
+
+// Tool-driven business agent. The model chooses among bounded capabilities;
+// the existing draft, payment and ownership engines remain authoritative.
+function readOrderStatus(chat,alias,reference){
+ const owned=draftStore.all().filter(o=>sameCustomer(o,chat,alias));
+ const records=owned.filter(o=>['confirmed','cancelled'].includes(o.stage));
+ const pending=owned.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
+ const open=records.filter(o=>o.stage==='confirmed'&&o.fulfillment!=='delivered');
+ if(!reference&&open.length+pending.length>1)return 'Tienes varias solicitudes. Indica el número del pedido que deseas consultar.';
+ const o=reference?[...pending,...records].find(x=>x.id===reference||(/^\d+$/.test(x.id)&&Number(x.id)===Number(reference))):pending[0]||open[0]||records.sort((a,b)=>(b.confirmedAt||b.createdAt||0)-(a.confirmedAt||a.createdAt||0))[0];
+ if(!o)return 'No encuentro ese pedido en tu cuenta.';
+ if(o.stage==='cancelled')return 'Pedido #'+o.id+' cancelado.';
+ const transfer=o.verified===true?'Transferencia verificada':o.proof?'Comprobante recibido, pendiente de verificación':'Comprobante pendiente';
+ const cash=o.cashCollectedAt?'Efectivo recibido':o.fulfillment==='delivered'?'Entrega registrada, recaudo en efectivo sin confirmar':'Efectivo pendiente de recibir';
+ const payment=o.payment==='mixed'?transfer+' · '+cash:o.payment==='transfer'?transfer:o.payment==='cash'?cash:'Método de pago pendiente';
+ if(o.stage!=='confirmed')return 'Solicitud sin confirmar. '+payment+'.\n'+stagePrompt(o);
+ return 'Tu pedido #'+o.id+': '+status(o)+'.\n'+payment+'.'+queueText(o);
+}
+const autonomousQueues=new Map();
+function autonomousPOS(m,s,body,chat,alias){
+ const previous=autonomousQueues.get(chat)||Promise.resolve();
+ const run=previous.catch(()=>{}).then(()=>autonomousPOSInner(m,s,body,chat,alias));
+ const tail=run.catch(()=>{});autonomousQueues.set(chat,tail);
+ tail.then(()=>{if(autonomousQueues.get(chat)===tail)autonomousQueues.delete(chat);});
+ return run;
+}
+async function autonomousPOSInner(m,s,body,chat,alias){
+ const {runAgent}=require('./autonomous-agent');
+ const unavailable=()=>s.sendMessage(chat,{text:UNAVAILABLE});
+ const synthetic=autonomousLab&&/^1000000000[1-9]@lid$/.test(chat),live=!autonomousLab&&intelligence.autonomousEnabled?.('pos')===true;
+ if(!synthetic&&!live||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
+ const sessions=db.autonomousSessions??={},session=sessions[chat]??={history:[]};
+ const idleMs=session.lastAt?Math.max(0,Date.now()-session.lastAt):0;session.lastAt=Date.now();
  const draft=()=>draftStore.get(db.active[chat]);
  const closed=!service().open;
  const content=msgContent(m)||{};
