@@ -1068,6 +1068,18 @@ function readOrderStatus(chat,alias,reference){
  if(o.stage!=='confirmed')return 'Solicitud sin confirmar. '+payment+'.\n'+stagePrompt(o);
  return 'Tu pedido #'+o.id+': '+status(o)+'.\n'+payment+'.'+queueText(o);
 }
+// Fallback for locally parsed lines such as "Mz A cs 22 3107996853 Mateo".
+function splitEmbeddedContact(address,{needPhone,needName}){
+ const text=String(address||''),found=text.match(/(?<!\d)(?:\+?57\s?)?(3\d{9})(?!\d)/);
+ if(!found)return null;
+ let rest=text.replace(found[0],' ').replace(/\s+/g,' ').trim(),name=null;
+ if(needName){
+  const tail=rest.match(/^(.*?\d[\w#-]*)\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}(?:\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}){0,2})$/u);
+  const marker=/\b(?:mz|mza|manzana|cs|casa|cl|calle|cra|kr|carrera|av|avenida|barrio|sector|vereda|edificio|conjunto|apto|apartamento|torre|bloque|etapa|lote|transversal|diagonal|interior|piso|local|oficina)\b/i;
+  if(tail&&!marker.test(tail[2])){rest=tail[1].trim();name=tail[2].trim();}
+ }
+ return rest?{address:rest,phone:needPhone?found[1]:null,name}:null;
+}
 const autonomousQueues=new Map();
 function autonomousPOS(m,s,body,chat,alias){
  const previous=autonomousQueues.get(chat)||Promise.resolve();
@@ -1089,9 +1101,10 @@ async function autonomousPOSInner(m,s,body,chat,alias){
  const ownedOrders=()=>draftStore.all().filter(o=>sameCustomer(o,chat,alias)&&['confirmed','cancelled'].includes(o.stage)).sort((a,b)=>(b.confirmedAt||b.createdAt)-(a.confirmedAt||a.createdAt));
  const paymentLabel=o=>hasTransfer(o)?(o.verified?'Transferencia verificada':o.proof?'Comprobante recibido; pendiente de verificación':'Comprobante pendiente'):(o.cashCollectedAt?'Efectivo recibido':'Efectivo pendiente de recibir');
  const customerOrder=o=>({id:o.id,stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),...pendingSplit(o,total(o)),items:o.items.map(i=>({i:i.i,name:PRODUCTS[i.i].name,q:i.q})),delivery:o.delivery});
- const safeDraft=o=>o?{stage:o.stage,fulfillment:o.fulfillment||'pending',items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null,payment:o.payment||null,observations:redactNaturalText(o.notes||o.observations||''),total:total(o),hasRecipientName:!!o.recipientName,hasRecipientPhone:!!o.recipientPhone,hasAddress:!!o.address,hasLocation:!!o.coords,hasProof:!!o.proof,reviewReady:o.reviewReady===true,awaitingConfirmation:o.stage==='accept_total'&&o.reviewReady===true,pendingProposal:!!o.askTransfer||!!session.cancelProposal,transferProposal:o.askTransfer?{transfer:o.askTransfer.amount,cash:o.askTransfer.total-o.askTransfer.amount}:null}:null;
+ const safeDraft=o=>o?{stage:o.stage,fulfillment:o.fulfillment||'pending',items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null,payment:o.payment||null,observations:redactNaturalText(o.notes||o.observations||''),total:total(o),recipientName:o.recipientName||null,recipientPhone:o.recipientPhone||null,address:o.address||null,hasRecipientName:!!o.recipientName,hasRecipientPhone:!!o.recipientPhone,hasAddress:!!o.address,hasLocation:!!o.coords,hasProof:!!o.proof,reviewReady:o.reviewReady===true,awaitingConfirmation:o.stage==='accept_total'&&o.reviewReady===true,pendingProposal:!!o.askTransfer||!!session.cancelProposal,transferProposal:o.askTransfer?{transfer:o.askTransfer.amount,cash:o.askTransfer.total-o.askTransfer.amount}:null}:null;
  const safeOrder=o=>({stage:o.stage,fulfillment:o.fulfillment||'preparing',status:status(o),payment:o.payment||null,verified:o.verified===true,paymentStatus:paymentLabel(o),total:total(o),items:(o.items||[]).map(i=>({i:i.i,name:PRODUCTS[i.i]?.name||'Producto',q:i.q})),delivery:o.delivery||null});
- const state=()=>({business:profile().name,open:!closed,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:safeDraft(draft()),media:mediaKind(content),confirmationPending:draft()?.stage==='accept_total'&&draft()?.reviewReady===true,pendingProposal:!!session.cancelProposal||!!draft()?.askTransfer,missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(safeOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null,idleMinutes:Math.round(idleMs/60000),recentFailures:session.fails||0});
+  let savedFields=[];
+ const state=()=>({business:profile().name,open:!closed,address:profile().address,delivery:{pickup:profile().pickup!==false,delivery:profile().delivery!==false},catalog:PRODUCTS.flatMap((p,i)=>activeProduct(i)?[{i,name:p.name,price:p.price}]:[]),draft:safeDraft(draft()),media:mediaKind(content),confirmationPending:draft()?.stage==='accept_total'&&draft()?.reviewReady===true,pendingProposal:!!session.cancelProposal||!!draft()?.askTransfer,missing:draft()?draftFlow.missing(draft()):[],orders:ownedOrders().slice(0,8).map(safeOrder),currentPaymentStatus:draft()?paymentLabel(draft()):null,idleMinutes:Math.round(idleMs/60000),recentFailures:session.fails||0,justSaved:savedFields});
  const tools={
   update_draft:'Apply customer-supplied values only. Args {items?:[{i,q}],delivery?:string (exactly pickup or delivery),name?:string,phone?:10 digits,address?:string,payment?:string (exactly cash, transfer or mixed),observations?:string (ALL current kitchen notes),mixedHint?:integer (COP to TRANSFER),mixedCashHint?:integer (COP in CASH)}. items is the whole desired cart, with exact catalog IDs, but every changed product and quantity must be explicit in the customer message. Preserve prior items and observations unless the customer explicitly changes them. Send only one of mixedHint or mixedCashHint. Example: 30000 por transferencia y resto efectivo => mixedHint:30000. Do not invert the amounts. Omit unknown fields, never invent.',
   review_order:'Review the current complete cart and verified total only if no valid review is already pending. Args {}. No order is committed. If state.draft.awaitingConfirmation and the customer naturally accepts that review, use confirm, not review_order.',
@@ -1111,7 +1124,7 @@ async function autonomousPOSInner(m,s,body,chat,alias){
   handoff:'Request authorized staff help when the customer asks for a person or is clearly frustrated, including paid cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
   repeat_order:'Copy the products of an owned previous confirmed order into a new draft, only on explicit request to repeat. Args {id?:string}. Current prices apply; no automatic confirmation.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
-  reply:'Reply naturally to the customer, {text}. For a greeting, thanks or acknowledgement answer naturally and briefly; do not call order_status or repeat an order state unless the customer asked for it. Stay exclusively within this business; for unrelated knowledge or personal-assistant requests, briefly redirect to the business capabilities. Understand follow-ups from conversation history and never require fixed wording. Never claim an order, payment or price change succeeded without tool verification.'
+  reply:'Reply naturally to the customer, {text}. If state.justSaved lists fields, the server already saved them: confirm briefly and ask only for what state.missing still lists; when nothing is missing continue with quote_delivery or review_order. For a greeting, thanks or acknowledgement answer naturally and briefly; do not call order_status or repeat an order state unless the customer asked for it. Stay exclusively within this business; for unrelated knowledge or personal-assistant requests, briefly redirect to the business capabilities. Understand follow-ups from conversation history and never require fixed wording. Never claim an order, payment or price change succeeded without tool verification.'
  };
  const transferTool={answer_transfer_proposal:'ONLY when state.draft.transferProposal exists. Args {decision:"accept"|"reject"|"correct"|"other", amount?:integer COP to transfer when correcting}. Interpret natural wording; the server validates the pending proposal and consent.'};
  const declineTool={decline_proposal:'ONLY when state.draft.pendingProposal is true. Args {}. Use when the customer withdraws or rejects a pending cancellation or transfer proposal. Nothing else is modified.'};
@@ -1220,8 +1233,18 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    if(closed)return reject(service().message);
    const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
    if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos inválidos');
-   const prior=draft(),pending=prior?.editField?[prior.editField]:prior?draftFlow.missing(prior):[];
+   const prior=draft(),pending=prior?.editField?[prior.editField]:prior?draftFlow.missing(prior):[],priorStage=prior?.stage;
    const evidence=analyzeOrder(body,PRODUCTS,{pending});
+   // The model separates name, phone and address in any layout; the server accepts only text that is
+   // literally in the customer's message, so nothing can be invented.
+   {const wordsOf=x=>phrase(x).match(/[\p{L}\p{N}]+/gu)||[],sourceWords=new Set(wordsOf(body)),sourceDigits=String(body).replace(/\D/g,'');
+    // A value that is not in the message is ignored when the local validators already found one; otherwise the call is rejected.
+    const accept=(field,value,problem)=>{if(value!==null){evidence.values[field]=value;return null;}return evidence.values[field]!==undefined?null:problem;};
+    let problem=null;
+    if(args.phone!==undefined){const d=String(args.phone).replace(/\D/g,'').replace(/^57(?=\d{10}$)/,'');problem=accept('phone',/^\d{10}$/.test(d)&&sourceDigits.includes(d)?d:null,'El teléfono debe tener 10 dígitos y aparecer en el mensaje del cliente.');}
+    if(!problem&&args.name!==undefined){const w=typeof args.name==='string'?wordsOf(args.name):[];problem=accept('name',w.length&&w.length<=6&&!/\d/.test(args.name)&&w.every(x=>sourceWords.has(x))?args.name.trim():null,'El nombre debe copiarse del mensaje del cliente.');}
+    if(!problem&&args.address!==undefined){const w=typeof args.address==='string'?wordsOf(args.address):[];problem=accept('address',w.length&&args.address.length<=240&&!/(?<!\d)3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/.test(args.address)&&w.every(x=>sourceWords.has(x))?args.address.trim():null,'La dirección debe copiarse del mensaje del cliente, sin teléfono ni nombre.');}
+    if(problem)return reject(problem);}
    const v={},fromModel=args.items!==undefined,proposedItems=fromModel?args.items:evidence.values.items;
    if(proposedItems!==undefined){
     if(!Array.isArray(proposedItems)||!proposedItems.length||proposedItems.length>PRODUCTS.length||proposedItems.some(x=>!x||!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(proposedItems.map(x=>x.i)).size!==proposedItems.length)return reject('Productos o cantidades inválidos');
@@ -1237,6 +1260,10 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    if(Object.hasOwn(args,'observations')){
     if(!supportedObservations(args.observations,prior?.notes||prior?.observations||'',body))return reject('Las observaciones deben conservar lo anterior y contener solo instrucciones expresas del cliente.');
     v.observations=args.observations.trim();
+   }
+   if(typeof v.address==='string'&&args.address===undefined){
+    const split=splitEmbeddedContact(v.address,{needPhone:evidence.values.phone===undefined&&(!prior?.recipientPhone||pending.includes('phone')),needName:evidence.values.name===undefined&&(!prior?.recipientName||pending.includes('name'))});
+    if(split){v.address=split.address;if(split.phone)evidence.values.phone=split.phone;if(split.name&&v.name===undefined)v.name=split.name;}
    }
    if(evidence.values.phone!==undefined){const phone=String(evidence.values.phone).replace(/[()\s+-]/g,'').replace(/^57(?=\d{10}$)/,'');if(!/^\d{10}$/.test(phone))return reject('Teléfono inválido');v.phone=phone;}
    const paymentValue=evidence.values.payment??args.payment;
@@ -1261,6 +1288,11 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    if(!draftFlow.apply(o,{values:v,invalid:[],explicitDelivery:!!v.delivery,mixedHint,mixedCashHint,itemMode:fromModel?null:evidence.itemMode,addItems:!fromModel&&evidence.addItems}))return reject('Cambio no permitido');
    o.stage='collect_details';o.stateRevision=(o.stateRevision||0)+1;trackDraft(o);save();
    const missing=draftFlow.missing(o),followUp=missing.length?draftFlow.prompt(o):o.delivery==='delivery'&&!o.deliveryPricingMode?'Compártenos tu ubicación fija desde WhatsApp para cotizar el domicilio.':'Ya tengo los datos necesarios. Continuemos con la revisión de tu pedido.';
+   // The customer already saw a review and then changed something: show the updated review at once.
+   if(priorStage==='accept_total'&&!missing.length&&o.items.length&&!o.items.some(x=>!activeProduct(x.i))&&(o.delivery==='pickup'||o.deliveryPricingMode)){
+    await draftFlow.offer(s,o);sentByTool=true;
+    return {ok:true,terminal:true,verifiedText:o.reviewSummary};
+   }
    return {ok:true,draft:safeDraft(o),missing,followUp};
   }
   if(tool==='review_order'){
@@ -1367,10 +1399,23 @@ async function autonomousPOSInner(m,s,body,chat,alias){
  const asked=draft()?.askTransfer;
  const pendingLocation=!!content.locationMessage&&!!draft()&&['location','quote'].includes(draft().stage);
  const pendingProof=draft()?.stage==='proof'&&(!!content.imageMessage||content.documentMessage?.mimetype==='application/pdf');
+ // Safety net: a bare phone or name for a field the draft is waiting for is saved by the server itself
+ // (local validators), so it survives even if the model is slow or skips the tool.
+ {const o0=draft();
+  if(o0&&!asked&&!pendingLocation&&!pendingProof&&cancellableDraft(o0)){
+   const wanted=o0.editField?[o0.editField]:draftFlow.missing(o0);
+   if(wanted.length){
+    const ev=analyzeOrder(body,PRODUCTS,{pending:wanted}),found=Object.keys(ev.values);
+    if(found.length&&found.every(k=>['name','phone'].includes(k))&&!ev.invalid.length){
+     try{const r=await executeRaw('update_draft',{});if(r?.ok===true)savedFields=found;}catch{}
+    }
+   }
+  }}
  const offeredTools=pendingLocation?{receive_location:tools.receive_location}:pendingProof?{receive_proof:tools.receive_proof}:{...tools,...(asked?transferTool:{}),...(asked||session.cancelProposal?declineTool:{})};
- const safeIncoming=redactNaturalText(body),safeHistory=(session.history||[]).slice(-12).map(x=>({role:x.role==='assistant'?'assistant':'user',text:redactNaturalText(x.text)}));
+ const safeIncoming=String(body??'').normalize('NFC').slice(0,1500),safeHistory=(session.history||[]).slice(-12).map(x=>({role:x.role==='assistant'?'assistant':'user',text:String(x.text??'').slice(0,1500)}));
  const directTool=pendingLocation?'receive_location':pendingProof?'receive_proof':undefined;
  const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+safeIncoming,history:safeHistory,state,tools:offeredTools,execute,directTool});
+ if(!sentByTool&&!result.results.length&&/^No pude completar la consulta/.test(result.text)&&draft())result.text='No pude procesar ese mensaje ahora. Tu solicitud sigue abierta y lo que ya me diste está guardado.\n'+stagePrompt(draft());
  let sent;if(!sentByTool)sent=await s.sendMessage(chat,{text:result.text});
  if(sent?.key?.id&&draft()?.askTransfer&&!draft().askTransfer.offerId&&result.results.some(row=>row.ok&&row.transferProposal)){draft().askTransfer.offerId=sent.key.id;save();}
  session.history=[...(session.history||[]),{role:'user',text:safeIncoming},{role:'assistant',text:result.text}].slice(-24);

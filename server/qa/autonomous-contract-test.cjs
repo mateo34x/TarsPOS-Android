@@ -56,14 +56,14 @@ test('autonomous format error retries only once, HTTP limit never retries',async
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
-test('live autonomous planning accepts a real POS scope and redacts private conversation text',async()=>{
+test('live autonomous planning can redact private conversation and structured draft text',async()=>{
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createIntelligence}=require('../commercial/intelligence');
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-live-agent-'));let request;
  try{
   const root=path.join(home,'.tars-intelligence');fs.mkdirSync(root);
-  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify({enabled:true,verified:true,freePlanConfirmed:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
+  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify({enabled:true,verified:true,freePlanConfirmed:true,redactPersonalData:true,account:'a'.repeat(32),token:'b'.repeat(40)}),{mode:0o600});
   const ai=createIntelligence({home,fetcher:async(url,options)=>{request=JSON.parse(options.body);return {ok:true,json:async()=>({choices:[{message:{content:'{"tool":"reply","args":{"text":"¿Qué más necesitas para tu pedido?"}}'}}]})};}});
-  const result=await ai.autonomousTurn('pos',{message:'Nombre: PRIVATECANARY\nTeléfono: 3001234567\nDirección: Mz A 19 PRIVATEADDRESS',history:[{role:'user',text:'Mi teléfono es 3001234567 PRIVATEHISTORY'},{role:'assistant',text:'El pedido #12345678 está en preparación.'}],state:{catalog:[{i:0,name:'Arroz personal',price:25000}]},tools:{reply:'Respuesta comercial'},results:[]},{scope:'573001234567@s.whatsapp.net'});
+  const result=await ai.autonomousTurn('pos',{message:'Nombre: PRIVATECANARY\nTeléfono: 3001234567\nDirección: Mz A 19 PRIVATEADDRESS',history:[{role:'user',text:'Mi teléfono es 3001234567 PRIVATEHISTORY'},{role:'assistant',text:'El pedido #12345678 está en preparación.'}],state:{catalog:[{i:0,name:'Arroz personal',price:25000}],draft:{recipientName:'PRIVATECANARY',recipientPhone:'3001234567',address:'Mz A 19 PRIVATEADDRESS'}},tools:{reply:'Respuesta comercial'},results:[]},{scope:'573001234567@s.whatsapp.net'});
   assert.equal(result.tool,'reply');assert.equal(ai.autonomousEnabled('pos'),true);
   const outbound=JSON.stringify(request);
   assert.doesNotMatch(outbound,/PRIVATECANARY|PRIVATEADDRESS|PRIVATEHISTORY|3001234567|12345678|Mz A 19/);

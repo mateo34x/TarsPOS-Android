@@ -74,10 +74,10 @@ test('expanded daily capacity and rolling per-chat window',async()=>{
   const ai=createIntelligence({home,now:()=>time,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:'MENU'}}]})};}});
   const query=n=>'quisiera conocer las opciones '+String.fromCharCode(97+Math.floor(n/26))+String.fromCharCode(97+n%26);
   assert.equal(CAP,300);assert.equal(ai.status().limit,300);
-  for(let n=0;n<30;n++)assert.equal(await ai.classify('pos',query(n),{scope:'chat-a'}),'MENU');
-  assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),null);assert.equal(hits,30);
-  assert.equal(await ai.classify('pos',query(31),{scope:'chat-b'}),'MENU');assert.equal(hits,31);
-  time+=600001;assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),'MENU');assert.equal(hits,32);
+  for(let n=0;n<60;n++)assert.equal(await ai.classify('pos',query(n),{scope:'chat-a'}),'MENU');
+  assert.equal(await ai.classify('pos',query(60),{scope:'chat-a'}),null);assert.equal(hits,60);
+  assert.equal(await ai.classify('pos',query(61),{scope:'chat-b'}),'MENU');assert.equal(hits,61);
+  time+=600001;assert.equal(await ai.classify('pos',query(60),{scope:'chat-a'}),'MENU');assert.equal(hits,62);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
@@ -247,10 +247,11 @@ for(const [label,expected,failure] of [
   assert.equal(failed.diagnostics.timed,1);
   assert.equal(failed.diagnostics.latencyBuckets.reduce((a,b)=>a+b,0),1);
   assert.equal(i.status('pet').metrics.attempts,0);
-  if(label!=='invalid model JSON'){assert.equal(await i.agentTurn('pos','quiero un arroz'),null);assert.equal(hits,1);}
-  time+=16*60*1000;
-  assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});
-  assert.equal(hits,2);
+  if(label==='HTTP 429'){
+   assert.equal(await i.agentTurn('pos','quiero un arroz'),null);assert.equal(hits,1);
+   time+=16*60*1000;
+  }
+  assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});assert.equal(hits,2);
   const usage=path.join(dir,'usage','2026-12-16');
   fs.writeFileSync(path.join(usage,'100.call'),JSON.stringify({kind:'pos'}));
   const final=i.status('pos').metrics;

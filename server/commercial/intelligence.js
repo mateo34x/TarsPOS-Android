@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const MODEL='@cf/google/gemma-4-26b-a4b-it';
 const CAP=300; // Local daily attempt ceiling; provider quota remains account-wide.
-const CHAT_CAP=30; // Per chat, per rolling ten minutes.
+const CHAT_CAP=60; // Per chat, per rolling ten minutes.
 const ESTIMATED_NEURONS_PER_ATTEMPT=15; // Planning estimate only; actual provider usage depends on tokens.
 const ALLOWED={pet:['BOOK','LOCATION','BATH','DURATION','PRODUCTS','CATALOG','STATUS','HUMAN','UNKNOWN'],pos:['MENU','ORDER','STATUS','HUMAN','UNKNOWN']};
 
@@ -329,7 +329,7 @@ function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false
 
 function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false,liveAutonomous=true}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
- let busy=false,cooldown=null,lastFailure=null,strictSupported=true;
+ let busy=false,cooldown=null,lastFailure=null,strictSupported=true,failStreak=0;
  const credentialKey=c=>crypto.createHash('sha256').update(c.account+'|'+c.token).digest('hex');
  const coolingDown=c=>!!(c&&cooldown&&cooldown.account===c.account&&now()<cooldown.until&&
   (!cooldown.credential||cooldown.credential===credentialKey(c)));
@@ -500,8 +500,17 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
   // Defense in depth: live callers may supply only redacted conversational
   // text. Catalog and workflow state remain structured business data.
   const policy={dialogueOwner:'model',fixedVocabulary:false,businessOnly:true,interpretFollowUps:true,verifiedFactsOnly:true,
-   guidance:'Comprende libremente el significado y el contexto. No exijas frases ni números predefinidos. Usa catalog_info para productos o precios, order_eta para tiempos, order_status para estado o pago y business_info para datos publicados. Si el cliente aporta datos usa update_draft antes de responder. En update_draft, items representa el carrito completo, pero cada cambio debe estar expresamente respaldado por el mensaje. Después de catalog_info o business_info usa reply para responder naturalmente solo con los datos devueltos. Si una escritura falla, explica qué dato falta sin afirmar que se guardó. Conserva todas las observaciones anteriores y añade únicamente instrucciones expresas del cliente. Interpreta confirmaciones naturales y usa confirm solo frente a una revisión vigente. Un pago parcialmente por transferencia y el resto en efectivo es mixed aunque aún no tenga monto. Para modificar un pedido registrado usa handoff. No respondas asuntos ajenos al negocio. Si el cliente muestra frustración o state.recentFailures es 2 o más, ofrece atención de una persona mediante handoff. Si state.idleMinutes supera 120 y existe state.draft, resume brevemente lo pendiente y pregunta si desea continuar antes de modificarlo.'};
-  const projected=live?{...payload,policy,message:redactNaturalText(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:redactNaturalText(row?.text)})):[]}:{...payload,policy};
+   guidance:'Comprende libremente el significado y el contexto. No exijas frases ni números predefinidos. Usa catalog_info para productos o precios, order_eta para tiempos, order_status para estado o pago y business_info para datos publicados. Si el cliente aporta datos usa update_draft antes de responder. En update_draft, items representa el carrito completo, pero cada cambio debe estar expresamente respaldado por el mensaje. Después de catalog_info o business_info usa reply para responder naturalmente solo con los datos devueltos. Si una escritura falla, explica qué dato falta sin afirmar que se guardó. Conserva todas las observaciones anteriores y añade únicamente instrucciones expresas del cliente. Interpreta confirmaciones naturales y usa confirm solo frente a una revisión vigente. Un pago parcialmente por transferencia y el resto en efectivo es mixed aunque aún no tenga monto. Para modificar un pedido registrado usa handoff. Lee el mensaje completo del cliente y extrae TODO lo que contenga en una sola llamada a update_draft, esté en una línea o en varias y en cualquier orden: productos y cantidades, entrega o recogida, forma de pago, nombre de quien recibe, teléfono, dirección y observaciones. Copia nombre, teléfono y dirección exactamente como los escribió el cliente: la dirección no incluye el teléfono ni el nombre, y el teléfono son 10 dígitos. Conserva lo que ya está en state.draft, agrega solo lo nuevo y reemplaza un dato únicamente si el cliente lo corrige. Si state.justSaved lista campos, el servidor ya los guardó: no los pidas de nuevo. Después pregunta solo por lo que aún aparezca en state.missing. No respondas asuntos ajenos al negocio. Si el cliente muestra frustración o state.recentFailures es 2 o más, ofrece atención de una persona mediante handoff. Si state.idleMinutes supera 120 y existe state.draft, resume brevemente lo pendiente y pregunta si desea continuar antes de modificarlo.'};
+  // The assistant reads the customer's complete message so it can separate name, phone, address, products and payment
+  // in any layout. Set "redactPersonalData": true in config.json to hide private values from the model again.
+  const redactEnabled=config()?.redactPersonalData===true,shown=text=>redactEnabled?redactNaturalText(text):String(text??'').normalize('NFC').slice(0,1500);
+  const projectedState=()=>{
+   if(!redactEnabled||!payload.state||typeof payload.state!=='object')return payload.state;
+   const state=structuredClone(payload.state);
+   if(state.draft&&typeof state.draft==='object')for(const key of ['recipientName','recipientPhone','address'])delete state.draft[key];
+   return state;
+  };
+  const projected=live?{...payload,policy,state:projectedState(),message:shown(payload.message),history:Array.isArray(payload.history)?payload.history.slice(-12).map(row=>({role:row?.role==='assistant'?'assistant':'user',text:shown(row?.text)})):[]}:{...payload,policy};
   const safe=JSON.stringify(projected);if(safe.length>24000)return null;
   const first=await infer(kind,safe,{scope,agent:true,autonomous:true,task});
   if(!first?.invalidAutonomousPlan)return first;
@@ -537,10 +546,12 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(!response.ok){
     noteEvent(kind,'provider_http');finish(slot,kind,null,true);
     const authFailure=[401,403,404].includes(response.status);
-    const delay=authFailure||response.status===429?15*60_000:60_000;
-    cooldown={account:c.account,credential:authFailure?credentialKey(c):null,until:now()+delay};
+    // Auth and quota errors pause the provider; a single transient failure must not switch the assistant off for everyone.
+    if(authFailure||response.status===429)cooldown={account:c.account,credential:authFailure?credentialKey(c):null,until:now()+15*60_000};
+    else if(++failStreak>=2)cooldown={account:c.account,credential:null,until:now()+20_000};
     return null;
    }
+   failStreak=0;
    const data=await response.json();const u=data?.usage??data?.result?.usage;try{reportUsage?.(u?.prompt_tokens??u?.input_tokens,u?.completion_tokens??u?.output_tokens);}catch{}const answer=modelAnswer(data?.choices?.[0]?.message?.content);
    const current=config();
    if(current?.enabled!==true||current.account!==c.account||current.token!==c.token){
@@ -562,7 +573,7 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    }else{intent=answer.toUpperCase();if(!allowed.includes(intent))return invalid();}
    finish(slot,kind,data);
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
-  }catch(error){noteEvent(kind,error.name==='TimeoutError'?'provider_timeout':'provider_error');finish(slot,kind,null,true);cooldown={account:c.account,until:now()+60_000};return null;}finally{if(slot)noteEvent(kind,'turn',Math.round(performance.now()-started));busy=false;}
+  }catch(error){noteEvent(kind,error.name==='TimeoutError'?'provider_timeout':'provider_error');finish(slot,kind,null,true);if(++failStreak>=2)cooldown={account:c.account,until:now()+20_000};return null;}finally{if(slot)noteEvent(kind,'turn',Math.round(performance.now()-started));busy=false;}
  }
  return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,autonomousEnabled,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn,lastFailure:()=>lastFailure};
 }

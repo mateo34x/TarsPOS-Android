@@ -1337,7 +1337,7 @@ test('POS turns an affirmative follow-up into a verified status read, not a conf
  assert.equal(calls,before);assert.match(f.messages.at(-1).text,/Tu pedido #\d+:/);assert.doesNotMatch(f.messages.at(-1).text,/No hay una propuesta pendiente/i);
 });
 
-test('POS live business agent chooses real tools while private values stay local',async t=>{
+test('POS live business agent sees customer-written values but rejects invented replacements',async t=>{
  const f=fixture(t),payloads=[];let calls=0;
  const intelligence={enabled:()=>true,autonomousEnabled:kind=>kind==='pos',agentTurn:()=>assert.fail('legacy planner must not own this turn'),
   autonomousTurn:async(k,payload)=>{calls++;payloads.push(structuredClone(payload));
@@ -1352,7 +1352,8 @@ test('POS live business agent chooses real tools while private values stay local
  assert.equal(draft.address,'Mz A Cs 19 PRIVATEADDRESS');assert.equal(draft.stage,'location');assert.deepEqual(draft.items,[{i:0,q:1}]);
  assert.match(f.messages.at(-1).text,/ubicación fija/i);
  const cloudPayload=JSON.stringify(payloads);
- assert.doesNotMatch(cloudPayload,/PRIVATECANARY|PRIVATEADDRESS|3001234567|MODEL-NAME|MODEL-ADDRESS|9999999999/);
+ assert.match(cloudPayload,/PRIVATECANARY/);assert.match(cloudPayload,/PRIVATEADDRESS/);assert.match(cloudPayload,/3001234567/);
+ assert.doesNotMatch(cloudPayload,/MODEL-NAME|MODEL-ADDRESS|9999999999/);
  assert.match(cloudPayload,/update_draft|quote_delivery|Arroz/i);
 });
 
