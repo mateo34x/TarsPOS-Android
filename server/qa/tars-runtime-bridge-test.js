@@ -296,3 +296,56 @@ test('tiempo estimado: configurado se informa; sin configurar se dice con clarid
  await f.say(pos,'cuánto se demora?');
  assert.match(last(f),/no hay un tiempo estimado configurado/i);assert.doesNotMatch(last(f),/Posición actual/);
 });
+
+
+test('cliente recurrente: con el pedido anterior ya entregado se toma uno nuevo sin hablar de modificar el anterior',async t=>{
+ const NEW='quiero un arroz personal por favor';
+ const {f,pos}=await start(t,{...CASH_SCRIPT,[NEW]:[['start_new_order',{items:[{i:0,q:1}],quotes:{items:'un arroz personal'}}]]});
+ await f.say(pos,CASH);await f.say(pos,'sí');
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'preparing',revision:f.read().orders['0001'].stateRevision||0,value:'dispatched'},false,'qa');
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'dispatched',revision:f.read().orders['0001'].stateRevision||0,value:'delivered'},false,'qa');
+ await pos.tick(f.socket);
+ await f.say(pos,NEW);
+ const m=f.messages.filter(x=>x.jid===customer).at(-1).text;
+ assert.match(m,/1 x Arroz paisa personal/);assert.match(m,/mismos datos/);assert.doesNotMatch(m,/no se modifica|ambos quedan/);
+});
+
+
+const FLOWS=[
+ {name:'solo productos',text:'quiero un arroz personal',args:{items:[{i:0,q:1}],quotes:{items:'un arroz personal'}}},
+ {name:'transferencia esperando comprobante',text:'quiero un arroz personal para recoger, transferencia, Mateo 3107996853',args:{items:[{i:0,q:1}],delivery:'pickup',payment:'transfer',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}},steps:['sí']},
+ {name:'efectivo en resumen',text:'quiero un arroz personal para recoger, efectivo, Mateo 3107996853',args:{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}},
+ {name:'mixto pidiendo monto',text:'quiero dos arroz personal para recoger, mixto, Mateo 3107996853',args:{items:[{i:0,q:2}],delivery:'pickup',payment:'mixed',name:'Mateo',phone:'3107996853',quotes:{items:'dos arroz personal'}}}
+];
+const runtimeState=f=>JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
+
+test('desistir con palabras libres (no hay frases fijas): el modelo decide con cancel_request y cita las palabras del cliente',async t=>{
+ const free=[['mejor lo dejamos para otro día, hoy no me alcanza','lo dejamos para otro día'],['uy no, me arrepentí','me arrepentí'],['No ya no quiero pedir nada gracias','ya no quiero pedir nada'],['pensándolo bien paso','paso']];
+ for(const fl of FLOWS)for(const [ph,quote] of free){
+  const {f,pos}=await start(t,{[fl.text]:[['save_info',fl.args]],[ph]:[['answer_proposal',{decision:'reject'}],['cancel_request',{quote}]]});
+  await f.say(pos,fl.text);for(const s of fl.steps||[])await f.say(pos,s);
+  assert.ok(runtimeState(f).chats[customer].draft,fl.name+': debía haber una solicitud abierta');
+  await f.say(pos,ph);
+  assert.ok(!runtimeState(f).chats[customer].draft,fl.name+' / '+ph+': debía cancelarse');
+  assert.match(f.messages.filter(x=>x.jid===customer).at(-1).text,/cancel/i);
+  assert.equal(Object.keys(f.read().orders).length,0);
+ }
+});
+
+test('desistir: una cita inventada se rechaza y la solicitud no se cancela por error',async t=>{
+ const A='quiero un arroz personal para recoger, efectivo, Mateo 3107996853',B='no, mejor con cambio de dirección';
+ const {f,pos}=await start(t,{[A]:[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],[B]:[['cancel_request',{quote:'ya no quiero nada'}]]});
+ await f.say(pos,A);await f.say(pos,B);
+ assert.ok(runtimeState(f).chats[customer].draft);
+});
+
+test('cortafuegos: si el modelo no entiende y el bot repite lo mismo dos veces, pregunta si seguir o cancelar, y un "no" cancela',async t=>{
+ const A='quiero un arroz personal',N1='eh no sé',N2='mmm mejor no',N3='no';
+ const {f,pos}=await start(t,{[A]:[['save_info',{items:[{i:0,q:1}],quotes:{items:'un arroz personal'}}]],[N3]:[['answer_proposal',{decision:'reject'}]]});
+ await f.say(pos,A);await f.say(pos,N1);await f.say(pos,N2);
+ const m=f.messages.filter(x=>x.jid===customer).at(-1).text;
+ assert.match(m,/Seguimos con tu pedido/);
+ await f.say(pos,N3);
+ assert.ok(!runtimeState(f).chats[customer].draft);
+ assert.match(f.messages.filter(x=>x.jid===customer).at(-1).text,/cancelé tu solicitud/);
+});

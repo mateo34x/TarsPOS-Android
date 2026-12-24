@@ -283,6 +283,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     if(args.decision==='accept'){
      const text=message.text||'';
      if(!consentOk(text))return {ok:false,error:'La aceptación debe ser explícita: empieza con una afirmación (sí, dale, correcto…), sin negaciones y sin que la pregunta sea el mensaje completo.'};
+     if(p.kind==='stuck'){chat.pending=null;return {ok:true,terminal:true,appendPrompt:true,say:'Perfecto, seguimos con tu pedido.'};}
      if(p.kind==='pay_amount'){chat.pending=null;if(chat.payChange)chat.payChange.stage='need_proof';return {ok:true,info:'Monto aceptado.'};}
      if(p.kind==='cancel_order'){
       const o=ctx.store.orders()[p.orderId];chat.pending=null;
@@ -323,6 +324,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
      if(ctx.finalized)return {ok:true,terminal:!/[?¿]/.test(text),say:'Pedido #'+ctx.finalized+' registrado. Total '+money(ctx.store.orders()[ctx.finalized].total)+'. Pago en efectivo al recibir.'+joinNote(ctx.store.orders()[ctx.finalized])};
      return {ok:true,info:'Propuesta aceptada.'};
     }
+    if(p.kind==='stuck'){chat.draft=null;chat.pending=null;return {ok:true,terminal:true,say:'Listo, cancelé tu solicitud y no quedó ningún cobro. Cuando quieras pedir de nuevo, escríbeme.'};}
     chat.pending=null;
     if(p.kind==='reuse_data')return {ok:true,info:'El cliente quiere datos nuevos: pídele solo lo que falte.'};
     if(p.kind==='resume'){
@@ -384,7 +386,8 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     if(new Set(args.items.map(x=>x.i)).size!==args.items.length||args.items.some(x=>!byId.has(x.i)))return {ok:false,error:'Producto inválido. Catálogo: '+catalog.map(p=>p.id+'='+p.name).join(', ')};
     if(!quoted(args.quotes?.items,text))return {ok:false,error:'Incluye quotes.items con las palabras exactas del cliente.'};
     const nd=newDraft();nd.items=args.items.map(({i,q})=>({i,q}));nd.revision=1;nd.reuseFrom=base.id;chat.draft=nd;
-    chat.pending={kind:'reuse_data',orderId:base.id,text:'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.\n\n¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:\n• Nombre: '+base.name+'\n• Teléfono: '+base.phone+'\n• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto')+'\n• Pago: '+PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1)+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
+    const live=!['delivered','cancelled'].includes(base.status),lines=nd.items.map(x=>'• '+x.q+' x '+byId.get(x.i).name).join('\n');
+    chat.pending={kind:'reuse_data',orderId:base.id,text:(live?'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.':'¡Con gusto! Anoto tu pedido nuevo:\n'+lines)+'\n\n'+(live?'¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:':'La última vez lo pediste así. ¿Usamos los mismos datos?')+'\n• Nombre: '+base.name+'\n• Teléfono: '+base.phone+'\n• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto')+'\n• Pago: '+PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1)+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
     return {ok:true,terminal:true,proposal:true,say:chat.pending.text};
    }},
   request_order_change:{description:'El cliente quiere QUITAR o CAMBIAR productos, la dirección o la entrega de un pedido YA registrado (state.orders, sin state.draft). No modifica nada: ofrece pasar con un encargado. Para AÑADIR productos usa start_new_order; el pago se cambia con modify_order.',
@@ -397,15 +400,16 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     chat.pending={kind:'change_escalate',orderId:o.id,text:'Para quitar o cambiar productos, la dirección o la entrega de un pedido ya registrado necesito que lo revise un encargado (depende de cómo vaya la preparación). ¿Quieres que te pase con el encargado?',at:now(),announced:false,turn:ctx.turn};
     return {ok:true,terminal:true,proposal:true,say:chat.pending.text};
    }},
-  cancel_request:{description:'El cliente quiere cancelar su solicitud abierta o un pedido registrado. orderId solo si dijo el número.',
-   schema:{type:'object',additionalProperties:false,properties:{orderId:{type:'string',maxLength:12}}},
+  cancel_request:{description:'El cliente quiere cancelar un pedido registrado, O desiste de su solicitud abierta (state.draft): que ya no quiere pedir, lo deja para otro momento, se arrepintió, no quiere continuar… dicho de CUALQUIER forma, aunque empiece con "no" o responda a una propuesta. Para la solicitud abierta incluye quote con las palabras exactas del cliente que muestran que desiste. orderId solo si dijo el número.',
+   schema:{type:'object',additionalProperties:false,properties:{orderId:{type:'string',maxLength:12},quote:{type:'string',maxLength:200}}},
    run(ctx,args){
     const {chat,message,store}=ctx;
-    if(/[?¿]/.test(message.text||'')||/^\s*no\b/.test(norm(message.text||'')))return {ok:false,error:'Confirma que el cliente pide cancelar (no una pregunta ni una negación).'};
+    if(chat.draft&&!args.orderId){if(!quoted(args.quote,message.text||''))return {ok:false,error:'Incluye quote con las palabras exactas del cliente que muestran que ya no quiere continuar con su solicitud.'};}
+    else if(/[?¿]/.test(message.text||'')||/^\s*no\b/.test(norm(message.text||'')))return {ok:false,error:'Confirma que el cliente pide cancelar un pedido registrado (no una pregunta ni una negación).'};
     const active=Object.values(store.orders()).filter(o=>o.chat===chat.id&&o.status!=='cancelled'&&o.status!=='delivered');
     const target=args.orderId?active.find(o=>o.id===args.orderId||String(Number(o.id))===String(Number(args.orderId))):null;
     if(chat.draft&&!target){
-     if(chat.draft.stage==='need_proof'||chat.draft.proof)return {ok:true,terminal:true,say:'Un encargado revisará la cancelación y el pago contigo. Tu solicitud no se canceló automáticamente.',handoff:true};
+     if(chat.draft.proof)return {ok:true,terminal:true,say:'Un encargado revisará la cancelación y el pago contigo. Tu solicitud no se canceló automáticamente.',handoff:true};
      if(active.length&&!args.orderId)return {ok:true,terminal:true,say:'Tienes una solicitud abierta (aún no es un pedido) y estos pedidos: '+active.map(o=>'#'+o.id).join(' · ')+'. ¿Cuál deseas cancelar?'};
      chat.draft=null;chat.pending=null;return {ok:true,terminal:true,say:'Solicitud cancelada. Tus pedidos registrados se mantienen.'};
     }

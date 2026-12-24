@@ -170,9 +170,14 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(muted&&!wantsHuman){emit({type:'muted',reason:'off_topic'});return finish();}
   for(const u of userSays)if(!saved.includes(u.key)&&!said.includes(u.text))said.push(u.text);
   const cp=domain.collectPolicy?.(ctx,{saved,said,usedInfo,changed:changedKeys});
-  if(cp?.mode==='silent'&&!wantsHuman&&!terminal){emit({type:'muted',reason:'collecting'});return finish();}
+  // Cortafuegos contra bucles: si dos turnos seguidos no avanzan nada, se pregunta si seguir o cancelar (nunca se queda mudo ni repite lo mismo).
+  if(chat.draft&&!chat.pending&&!saved.length&&!terminal&&!wantsHuman)chat.stall=(chat.stall||0)+1;else chat.stall=0;
+  let stuck=false;
+  if(chat.stall>=2&&chat.draft&&!chat.pending){chat.stall=0;chat.pending={kind:'stuck',text:'¿Seguimos con tu pedido? Responde sí para continuar o no para cancelarlo.',at:now(),announced:true,turn:ctx.turn};stuck=true;}
+  if(cp?.mode==='silent'&&!wantsHuman&&!terminal&&!stuck){emit({type:'muted',reason:'collecting'});return finish();}
   if(finalizedNow(ctx)&&!said.length)said.push('Pedido #'+ctx.finalized+' registrado.');
   const parts=[];
+  if(stuck){parts.push(chat.pending.text);reply(parts.join('\n'));await send();return finish();}
   if(said.length)parts.push(said.join('\n'));
   else{
    const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':(agentText||ackText(saved));
