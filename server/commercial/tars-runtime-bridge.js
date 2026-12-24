@@ -14,6 +14,7 @@ const engineOn=()=>process.env.TARS_ENGINE==='runtime';
 const STAFF_STAGES=new Set(['quote','verify_transfer']);
 
 function createBridge(api){
+ async function unsupported(s,chat){try{await s.sendMessage(chat,{text:'Por ahora solo puedo leer mensajes de texto, tu ubicación y fotos o PDF de comprobantes. ¿Me lo cuentas por escrito?'});}catch(e){console.warn('[TARS runtime] aviso no enviado:',e.message);}return true;}
  let repaired=false;
  const als=new AsyncLocalStorage();
  const store=createStore({file:path.join(api.dir,'runtime-state.json')});
@@ -187,6 +188,14 @@ function createBridge(api){
   await runtime.notify(stub.rtQuoteChat,[r.say,r.prompt].filter(Boolean).join('\n'));
   return 'Cotización enviada al cliente';
  }
+ async function staffTake(s,p){
+  lastSock=s||lastSock;ensureRuntime();
+  const ch=store.chat(p.chat),ctx={chat:ch,store,message:{text:''}};
+  const r=domain.staffTake(ctx,p);if(!r.ok)throw Error(r.error);
+  runtime.staffRelease(p.chat);ch.posHuman=false;api.save();store.save();
+  const text=[r.say,r.prompt].filter(Boolean).join('\n');
+  return {text,send:()=>runtime.notify(p.chat,text)};
+ }
  // ── Turno ──────────────────────────────────────────────────────────────────────────────────────────────────────────
  async function turn(m,s,body,chat,alias,{content={},kind='text',begin,hasHuman=false}={}){
   lastSock=s;ensureRuntime();start();if(!repaired){repaired=true;try{repairLegacy();}catch(e){console.warn('[TARS runtime] reparación:',e.message);}}
@@ -230,6 +239,6 @@ function createBridge(api){
   timer.unref?.();
  }
  function stop(){if(timer){clearInterval(timer);timer=null;}}
- return {turn,pump,staffQuote,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
+ return {turn,pump,staffTake,staffQuote,unsupported,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
 }
 module.exports={createBridge,engineOn};

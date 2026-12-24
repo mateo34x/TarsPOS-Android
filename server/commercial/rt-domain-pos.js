@@ -528,6 +528,18 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   d.quote=priceDelivery(ctx,d,typeof q==='number'?q:q.fee);d.revision++;d.reviewAccepted=false;chat.pending=null;advance(ctx);
   return {say:d.quote.joinedWith?'Domicilio sin costo mientras salga junto con tu pedido #'+d.quote.joinedWith+'; si sale por separado se cobra '+money(d.quote.chargeFee)+'.':'Domicilio cotizado: '+money(d.quote.fee)+'.'};
  }
+ // El encargado toma el pedido a mano desde la app: sus datos pasan al borrador del runtime, que continúa la conversación.
+ function staffTake(ctx,p){
+  const {chat}=ctx,old=chat.draft;
+  if(old&&(old.stage==='need_proof'||old.proof))return {ok:false,error:'El cliente ya está en el paso del comprobante de pago; termina ese pedido antes de tomar otro'};
+  const d=newDraft();
+  d.items=p.items.map(({i,q})=>({i,q}));d.delivery=p.delivery;d.name=p.name;d.phone=p.phone;d.payment=p.payment;
+  d.address=p.delivery==='delivery'?p.address:null;d.assisted=true;d.revision=(old?.revision||0)+1;
+  if(old&&p.delivery==='delivery'&&old.delivery==='delivery'&&norm(old.address||'')===norm(p.address||'')){if(old.quote)d.quote=old.quote;if(old.awaitingQuote)d.awaitingQuote=old.awaitingQuote;}
+  chat.draft=d;chat.pending=null;advance(ctx);
+  const prompt=nextPrompt(ctx);if(chat.pending)chat.pending.announced=true;
+  return {ok:true,say:'El encargado registró tu pedido con los datos que hablaron.',prompt};
+ }
  // El encargado cotiza el domicilio desde la app: el runtime retoma el pedido y avisa al cliente.
  function staffQuote(ctx,fee){
   const {chat}=ctx,d=chat.draft;
@@ -617,6 +629,6 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   return {saved,changed:changedF};
  }
  const isClosing=ctx=>{const t=norm(ctx.message?.text||'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();return !!t&&t.length<=60&&/^(muchas |mil |ok |vale |listo |bueno |super |perfecto |genial |excelente |dale )*(gracias|grac|gracia|de nada|chao|chau|adios|hasta luego|bendiciones|ok|vale|listo|perfecto|genial|excelente|dale)( .*)?$/.test(t);};
- return {staffQuote,isClosing,tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
+ return {incomplete,staffTake,staffQuote,isClosing,tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
 }
 module.exports={createPosDomain,DEFAULT_CATALOG,norm,money};

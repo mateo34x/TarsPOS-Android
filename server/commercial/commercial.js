@@ -466,7 +466,8 @@ async function control(s,chat,text,action){
 function quoteText(o){return `🟠 ${o.test?'[PRUEBA] ':''}DOMICILIO PENDIENTE #${o.id}\nCliente: ${o.recipientName||o.name||'Cliente'}${o.recipientPhone?' | '+o.recipientPhone:''}\nDirección: ${o.address}\n${o.coords?'Ubicación: https://www.google.com/maps?q='+o.coords.lat+','+o.coords.lng:'Sin GPS'}\nProductos: ${cop(total(o)-(o.deliveryFee||0))}\nResponde citando ESTE mensaje con el valor del domicilio (ej. 6000).`;}
 async function quoteNotice(s,o){const j=adminTarget(s);if(!j)return;try{if(db.adminGroup)await control(s,j,quoteText(o),{kind:'quote',order:o.id,address:o.address});else await s.sendMessage(j,{text:quoteText(o)+`\nMientras vinculas el grupo: !posprecio ${o.id} VALOR`});}catch(e){console.error('[POS aviso]',e.message);const own=jidNorm(s.user?.id||s.user?.lid);if(own&&own!==j)await s.sendMessage(own,{text:`No se pudo avisar al grupo. Pedido #${o.id}. Usa !posprecio ${o.id} VALOR`});}}
 async function proofNotice(s,o){const j=adminTarget(s);if(!j)return;const text=`💳 ${o.test?'[PRUEBA] ':''}TRANSFERENCIA #${o.id}\nCliente: ${o.recipientName||o.name}\nTotal: ${cop(total(o))}\nAbono a verificar: ${cop(split(o,total(o)).transferAmount)}\nComprueba el abono en el banco y el comprobante en el chat del cliente. Responde citando este mensaje: 1 Verificar, 2 Solicitar otro comprobante.`;if(db.adminGroup)await control(s,j,text,{kind:'proof',order:o.id});else await s.sendMessage(j,{text:text+`\n!pospago ${o.id}`});}
-async function offer(s,o){if(draftStore.isDraft(o))return draftFlow.offer(s,o);o.stage='accept_total';o.offerAt=Date.now();trackDraft(o);save();const route=o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'';await s.sendMessage(o.chat,{text:`${o.test?'[PRUEBA] ':''}*Resumen de tu pedido #${o.id}*\n\n${route}${summary(o)}\n\n${o.cancelRequested?'Habías solicitado cancelar. ¿Seguro que deseas cancelar? Responde sí o no.':'¿Confirmas tu pedido?\n1. Confirmar\n2. Modificar\n3. Cancelar'}`});}
+async function offer(s,o){if(o.engine==='runtime'&&o.rtQuoteChat){await getRuntimeBridge().staffQuote(s,o,o.deliveryFee);return;}   // el runtime es el único que habla con el cliente
+if(draftStore.isDraft(o))return draftFlow.offer(s,o);o.stage='accept_total';o.offerAt=Date.now();trackDraft(o);save();const route=o.routeProvider==='geoapify'&&Number.isFinite(o.km)?`📍 Distancia por carretera: ${o.km.toFixed(2).replace('.',',')} km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)\n\n`:'';await s.sendMessage(o.chat,{text:`${o.test?'[PRUEBA] ':''}*Resumen de tu pedido #${o.id}*\n\n${route}${summary(o)}\n\n${o.cancelRequested?'Habías solicitado cancelar. ¿Seguro que deseas cancelar? Responde sí o no.':'¿Confirmas tu pedido?\n1. Confirmar\n2. Modificar\n3. Cancelar'}`});}
 async function verifyNew(s,o){if(o.stage!=='verify_transfer'||!o.proof)return false;if(o.payment==='mixed')split(o,total(o));o.verified=true;save();await finalizeOrder(s,o);return true;}
 function queueOrders(test=false){return Object.values(db.orders).filter(o=>!!o.test===!!test&&o.stage==='confirmed'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(!hasTransfer(o)||o.verified)).sort((a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id));}
 function queueText(o){const i=queueOrders(o.test).findIndex(x=>x.id===o.id);return i<0?'':`\n${i===0?'No hay pedidos delante del tuyo.':`Hay ${i} pedido${i===1?'':'s'} delante del tuyo.`} Posición actual: ${i+1}.`;}
@@ -533,7 +534,7 @@ async function groupHandle(m,s,body){
  if(c.kind==='proof'){
   if(!o||o.stage!=='verify_transfer'){await say('Esta transferencia ya no está pendiente.');return true;}
   if(t==='1'){await verifyNew(s,o);await say('Pago verificado.');}
-  else if(t==='2'){delete o.proof;o.stage='proof';save();await s.sendMessage(o.chat,{text:'No hemos podido verificar el pago. Por favor envía nuevamente el comprobante.'});await say('Se solicitó un nuevo comprobante.');}else await say('Responde al aviso original con 1 o 2.');return true;
+  else if(t==='2'){delete o.proof;o.stage='proof';save();if(o.engine!=='runtime')await s.sendMessage(o.chat,{text:'No hemos podido verificar el pago. Por favor envía nuevamente el comprobante.'});await say('Se solicitó un nuevo comprobante.');}else await say('Responde al aviso original con 1 o 2.');return true;
  }
  if(c.kind==='menu'){
   if(t==='1')await orderList(s,j,'pending',who);else if(t==='2')await orderList(s,j,'preparing',who);else if(t==='3')await orderList(s,j,'dispatched',who);else if(t==='6')await orderList(s,j,'reprint',who);
@@ -574,7 +575,7 @@ const archiveKey=(chat,test)=>(test?'test:':'real:')+chat;
 function inboxLog(h,direction,text,id,point){h.messages??=[];if(id&&h.messages.some(m=>m.id===id))return;const coords=coordinates(point?.degreesLatitude,point?.degreesLongitude)?{lat:point.degreesLatitude,lng:point.degreesLongitude}:null;h.messages.push({id:id||humanToken(),direction,text:coords?'Ubicación compartida':String(text).slice(0,4000),...(coords?{coords}:{}),at:Date.now()});if(h.messages.length>200)h.messages.splice(0,h.messages.length-200);}
 const ASSISTED_CHANGE_MS=15*60*1000;
 const locationChangePending=o=>['address','waiting','received','quoted','accepted','extra_proof','extra_review','refund'].includes(o?.locationChange?.state);
-const canChangeLocation=o=>!orderChange.captureActive(o)&&!!o&&!o.test&&o.source!=='pos'&&o.stage==='confirmed'&&o.delivery==='delivery'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(o.payment==='cash'&&!o.cashCollectedAt||o.payment==='transfer'&&o.verified)&&!liveChange(o);
+const canChangeLocation=o=>!orderChange.captureActive(o)&&!!o&&!o.test&&o.engine!=='runtime'&&o.source!=='pos'&&o.stage==='confirmed'&&o.delivery==='delivery'&&['pending','preparing'].includes(o.fulfillment||'preparing')&&(o.payment==='cash'&&!o.cashCollectedAt||o.payment==='transfer'&&o.verified)&&!liveChange(o);
 const locationChangeIntent=p=>/^(?:(?:quiero|quisiera|necesito|puedo|podria|me gustaria) )?(?:cambiar|cambia|modificar|modifica|actualizar|actualiza|corregir|corrige|enviar otra|mandar otra) (?:el |la |mi |otra )?(?:ubicacion|direccion|domicilio|lugar de entrega|gps)(?: (?:de mi pedido|del pedido|por favor|gracias))?$/.test(p);
 function locationChangeView(o){const p=o.locationChange;return p?{state:p.state,address:p.address||'',coords:p.coords||null,fee:o.deliveryFee||0,newFee:p.newFee??null,delta:p.newFee==null?null:p.newFee-(o.deliveryFee||0),newTotal:p.newFee==null?null:total(o)-(o.deliveryFee||0)+p.newFee,code:p.code||'',proofReceived:!!p.proof,suggestedFee:p.suggestedFee??null}:null;}
 async function locationMessage(s,chat,h,message){const sent=await sendDraftNotice(s,chat,message);if(sent){inboxLog(h,'out',message);save();}return sent;}
@@ -758,6 +759,16 @@ async function assistedAction(s,a,test,actor,chat,h){
   if(name.length<2||name.length>80||!/^\p{L}[\p{L} .’'-]*$/u.test(name)||!/^\d{10}$/.test(phone))throw Error('Nombre o teléfono colombiano inválido');
   if(!['pickup','delivery'].includes(a.delivery)||profile()[a.delivery]===false||!['cash','transfer'].includes(a.payment))throw Error('Entrega o pago inválido');
   if(a.delivery==='delivery'&&(address.length<5||address.length>240))throw Error('Dirección inválida');
+  if(RUNTIME_ON()&&!test){
+   // Tomar pedido a mano: el runtime recibe los datos del encargado y él mismo continúa con el cliente (resumen, ubicación, pago).
+   if(!s)throw Error('WhatsApp desconectado');
+   const taken=await getRuntimeBridge().staffTake(s,{chat,name,phone,address,delivery:a.delivery,payment:a.payment,items});
+   humanReplied(h);inboxLog(h,'out',taken.text,'assisted:'+a.requestId);save();
+   await finishHuman(s,chat,'pedido asistido enviado al asistente');
+   if(o&&!o.rtQuoteChat&&cancellableDraft(o))closeDraft(o,'assisted-runtime');
+   await taken.send();
+   return a.delivery==='delivery'?'Pedido registrado · el asistente pide la ubicación para cotizar':'Pedido registrado · el asistente espera la confirmación del cliente';
+  }
   if(!o){
    o=draftStore.begin(chat,individualJid(h.chatAlias),draftStore.get(h.order)?.name||name);
   }
@@ -938,7 +949,11 @@ async function inboxAction(s,a,test,actor){
  }
  const who='app:'+actor;
  if(h.by!=='customer'&&h.by!==who)throw Error('Conversación asignada a otro encargado');
- if(['takeOrder','proposeChange','applyChange','discardChange','requestDeliveryCapture','discardDeliveryCapture','requestLocationChange','quoteLocationChange','applyLocationChange','discardLocationChange','rejectLocationProof'].includes(a.action))return assistedAction(s,a,test,actor,chat,h);
+ if(['takeOrder','proposeChange','applyChange','discardChange','requestDeliveryCapture','discardDeliveryCapture','requestLocationChange','quoteLocationChange','applyLocationChange','discardLocationChange','rejectLocationProof'].includes(a.action)){
+  const linked=draftStore.get(a.orderId||h.order);
+  if(a.action!=='takeOrder'&&linked&&linked.engine==='runtime')throw Error('Este pedido lo atiende el asistente: habla con el cliente por el chat de WhatsApp');   // solo el runtime escribe al cliente con el flujo automático
+  return assistedAction(s,a,test,actor,chat,h);
+ }
  if(a.action==='claim'){h.by=who;h.at=Date.now();save();return 'Atención asignada';}
  if(a.action==='close'){
   if(h.by!==who)throw Error('Acepta la atención primero');
@@ -1691,10 +1706,13 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 // Intelligence is the sole dialogue entry point when enabled. The existing
 // order engine is a tool, and receives only the original data or a canonical
 // read-only operation chosen by the agent.
-if(!own&&!admin&&!active?.test&&agentOnly&&RUNTIME_ON()){
+if(!own&&!admin&&!active?.test&&RUNTIME_ON()){
  const content=msgContent(m)||{},kind=mediaKind(content);
  if(kind==='text'||kind==='audio'||kind==='image'||content.locationMessage||kind==='document'&&content.documentMessage?.mimetype==='application/pdf')
   return getRuntimeBridge().turn(m,s,body,chat,alias,{content,kind,begin,hasHuman:!!humanKey});
+ // Cualquier otro tipo (video, sticker, contacto, documento que no es PDF): también responde el runtime, nunca el flujo anterior.
+ if(!humanKey)await getRuntimeBridge().unsupported(s,chat);
+ return true;
 }
 if(!own&&!admin&&!active?.test){
  const media=msgContent(m),kind=mediaKind(media);

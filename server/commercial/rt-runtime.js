@@ -180,8 +180,9 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(stuck){parts.push(chat.pending.text);reply(parts.join('\n'));await send();return finish();}
   if(said.length)parts.push(said.join('\n'));
   else{
-   const askedByModel=chat.draft&&/\b(me falta|falta|necesito|comp[aá]rteme|env[ií]ame|dame|dime|cu[eé]ntame|indícame|indicame)\b/i.test(agentText||'');   // el sistema ya pregunta lo que falta: no se repite con las palabras del modelo
-   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':((askedByModel?'':agentText)||ackText(saved));
+   const askedByModel=chat.draft&&/\b(me falt\w*|falt\w*|necesito|comp[aá]rteme|env[ií]ame|dame|dime|cu[eé]ntame|indícame|indicame)\b/i.test(agentText||'');   // el sistema ya pregunta lo que falta: no se repite con las palabras del modelo
+   const draftOpen=!!(chat.draft&&domain.incomplete?.(chat.draft));   // si la solicitud está incompleta, el sistema ya pregunta lo que falta: el texto libre del modelo no se suma
+   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':(((askedByModel||draftOpen)?'':agentText)||ackText(saved));
    if(lead)parts.push(lead);
   }
   if(cp?.mode==='ack')parts.push(cp.text);
