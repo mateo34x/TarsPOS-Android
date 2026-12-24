@@ -9,7 +9,7 @@ const DEFAULT_CATALOG=[{id:0,name:'Arroz personal',price:25000},{id:1,name:'Arro
 const LABEL={items:'tu pedido (producto y cantidad)',delivery:'si es a domicilio o para recoger',name:'el nombre de quien recibe',phone:'un teléfono de contacto',address:'la dirección',payment:'la forma de pago (efectivo, transferencia o mixto)'};
 const LOCKED=['need_proof'];
 
-function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>''}={}){
+function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>'',queue=null}={}){
  const byId=new Map(catalog.map(p=>[p.id,p]));
  const newDraft=()=>({items:[],delivery:null,name:null,phone:null,address:null,payment:null,transferAmount:null,observations:'',quote:null,proof:null,revision:0,reviewAccepted:false,amountAccepted:false,editing:false,stage:'collecting',createdAt:now()});
  const total=d=>d.items.reduce((n,x)=>n+byId.get(x.i).price*x.q,0)+(d.delivery==='delivery'&&d.quote?d.quote.fee:0);
@@ -36,13 +36,13 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  const PAYNAME={cash:'efectivo',transfer:'transferencia',mixed:'pago mixto'};
  const STATUS={verifying:'Verificando pago',received:'Recibido',preparing:'Preparando',dispatched:'Despachado',ready:'Listo para recoger',delivered:'Entregado',cancelled:'Cancelado'};
 
- const queueOf=store=>Object.values(store.orders()).filter(o=>['received','preparing'].includes(o.status)&&(o.payment==='cash'||o.verified===true)).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||Number(a.id)-Number(b.id));
+ const queueOf=store=>queue?queue(store):Object.values(store.orders()).filter(o=>['received','preparing'].includes(o.status)&&(o.payment==='cash'||o.verified===true)).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||Number(a.id)-Number(b.id));
  const queueText=(o,store)=>{
   if(o.status==='verifying')return '\nTu pedido entra a la fila cuando se verifique el pago.';
   if(!['received','preparing'].includes(o.status))return '';
   if(o.payment!=='cash'&&o.verified!==true)return '\nTu pedido entra a la fila cuando se verifique el pago.';
   const i=queueOf(store).findIndex(x=>x.id===o.id);if(i<0)return '';
-  return '\n'+(i===0?'No hay pedidos delante del tuyo.':'Hay '+i+' pedido'+(i===1?'':'s')+' delante del tuyo.')+' Posición actual: '+(i+1)+'.';
+  return '\n'+(i===0?'Tu pedido es el siguiente en la fila.':'Hay '+i+' pedido'+(i===1?'':'s')+' delante del tuyo (posición '+(i+1)+').');
  };
  const statusLabel=o=>o.status==='delivered'&&o.delivery==='pickup'?'Recogido':STATUS[o.status]||o.status;
  const graceMs=()=>{const g=Number((profile()||{}).graceMinutes);return (Number.isFinite(g)&&g>=0&&String((profile()||{}).graceMinutes||'')!==''?g:10)*60000;};
@@ -50,8 +50,11 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  const cancelNotice=()=>String((profile()||{}).cancelNotice||CANCEL_NOTICE).trim();
  // direct: el bot cancela con confirmación · escalate: aviso + "¿aún deseas cancelar?" + pasa a un encargado · none: ya no se puede
  const cancelMode=o=>['delivered','cancelled'].includes(o.status)?'none':(o.payment==='cash'&&(o.status==='received'||(o.status==='preparing'&&now()-(o.statusAt||o.createdAt||0)<graceMs()))?'direct':'escalate');
- const escalateProposal=(ctx,o)=>{ctx.chat.pending={kind:'cancel_escalate',orderId:o.id,text:cancelNotice()+'\n\n¿Aún deseas cancelar el pedido #'+o.id+'?',at:now(),announced:false,turn:ctx.turn};return {ok:true,terminal:true,say:ctx.chat.pending.text,proposal:true};};
- const payLabel=o=>o.payment==='cash'?'Efectivo al recibir':(o.payment==='mixed'?'Mixto':'Transferencia')+(o.verified?' verificada':': comprobante recibido, pendiente de verificación')+(o.payment==='mixed'&&o.transferAmount?' · Transferencia '+money(o.transferAmount)+' · Efectivo '+money(o.total-o.transferAmount):'');
+ const isPaid=o=>o.payment!=='cash';
+ const paidNotice=o=>'El pedido #'+o.id+' ya tiene un pago por '+(o.payment==='mixed'?'transferencia (pago mixto)':'transferencia')+'. Para cancelarlo envío tu solicitud al encargado; si la aprueba, el dinero de la transferencia se te devuelve lo más pronto posible y te aviso por aquí.';
+ const escalateProposal=(ctx,o)=>{ctx.chat.pending={kind:'cancel_escalate',orderId:o.id,text:(isPaid(o)?paidNotice(o):cancelNotice())+'\n\n¿Confirmas que quieres solicitar la cancelación del pedido #'+o.id+'?',at:now(),announced:false,turn:ctx.turn};return {ok:true,terminal:true,say:ctx.chat.pending.text,proposal:true};};
+ const payLabel=o=>o.payment==='cash'?'Efectivo al recibir'+(o.cashCollected?' · Efectivo recibido':''):(o.payment==='mixed'?'Mixto':'Transferencia')+(o.verified?' verificada':': comprobante recibido, pendiente de verificación')+(o.payment==='mixed'&&o.transferAmount?' · Transferencia '+money(o.transferAmount)+' · Efectivo '+money(o.total-o.transferAmount):'')+(o.cashCollected&&o.payment!=='transfer'?' · Efectivo recibido':'');
+ const NO_ETA='Todavía no hay un tiempo estimado configurado. Tu pedido sigue su curso y te aviso por aquí apenas cambie de estado.';
  const etaLine=o=>['received','preparing'].includes(o.status)?String((profile()||{}).eta||'').trim()?'\nTiempo estimado: '+String(profile().eta).trim()+'.':'':'';
  const orderText=(o,store)=>'Pedido #'+o.id+' · '+statusLabel(o)+'\n'+o.items.map(x=>'• '+x.q+' x '+byId.get(x.i).name).join('\n')+'\nEntrega: '+(o.delivery==='delivery'?'A domicilio ('+o.address+')':'Recoger en el punto')+(o.delivery==='delivery'?'\nDomicilio: '+(o.joinedWith?'sin costo mientras salga junto con el pedido #'+o.joinedWith+' (si sale por separado se cobra '+money(o.chargeFee)+')':money(o.deliveryFee||0)):'')+(o.extraCash?'\nPor pagar en efectivo al recibir: '+money(o.extraCash):'')+'\nTotal: '+money(o.total)+'\nPago: '+payLabel(o)+queueText(o,store)+etaLine(o);
 
@@ -90,7 +93,20 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
    if(o.status==='delivered')return {ok:false,error:'El pedido ya fue entregado'};
    if(o.status==='cancelled')return {ok:true};
    const asked=o.cancelRequested===true;o.status='cancelled';o.statusAt=now();o.cancelRequested=false;
-   return done([n(asked?'Tu pedido #'+o.id+' fue cancelado, como lo solicitaste.':'Tu pedido #'+o.id+' fue cancelado. Si tienes dudas, escríbenos por aquí.'),...leaveGroup(store,o,{reason:'cancel'})]);
+   const refund=o.refundPending===true?' El dinero de tu transferencia se te devolverá lo más pronto posible; te aviso por aquí cuando esté hecho.':'';
+   return done([n((asked?'Tu pedido #'+o.id+' fue cancelado, como lo solicitaste.':'Tu pedido #'+o.id+' fue cancelado.')+refund+(refund||asked?'':' Si tienes dudas, escríbenos por aquí.')),...leaveGroup(store,o,{reason:'cancel'})]);
+  }
+  if(action==='reject_cancel'){
+   o.cancelRequested=false;
+   return done([n('No fue posible cancelar el pedido #'+o.id+' porque ya está en curso. Tu pedido sigue su camino y te aviso por aquí cuando cambie de estado.')]);
+  }
+  if(action==='change_done'){
+   o.changeRequested=false;
+   return done([n('El encargado ya revisó tu solicitud de cambio del pedido #'+o.id+'. Si necesitas algo más, escríbeme por aquí.')]);
+  }
+  if(action==='refund_done'){
+   o.refundPending=false;
+   return done([n('Ya se hizo la devolución del dinero del pedido #'+o.id+'. Si no lo ves reflejado pronto, escríbeme por aquí.')]);
   }
   if(action==='dispatch_group'){
    if(o.delivery!=='delivery')return {ok:false,error:'Despachar es solo para domicilios'};
@@ -289,12 +305,12 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
       return {ok:true,info:'Datos del pedido anterior aplicados al pedido nuevo.'};
      }
      if(p.kind==='change_escalate'){
-      const o=ctx.store.orders()[p.orderId];chat.pending=null;if(o)o.changeRequested=true;
-      return {ok:true,terminal:true,handoff:true,silent:true,say:'Entendido. Te paso con el encargado: él revisará el cambio en tu pedido en este mismo chat. Por ahora dejo de responder aquí hasta que él me reactive.'};
+      const o=ctx.store.orders()[p.orderId];chat.pending=null;if(o){o.changeRequested=true;o.changeRequestedAt=now();o.changeNote=String(chat.lastUserText||message.text||'').slice(0,300);}
+      return {ok:true,terminal:true,say:'Anoté tu solicitud de cambio para el pedido #'+(o?o.id:'')+'. El encargado la revisa según cómo vaya la preparación y te aviso por aquí con su respuesta.'};
      }
      if(p.kind==='cancel_escalate'){
-      const o=ctx.store.orders()[p.orderId];chat.pending=null;chat.payChange=null;if(o)o.cancelRequested=true;
-      return {ok:true,terminal:true,handoff:true,silent:true,say:'Entendido. Te paso con el encargado: te atenderá en este mismo chat. Por ahora dejo de responder aquí hasta que él me reactive.'};
+      const o=ctx.store.orders()[p.orderId];chat.pending=null;chat.payChange=null;if(o){o.cancelRequested=true;o.cancelRequestedAt=now();}
+      return {ok:true,terminal:true,say:o&&isPaid(o)?'Listo, envié tu solicitud de cancelación del pedido #'+o.id+' al encargado. Si la aprueba, el dinero de la transferencia se te devuelve lo más pronto posible. Te aviso por aquí apenas responda.':'Listo, envié tu solicitud de cancelación del pedido #'+(o?o.id:'')+' al encargado. Te aviso por aquí apenas responda.'};
      }
      if(!open()&&(p.kind==='review'||p.kind==='amount'))return {ok:true,terminal:true,say:closedText()+' Tu solicitud queda guardada y podrás confirmarla cuando abramos.'};
      if(!d||p.revision!==d.revision)return {ok:false,error:'La propuesta cambió; vuelve a revisarla.'};
@@ -418,6 +434,8 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
      return {ok:true,terminal:true,appendPrompt:true,say:(args.all?'Tus pedidos':'Tienes '+active.length+' pedidos activos')+':\n'+rows.map(line).join('\n')+'\nDime el número del pedido si quieres el detalle.'};
     }
     const o=active[0]||mine[0];
+    const asksTime=TOPIC_EVIDENCE.eta.test(norm(ctx.message.text||''));
+    if(o&&asksTime&&['received','preparing','verifying'].includes(o.status)&&!String((profile()||{}).eta||'').trim())return {ok:true,terminal:true,appendPrompt:true,say:orderText(o,store)+'\n'+NO_ETA};
     if(!o)return {ok:true,terminal:true,say:chat.draft?'Tu solicitud sigue abierta y todavía no es un pedido confirmado.':'No tienes pedidos registrados.'};
     return {ok:true,terminal:true,appendPrompt:true,say:orderText(o,store)};
    }},
@@ -433,7 +451,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     const p=profile()||{},none=' no está publicada; un encargado puede confirmarla.';
     const answers={
      service:open()?greeting()+' Sí, estamos atendiendo. Puedes ver el menú, pedir para recoger en el punto o con domicilio.'+(p.hours?' Nuestro horario: '+p.hours+'.':''):greeting()+' '+closedText()+(p.hours?' Nuestro horario: '+p.hours+'.':'')+' Puedes consultar el menú o el estado de tus pedidos.',
-     eta:String(p.eta||'').trim()?'Tiempo estimado: '+String(p.eta).trim()+'.':'No tengo un tiempo exacto publicado; un encargado puede darte una estimación actual.',
+     eta:String(p.eta||'').trim()?'Tiempo estimado: '+String(p.eta).trim()+'.':NO_ETA,
      address:p.address?'Estamos en: '+p.address+'.':'La dirección'+none,
      hours:p.hours?'Nuestro horario: '+p.hours+'.':'El horario'+none,
      delivery:deliveryAnswer(ctx),
@@ -581,6 +599,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   if(!ctx.saveOnly&&!saved.length&&!Object.keys(args).length&&/[?¿]/.test(text)){const r=tools.off_topic.run(ctx,{});if(r.ok)return {say:r.say,saved:['info'],mute:!!r.mute};}
   return {saved,changed:changedF};
  }
- return {tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
+ const isClosing=ctx=>{const t=norm(ctx.message?.text||'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();return !!t&&t.length<=60&&/^(muchas |mil |ok |vale |listo |bueno |super |perfecto |genial |excelente |dale )*(gracias|grac|gracia|de nada|chao|chau|adios|hasta luego|bendiciones|ok|vale|listo|perfecto|genial|excelente|dale)( .*)?$/.test(t);};
+ return {isClosing,tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
 }
 module.exports={createPosDomain,DEFAULT_CATALOG,norm,money};

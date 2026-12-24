@@ -127,9 +127,11 @@ test('el panel despacha y el runtime lo sabe',async t=>{
  assert.ok(f.read().orders['0001']);
  const db=f.read();db.orders['0001'].fulfillment='dispatched';f.write(db);
  const pos2=f.make({intelligence:scripted({}).intelligence});await pos2.appAction(f.socket,{action:'enabled',value:true},false,'qa');
- await f.say(pos2,'en qué va mi pedido');
+ const before=f.messages.length;await f.say(pos2,'en qué va mi pedido');
  const st=JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
- assert.equal(st.orders['0001'].status,'dispatched');
+ assert.equal(st.orders['0001'].status,'ready');
+ const toCustomer=f.messages.slice(before).filter(x=>x.jid===customer&&/listo para recoger/i.test(x.text));
+ assert.ok(toCustomer.length>=1);
 });
 
 test('una cancelación confirmada por el cliente llega al POS y avisa al encargado',async t=>{
@@ -206,4 +208,91 @@ test('pago mixto: queda pendiente de verificar y al aprobar se divide transferen
  assert.ok(o);assert.equal(o.payment,'mixed');assert.equal(o.stage,'verify_transfer');assert.equal(f.prints(),0);
  await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
  const v=f.read().orders['0001'];assert.equal(v.stage,'confirmed');assert.equal(v.verified,true);assert.equal(v.transferAmount,1000);
+});
+
+const CASH='quiero un arroz personal para recoger, efectivo, Mateo 3107996853';
+const CASH_SCRIPT={[CASH]:[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]]};
+const toCust=(f,re)=>f.messages.filter(x=>x.jid===customer&&re.test(x.text));
+
+test('avisos: el POS no escribe al cliente; el runtime avisa una sola vez al aprobar, despachar y entregar',async t=>{
+ const {f,pos}=await paidByTransfer(t);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ assert.equal(toCust(f,/Pedido #0001 registrado/).length,0);
+ await pos.tick(f.socket);
+ assert.equal(toCust(f,/verificado/i).length,1);
+ await pos.tick(f.socket);assert.equal(toCust(f,/verificado/i).length,1);
+ await pos.appAction(f.socket,{action:'orderState',id:'x',orderId:'0001'},false,'qa').catch(()=>{});
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'preparing',revision:f.read().orders['0001'].stateRevision||0,value:'dispatched'},false,'qa');
+ await pos.tick(f.socket);await pos.tick(f.socket);
+ assert.equal(toCust(f,/listo para recoger/i).length,1);
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'dispatched',revision:f.read().orders['0001'].stateRevision||0,value:'delivered'},false,'qa');
+ await pos.tick(f.socket);await pos.tick(f.socket);
+ assert.equal(toCust(f,/entregado/i).length,1);
+});
+
+test('cancelación de un pedido pagado por transferencia: solicitud visible, aprobada por el encargado con devolución y aviso al cliente',async t=>{
+ const {f,pos}=await start(t,{...SCRIPT,'cancela mi pedido':[['cancel_request',{}]]});
+ await f.say(pos,SAY);await f.say(pos,'sí');await f.photo(pos);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');await pos.tick(f.socket);
+ await f.say(pos,'cancela mi pedido');assert.match(last(f),/dinero|devuel/i);
+ await f.say(pos,'sí');
+ let o=f.read().orders['0001'];assert.equal(o.cancelRequested,true);assert.equal(o.stage,'confirmed');
+ assert.ok(f.admin().some(x=>/solicita cancelar/.test(x)&&/devolución/.test(x)));
+ assert.match(f.messages.filter(x=>x.jid===customer).at(-1).text,/solicitud de cancelación/i);
+ await pos.appAction(f.socket,{action:'cancelOrder',id:'0001',expected:'preparing',revision:o.stateRevision||0,value:'approve'},false,'qa');
+ o=f.read().orders['0001'];assert.equal(o.stage,'cancelled');assert.equal(o.refundPending,true);assert.ok(o.refundAmount>0);
+ await pos.tick(f.socket);
+ assert.equal(toCust(f,/devolverá lo más pronto/i).length,1);
+ await pos.appAction(f.socket,{action:'refundDone',id:'0001',expected:'cancelled',value:true},false,'qa');
+ await pos.tick(f.socket);
+ assert.equal(toCust(f,/devolución del dinero/i).length,1);
+});
+
+test('el encargado puede rechazar la solicitud de cancelación y el cliente recibe la respuesta',async t=>{
+ const {f,pos}=await start(t,{...SCRIPT,'cancela mi pedido':[['cancel_request',{}]]});
+ await f.say(pos,SAY);await f.say(pos,'sí');await f.photo(pos);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');await pos.tick(f.socket);
+ await f.say(pos,'cancela mi pedido');await f.say(pos,'sí');
+ const o=f.read().orders['0001'];
+ await pos.appAction(f.socket,{action:'cancelOrder',id:'0001',expected:'preparing',revision:o.stateRevision||0,value:'reject'},false,'qa');
+ await pos.tick(f.socket);
+ assert.equal(f.read().orders['0001'].stage,'confirmed');assert.equal(toCust(f,/No fue posible cancelar/).length,1);
+});
+
+test('el encargado cancela por su cuenta un pedido pagado y queda la devolución pendiente',async t=>{
+ const {f,pos}=await paidByTransfer(t);
+ await pos.appAction(f.socket,{action:'cancelOrder',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ const o=f.read().orders['0001'];assert.equal(o.stage,'cancelled');assert.equal(o.refundPending,true);
+ await pos.tick(f.socket);assert.equal(toCust(f,/devolverá lo más pronto/i).length,1);
+});
+
+test('solicitud de cambio: queda visible para el encargado y la IA sigue atendiendo',async t=>{
+ const {f,pos}=await start(t,{...CASH_SCRIPT,'quiero cambiar la dirección':[['request_order_change',{}]]});
+ await f.say(pos,CASH);await f.say(pos,'sí');
+ await f.say(pos,'quiero cambiar la dirección');await f.say(pos,'sí');
+ let o=f.read().orders['0001'];assert.equal(o.changeRequested,true);
+ assert.ok(f.admin().some(x=>/pide un cambio/.test(x)));
+ assert.doesNotMatch(f.messages.filter(x=>x.jid===customer).at(-1).text,/dejo de responder/i);
+ await pos.appAction(f.socket,{action:'changeDone',id:'0001',expected:'preparing'},false,'qa');
+ await pos.tick(f.socket);assert.equal(toCust(f,/solicitud de cambio/i).length>=1,true);
+});
+
+test('audio: se pide escribir y no se reconocen audios',async t=>{
+ const {f,pos}=await start(t,{});
+ await pos.handle(f.msg?f.msg({audioMessage:{mimetype:'audio/ogg'}}):{key:{remoteJid:customer,fromMe:false,id:'a1'},message:{audioMessage:{mimetype:'audio/ogg'}}},f.socket,'');
+ assert.match(last(f),/no reconozco audios.*escr/i);
+});
+
+test('un agradecimiento no vuelve a ofrecer el menú',async t=>{
+ const {f,pos}=await start(t,CASH_SCRIPT);
+ await f.say(pos,CASH);await f.say(pos,'sí');
+ await f.say(pos,'Gracias 🤩');
+ assert.doesNotMatch(last(f),/escribe .?menú/i);
+});
+
+test('tiempo estimado: configurado se informa; sin configurar se dice con claridad',async t=>{
+ const {f,pos}=await start(t,{...CASH_SCRIPT,'cuánto se demora?':[['order_status',{}]]});
+ await f.say(pos,CASH);await f.say(pos,'sí');
+ await f.say(pos,'cuánto se demora?');
+ assert.match(last(f),/no hay un tiempo estimado configurado/i);assert.doesNotMatch(last(f),/Posición actual/);
 });

@@ -102,7 +102,7 @@ function createSmartOrders({db, save, project, serial}) {
     }
     order.stateRevision = version + 1;
     (order.appHistory ??= []).push({from:current, to:value, at, actor});
-    const jid = recipient(order);
+    const jid = order.engine === 'runtime' ? null : recipient(order);
     if (jid) {
       const id = randomUUID();
       notices()[id] = {id, orderId:order.id, jid, text:noticeText(order,value), status:'queued', at};
@@ -161,6 +161,7 @@ function createSmartOrders({db, save, project, serial}) {
 
   // Aviso proactivo con la misma entrega garantizada de los cambios de estado (cola + reintentos).
   function enqueue(order, text) {
+    if (order.engine === 'runtime') return false;
     const jid = recipient(order);
     if (!jid) return false;
     const id = randomUUID();

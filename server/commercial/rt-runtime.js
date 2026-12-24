@@ -93,7 +93,7 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(media)chat.offTopic=null;
   if(media?.type==='location'){const r=domain.onLocation(ctx,media);if(r.handoff)setHuman(chat,'bot');reply([r.say,domain.nextPrompt(ctx)].filter(Boolean).join('\n'));if(chat.pending)chat.pending.announced=true;await send();return finish();}
   if(media?.type==='image'){const r=domain.onProof(ctx,media);reply([r.say,chat.draft?domain.nextPrompt(ctx):''].filter(Boolean).join('\n'));if(chat.pending)chat.pending.announced=true;await send();return finish();}
-  if(media?.type==='audio'){reply('Recibí tu nota de voz, pero por ahora no puedo escucharla. ¿Me cuentas por escrito qué necesitas?'+(chat.draft?'\n'+domain.nextPrompt(ctx):''));await send();return finish();}
+  if(media?.type==='audio'){reply('Por el momento no reconozco audios. Por favor escríbeme tu mensaje.'+(chat.draft?'\n'+domain.nextPrompt(ctx):''));await send();return finish();}
 
   // Saludo solo: se responde con una bienvenida cálida sin gastar una llamada al modelo.
   {const g=domain.greetingReply?.(ctx);if(g){chat.offTopic=null;chat.fallbackStreak=0;reply(g);await send();return finish();}}
@@ -181,7 +181,7 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(cp?.mode==='ack')parts.push(cp.text);
   if(claimDropped&&!said.length)parts.push('No tengo esa información publicada; un encargado puede confirmarla.');
   if(!parts.length&&!chat.draft&&!chat.pending&&!chat.payChange)parts.push((domain.welcome?domain.welcome(ctx):'¡Hola! '+(domain.invitation?domain.invitation(ctx):'Cuéntame qué deseas pedir.')));
-  else if(!chat.draft&&!chat.pending&&!chat.payChange&&!terminal&&!saved.length&&!said.length)parts.push(domain.invitation?domain.invitation(ctx):'Cuéntame qué deseas pedir.');
+  else if(!chat.draft&&!chat.pending&&!chat.payChange&&!terminal&&!saved.length&&!said.length&&!(domain.isClosing&&domain.isClosing(ctx)))parts.push(domain.invitation?domain.invitation(ctx):'Cuéntame qué deseas pedir.');
   {
    const p=chat.pending;
    if(p&&!p.announced){if(!parts.join('\n').includes(p.text))parts.push(p.text);p.announced=true;}

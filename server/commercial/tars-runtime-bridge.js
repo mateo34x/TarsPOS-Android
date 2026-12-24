@@ -38,6 +38,7 @@ function createBridge(api){
    quote:()=>{const r=als.getStore()?.rate;return r?{fee:r.fee}:null;},
    open:()=>api.service().open!==false,
    closedMessage:()=>String(api.service().message||''),
+   queue:st=>{const ids=api.queueIds?api.queueIds():null;if(!ids)return Object.values(st.orders()).filter(o=>['received','preparing'].includes(o.status)&&(o.payment==='cash'||o.verified===true));const by=new Map(Object.values(st.orders()).map(o=>[o.id,o]));return ids.map(id=>by.get(id)).filter(o=>o&&['received','preparing'].includes(o.status));},
    profile:()=>({...api.profile(),name})});
   runtime=createRuntime({agent,domain,store,transport,config:{agentHedgeMs:0,agentRetries:0,agentTimeoutMs:20000}});
   signature=sig;return runtime;
@@ -70,24 +71,41 @@ function createBridge(api){
  }
 
  // ── Sincronización de pedidos registrados ──────────────────────────────────────────────────────────────────────────
- const STATUS_OF={dispatched:'dispatched',delivered:'delivered'};
- function posToRuntime(chat){
-  for(const ro of Object.values(store.orders())){
-   if(ro.chat!==chat)continue;const o=api.draftStore.get(ro.id);if(!o||o.stage==='draft')continue;
-   const was=ro.status;
+ // Sincroniza el POS -> runtime y envía los avisos al cliente: el runtime es el único que escribe al cliente.
+ async function announce(chat,list){for(const n of list||[]){if(n&&n.text)try{await runtime.notify(n.chat||chat,n.text);}catch(e){console.warn('[TARS runtime] aviso no enviado:',e.message);}}}
+ async function syncOne(ro,o){
+  const out=[],act=a=>{try{const r=domain.staffAction(store,ro.id,a);if(r.ok&&r.notices)out.push(...r.notices);return r;}catch(e){return {ok:false};}};
+  if(o.stage==='cancelled'){
+   if(ro.status!=='cancelled'){ro.refundPending=o.refundPending===true;if(o.refundAmount)ro.refundAmount=o.refundAmount;act('cancel');}
+  }else if(o.stage!=='draft'){
+   ro.cashCollected=!!o.cashCollectedAt;
+   if(o.verified===true&&ro.verified!==true)act('verify');
+   if(ro.proofRejected&&o.stage==='verify_transfer'){delete ro.proofRejected;ro.paymentStatus='Comprobante recibido; pendiente de verificación';}
    if(o.stage==='proof'&&!o.proof&&ro.status==='verifying'&&!ro.proofRejected){
     ro.proofRejected=true;ro.paymentStatus='Comprobante rechazado; falta nuevo comprobante';
-    const ch=store.chat(chat);if(!ch.payChange&&!ch.draft)ch.payChange={orderId:ro.id,payment:ro.payment,transferAmount:ro.transferAmount??null,stage:'need_proof'};
+    const ch=store.chat(ro.chat);if(!ch.payChange&&!ch.draft)ch.payChange={orderId:ro.id,payment:ro.payment,transferAmount:ro.transferAmount??null,stage:'need_proof'};
+    out.push({chat:ro.chat,text:'No hemos podido verificar el pago del pedido #'+ro.id+'. Envíame nuevamente la foto del comprobante.'});
    }
-   if(o.stage==='verify_transfer'&&ro.proofRejected){delete ro.proofRejected;ro.paymentStatus='Comprobante recibido; pendiente de verificación';}
-   if(o.verified===true&&ro.verified!==true){ro.verified=true;ro.paymentStatus='Pago verificado';}
-   if(o.stage==='cancelled')ro.status='cancelled';
-   else if(STATUS_OF[o.fulfillment])ro.status=STATUS_OF[o.fulfillment];
-   else if(ro.status==='dispatched'||ro.status==='delivered')ro.status='received';
-   else if(ro.status==='verifying'&&(o.payment==='cash'||ro.verified))ro.status='received';
-   if(ro.status!==was)ro.statusAt=Date.now();
+   if(o.fulfillment==='dispatched'&&!['dispatched','ready','delivered'].includes(ro.status))act(o.delivery==='pickup'?'ready':'dispatch');
+   else if(o.fulfillment==='delivered'&&ro.status!=='delivered')act('deliver');
+   else if(['pending','preparing'].includes(o.fulfillment||'preparing')&&['dispatched','ready','delivered'].includes(ro.status)){ro.status='received';ro.statusAt=Date.now();}
+   if(o.rtCancelDecision==='rejected'){delete o.rtCancelDecision;ro.cancelRequested=true;act('reject_cancel');api.save();}
+   if(o.changeDone){delete o.changeDone;ro.changeRequested=true;act('change_done');api.save();}
   }
+  if(o.refundDoneNotice){delete o.refundDoneNotice;act('refund_done');api.save();}
+  return out;
  }
+ async function syncOrders(chatFilter){
+  const out=[];
+  for(const ro of Object.values(store.orders())){
+   if(chatFilter&&ro.chat!==chatFilter)continue;
+   const o=api.draftStore.get(ro.id);if(!o||o.engine!=='runtime')continue;
+   const list=await syncOne(ro,o);if(list.length)out.push(...list);
+  }
+  if(out.length){store.save();await announce(chatFilter,out);}
+ }
+ async function pump(s){if(s)lastSock=s;if(!runtime){if(!Object.values(api.db.orders||{}).some(o=>o.engine==='runtime'&&!o.test))return;ensureRuntime();}await syncOrders(null);}
+ async function posToRuntime(chat){await syncOrders(chat);}
  async function register(s,chat,ro,m,alias){
   const ch=store.chat(chat),proofSaved=ch.posProof||null;
   const o={id:ro.id,chat,whatsappAlias:alias||null,name:clean(m?.pushName)||'Cliente',test:false,source:'whatsapp',engine:'runtime',
@@ -111,6 +129,16 @@ function createBridge(api){
    if(o.stage==='cancelled')continue;
    if(ro.status==='cancelled'){o.stage='cancelled';delete api.db.active[chat];api.save();await api.notice(s,`🔴 Pedido #${o.id} cancelado por el cliente.`);continue;}
    let changed=false;
+   if(ro.cashCollected!==!!o.cashCollectedAt)ro.cashCollected=!!o.cashCollectedAt;
+   if(ro.cancelRequested===true&&!o.cancelRequested&&!['cancelled','delivered'].includes(o.stage)){
+    o.cancelRequested=true;o.cancelRequestedAt=Date.now();changed=true;
+    const paid=o.payment!=='cash'&&(o.verified===true||!!o.proof);
+    await api.notice(s,`🔴 Pedido #${o.id}: el cliente solicita cancelar.${paid?' Tiene pago por transferencia: si apruebas, queda una devolución pendiente y se le avisa al cliente.':''} Decide en la app, en los detalles del pedido (Aprobar o Rechazar cancelación).`);
+   }
+   if(ro.changeRequested===true&&!o.changeRequested){
+    o.changeRequested=true;o.changeNote=String(ro.changeNote||'Solicitud de cambio').slice(0,300);changed=true;
+    await api.notice(s,`✏️ Pedido #${o.id}: el cliente pide un cambio: «${o.changeNote}». Revísalo con el cliente por este chat o en la app y márcalo como atendido.`);
+   }
    if(ro.payment!==o.payment){o.payment=ro.payment;changed=true;await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);}
    if(Number.isSafeInteger(ro.transferAmount)&&ro.transferAmount!==o.transferAmount){o.transferAmount=ro.transferAmount;changed=true;}
    for(const k of ['deliveryFee','chargeFee','joinedWith'])if((ro[k]??(k==='joinedWith'?null:0))!==(o[k]??(k==='joinedWith'?null:0))){o[k]=ro[k]??(k==='joinedWith'?null:0);changed=true;}
@@ -143,7 +171,7 @@ function createBridge(api){
    await s.sendMessage(chat,{text:'Tu solicitud anterior quedó en revisión de un encargado, que continuará atendiéndote por este chat.'});
    return true;
   }
-  posToRuntime(chat);
+  await posToRuntime(chat);
   let media=null;const text=String(body||'');
   if(content.locationMessage){const l=content.locationMessage;media={type:'location',lat:l.degreesLatitude,lng:l.degreesLongitude};}
   else if(kind==='image'||kind==='document')media={type:'image',id:m.key?.id};
@@ -174,6 +202,6 @@ function createBridge(api){
   timer.unref?.();
  }
  function stop(){if(timer){clearInterval(timer);timer=null;}}
- return {turn,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
+ return {turn,pump,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
 }
 module.exports={createBridge,engineOn};

@@ -49,6 +49,7 @@ final class BusinessSettingsPage extends InstallerPage {
         activity.button(body, "Elegir logotipo", () -> activity.startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), LOGO_PICKER));
         add("hours","Horarios de atención", InputType.TYPE_CLASS_TEXT);
+        add("eta","Tiempo estimado de preparación (ej. 25-35 min)", InputType.TYPE_CLASS_TEXT);
         CheckBox pickup = option("Recogida", value.optBoolean("pickup"));
         CheckBox delivery = option("Domicilio", value.optBoolean("delivery"));
         activity.button(body, "Guardar negocio", () -> {
