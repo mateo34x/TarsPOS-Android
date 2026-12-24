@@ -80,6 +80,8 @@ const simpleDecline=t=>/^(?:no|no gracias?|no por ahora)$/.test(courtesyText(t))
 const positiveFeedback=t=>/^(?:(?:muchas )?gracias? )?(?:(?:estaba|estuvo|quedo|esta) (?:muy )?(?:delicioso|rico|sabroso|bueno|excelente)|(?:muy )?(?:rico|delicioso|sabroso)|todo (?:muy )?(?:rico|delicioso|bien|excelente)|me gusto(?: mucho)?|nos gusto(?: mucho)?)(?: gracias?)?$/.test(courtesyText(t));
 const RECENT_DELIVERY_MS=24*60*60*1000, DRAFT_WAIT_MS=10*60*1000, REMIND_MS=5*60*1000, RESUME_MS=10*60*1000;
 const TARS_BRAIN=()=>process.env.TARS_BRAIN!=='legacy';
+// TARS_NO_LEGACY=1: si la IA no está disponible nunca responde el flujo guionado anterior; avisa que no hay servicio.
+const NO_LEGACY=()=>TARS_BRAIN()&&process.env.TARS_NO_LEGACY==='1';
 /*SHARED*/
 // Solicitud a medias (faltan datos o la ubicación): recordatorio único a los 5 minutos y los datos se conservan.
 const dataCaptureDraft=o=>!!o&&['collect_details','choose_delivery','location'].includes(o.stage)&&!o.editField;
@@ -1693,7 +1695,7 @@ if(!own&&!admin&&!active?.test&&agentOnly&&(!intelligence.enabled?.()||typeof in
 // In live business-agent mode the model owns every supported conversational
 // turn. Legacy phrase routers below remain only as a compatibility fallback
 // for installations where the autonomous tool agent is unavailable.
-if(!own&&!admin&&!active?.test&&agentOnly&&intelligence.autonomousEnabled?.('pos')===true)return autonomousPOS(m,s,body,chat,alias);
+if(!own&&!admin&&!active?.test&&agentOnly&&(intelligence.autonomousEnabled?.('pos')===true||NO_LEGACY()))return autonomousPOS(m,s,body,chat,alias);
 if(!own&&!admin&&!active?.test&&mediaKind(msgContent(m))==='text'&&humanIntent(phrase(body))){
  const target=active||matches.filter(o=>o.stage==='confirmed'&&o.fulfillment!=='delivered').sort((a,b)=>(b.confirmedAt||0)-(a.confirmedAt||0))[0]||begin(false);
  await changeHuman(s,target,true,'customer',{...m.key,fromMe:false},body);
@@ -1826,7 +1828,7 @@ if(!own&&!admin&&!active?.test&&intelligence.enabled?.()&&typeof intelligence.ag
  }
  // Exact reads and validated workflow inputs were handled above. Remaining
  // business-language turns use the bounded tool agent when it is enabled.
- if(agentOnly&&intelligence.autonomousEnabled?.('pos')===true)return autonomousPOS(m,s,body,chat,alias);
+ if(agentOnly&&(intelligence.autonomousEnabled?.('pos')===true||NO_LEGACY()))return autonomousPOS(m,s,body,chat,alias);
  const cancelCue=cancelIntent(n)&&!/\bno (?:quiero |deseo )?cancelar\b/.test(n),restartCue=/\b(?:desde cero|reiniciar|empezar de nuevo|comenzar de nuevo)\b/.test(n)&&!/\bno (?:quiero |deseo )?reiniciar\b/.test(n);
  const repeat=/\b(?:lo de siempre|como siempre|de siempre|mismo pedido|pedido habitual|ultimo pedido|pedido anterior|mismo pedido de la ultima vez|repetir|repite)\b/.test(n);
  const correction=!!evidence.clear?.length||!!evidence.itemMode||Object.keys(evidence.values).some(k=>k!=='items');
