@@ -393,6 +393,18 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     chat.pending={kind:'reuse_data',orderId:base.id,text:(live?'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.':'¡Con gusto! Anoto tu pedido nuevo:\n'+lines)+'\n\n'+(live?'¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:':'La última vez lo pediste así. ¿Usamos los mismos datos?')+'\n• Nombre: '+base.name+'\n• Teléfono: '+base.phone+'\n• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto')+'\n• Pago: '+PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1)+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
     return {ok:true,terminal:true,proposal:true,say:chat.pending.text};
    }},
+  change_location:{description:'El cliente quiere cambiar la UBICACIÓN o dirección de entrega de su solicitud abierta (state.draft con entrega a domicilio), aunque ya tenga domicilio cotizado o resumen. Descarta la cotización y le pide la nueva ubicación de WhatsApp para cotizar de nuevo. address solo si el cliente escribió la nueva dirección. Para un pedido YA registrado usa request_order_change.',
+   schema:{type:'object',additionalProperties:false,properties:{address:{type:'string',maxLength:240}}},
+   run(ctx,args){
+    const {chat}=ctx,d=chat.draft;
+    if(!d)return {ok:false,error:'No hay solicitud abierta. Para un pedido ya registrado usa request_order_change.'};
+    if(d.delivery!=='delivery')return {ok:true,terminal:true,say:'Tu pedido es para recoger en el punto. Si prefieres que lo llevemos a domicilio, dímelo.'};
+    if(d.proof)return {ok:true,terminal:true,handoff:true,say:'Ya recibimos tu comprobante de pago; para cambiar la ubicación de entrega necesito que lo revise un encargado.'};   // sin comprobante aún (transferencia o mixto) se puede cambiar solo
+    const a=typeof args.address==='string'?args.address.trim():'';
+    if(a.length>=5)d.address=a;
+    d.quote=null;delete d.awaitingQuote;d.editing=false;d.revision++;d.reviewAccepted=false;d.amountAccepted=false;chat.pending=null;d.stage='need_location';d.promptedStage='need_location:'+d.revision;
+    return {ok:true,terminal:true,say:'Listo, cambiamos la ubicación de entrega. Compárteme la nueva ubicación desde WhatsApp (📎 → Ubicación) y cotizo de nuevo el domicilio; el resto de tu pedido se mantiene.'};
+   }},
   request_order_change:{description:'El cliente quiere QUITAR o CAMBIAR productos, la dirección o la entrega de un pedido YA registrado (state.orders, sin state.draft). No modifica nada: ofrece pasar con un encargado. Para AÑADIR productos usa start_new_order; el pago se cambia con modify_order.',
    schema:{type:'object',additionalProperties:false,properties:{orderId:{type:'string',maxLength:12}}},
    run(ctx,args){
