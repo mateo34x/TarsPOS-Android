@@ -67,7 +67,7 @@ function openBusiness(dir,legacyMode){
  const file=path.join(dir,'business-settings.json');
  const base=JSON.parse(fs.readFileSync(source,'utf8'));
  const previous=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
- const initial={name:base.name,address:base.address,phone:base.phone,whatsapp:base.phone,logo:null,logoRaster:null,hours:'',pickup:true,delivery:true};
+ const initial={name:base.name,address:base.address,phone:base.phone,whatsapp:base.phone,logo:null,logoRaster:null,hours:'',eta:'',promotions:'',policies:'',pickup:true,delivery:true};
  let profile={...initial,...previous.profile};
  let revision=previous.revision??0;
  let savedRates=previous.rates;
@@ -90,7 +90,7 @@ function openBusiness(dir,legacyMode){
   if(Object.keys(body).some(k=>k!=='revision'&&!Object.hasOwn(initial,k)))throw Error('Campo de negocio inválido');
   const {revision:_,...fields}=body;
   const next={...profile,...fields};
-  if(!text(next.name,60)||next.name.trim().length<2||!text(next.address,200)||!text(next.hours,500)||
+  if(!text(next.name,60)||next.name.trim().length<2||!text(next.address,200)||!text(next.hours,500)||!text(next.eta,120)||!text(next.promotions,2000)||!text(next.policies,2000)||
      ![next.phone,next.whatsapp].every(s=>typeof s==='string'&&/^(?:\d{8,15})?$/.test(s))||
      typeof next.pickup!=='boolean'||typeof next.delivery!=='boolean'||(!next.pickup&&!next.delivery))throw Error('Revisa nombre, teléfonos y modalidades');
   if(next.logo!==null)decodeImage(next.logo);

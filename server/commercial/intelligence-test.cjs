@@ -40,6 +40,10 @@ test('app setup verifies before changing credentials; measured and unmeasured ca
   assert.equal(j.status('pos').metrics.unmeasured,1);assert.equal(j.status('pos').metrics.total,0);assert.equal(j.status('pet').metrics.total,24);assert.equal(j.status().used,2);
   fail=true;await assert.rejects(i.configure('pet',{...credentials,token:'c'.repeat(40)}),/401/);
   assert.equal(i.status('pet').metrics.failed,1);assert.equal(i.status('pet').metrics.total,24);
+  fail=false;
+  await assert.rejects(i.configure('pet',{...credentials,token:'d'.repeat(40)}),/Respuesta de Cloudflare no válida/);
+  assert.equal(i.status('pet').metrics.failed,2);
+  assert.equal(i.status('pet').metrics.total,48);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home,'.tars-intelligence','config.json'))).token,credentials.token);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
@@ -70,10 +74,10 @@ test('expanded daily capacity and rolling per-chat window',async()=>{
   const ai=createIntelligence({home,now:()=>time,fetcher:async()=>{hits++;return {ok:true,json:async()=>({choices:[{message:{content:'MENU'}}]})};}});
   const query=n=>'quisiera conocer las opciones '+String.fromCharCode(97+Math.floor(n/26))+String.fromCharCode(97+n%26);
   assert.equal(CAP,300);assert.equal(ai.status().limit,300);
-  for(let n=0;n<30;n++)assert.equal(await ai.classify('pos',query(n),{scope:'chat-a'}),'MENU');
-  assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),null);assert.equal(hits,30);
-  assert.equal(await ai.classify('pos',query(31),{scope:'chat-b'}),'MENU');assert.equal(hits,31);
-  time+=600001;assert.equal(await ai.classify('pos',query(30),{scope:'chat-a'}),'MENU');assert.equal(hits,32);
+  for(let n=0;n<60;n++)assert.equal(await ai.classify('pos',query(n),{scope:'chat-a'}),'MENU');
+  assert.equal(await ai.classify('pos',query(60),{scope:'chat-a'}),null);assert.equal(hits,60);
+  assert.equal(await ai.classify('pos',query(61),{scope:'chat-b'}),'MENU');assert.equal(hits,61);
+  time+=600001;assert.equal(await ai.classify('pos',query(60),{scope:'chat-a'}),'MENU');assert.equal(hits,62);
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
@@ -145,14 +149,14 @@ test('Gemma fenced JSON regression: plan, composer, strict schema and failed met
   answer=fence('MENU','');
   assert.equal(await ai.classify('pos','quisiera conocer sus opciones'),'MENU');
   answer='Texto adicional\n'+fence(JSON.stringify(petPlan));
-  assert.equal(await ai.planTurn('pet','quiero cita hoy'),null);
+  assert.deepEqual(await ai.planTurn('pet','quiero cita hoy'),petPlan);
   answer=fence(JSON.stringify({...petPlan,price:1}));
   assert.equal(await ai.planTurn('pet','quiero cita mañana'),null);
   answer=fence(JSON.stringify({intent:'BOOK',opening:'Cita confirmada'}));
   assert.equal(await ai.planTurn('pet','quiero cita el viernes'),null);
   answer=fence(JSON.stringify({choice:9,opening:'Entiendo.'}));
   assert.equal(await ai.composeReply('pos',posPlan,'idle','verified',['Conservar íntegro el resultado verificado del motor local.']),null);
-  assert.equal(ai.status('pet').metrics.failed,3);
+  assert.equal(ai.status('pet').metrics.failed,2);
   assert.equal(ai.status('pos').metrics.failed,1);
   assert.equal(ai.status('pet').metrics.total,150);
   assert.equal(ai.status('pos').metrics.total,90);
@@ -243,10 +247,11 @@ for(const [label,expected,failure] of [
   assert.equal(failed.diagnostics.timed,1);
   assert.equal(failed.diagnostics.latencyBuckets.reduce((a,b)=>a+b,0),1);
   assert.equal(i.status('pet').metrics.attempts,0);
-  if(label!=='invalid model JSON'){assert.equal(await i.agentTurn('pos','quiero un arroz'),null);assert.equal(hits,1);}
-  time+=16*60*1000;
-  assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});
-  assert.equal(hits,2);
+  if(label==='HTTP 429'){
+   assert.equal(await i.agentTurn('pos','quiero un arroz'),null);assert.equal(hits,1);
+   time+=16*60*1000;
+  }
+  assert.deepEqual(await i.agentTurn('pos','quiero un arroz'),{action:'DATA',message:'{{RESULT}}'});assert.equal(hits,2);
   const usage=path.join(dir,'usage','2026-12-16');
   fs.writeFileSync(path.join(usage,'100.call'),JSON.stringify({kind:'pos'}));
   const final=i.status('pos').metrics;
@@ -280,5 +285,120 @@ test('Persisted context projection preserves state without leaking customer data
    assert.deepEqual(parsed.contexto,context);
    assert.doesNotMatch(projected,/ClientePrivado|3001234567|CallePrivada|history/);
   }
+ }
+});
+
+
+test('a credential rotation invalidates cached and in-flight provider answers',async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-rotation-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const dir=path.join(home,'.tars-intelligence'),file=path.join(dir,'config.json');
+ fs.mkdirSync(dir);
+ const configure=token=>fs.writeFileSync(file,JSON.stringify({
+  enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:token.repeat(40)
+ }),{mode:0o600});
+ const reply=content=>({ok:true,json:async()=>({choices:[{message:{content}}]})});
+ let calls=0,complete;
+ configure('b');
+ const ai=createIntelligence({home,fetcher:async()=>{
+  calls++;
+  if(calls===2)return new Promise(resolve=>{complete=()=>resolve(reply('MENU'));});
+  return reply('MENU');
+ }});
+ const question='quisiera conocer las opciones';
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(calls,1);
+ const pending=ai.classify('pos',question,{scope:'chat-b'});
+ assert.equal(calls,2);
+ configure('c');
+ complete();
+ assert.equal(await pending,null);
+ assert.equal(await ai.classify('pos',question,{scope:'chat-a'}),'MENU');
+ assert.equal(calls,3);
+});
+
+
+test('a replacement token clears authentication cooldown while retaining account quota cooldown',async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-ai-cooldown-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const dir=path.join(home,'.tars-intelligence');
+ fs.mkdirSync(dir);
+ const configure=token=>fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({
+  enabled:true,freePlanConfirmed:true,account:'a'.repeat(32),token:token.repeat(40)
+ }),{mode:0o600});
+ let hits=0;
+ const ai=createIntelligence({home,fetcher:async()=>({ok:false,status:++hits===1?401:429})});
+ const ask=()=>ai.classify('pos','quisiera conocer las opciones');
+ configure('b');
+ assert.equal(await ask(),null);
+ assert.equal(ai.status('pos').cooldown,true);
+ await ask();
+ assert.equal(hits,1);
+ configure('c');
+ assert.equal(ai.status('pos').cooldown,false);
+ assert.equal(await ask(),null);
+ assert.equal(hits,2);
+ configure('d');
+ assert.equal(ai.status('pos').cooldown,true);
+ await ask();
+ assert.equal(hits,2);
+});
+
+
+test('Commercial claims cannot be injected into model chat or verified tool output',async()=>{
+ const {validAgentPlan,agentSocket}=require('./intelligence');
+ const {runAgent}=require('./autonomous-agent');
+ for(const kind of ['pos','pet']){
+  for(const claim of ['Tenemos promociones especiales','El servicio es gratis','Hay descuentos para todos','Cuesta veinte mil pesos','Tenemos disponibilidad mañana','Hay existencias de sobra']){
+   assert.equal(validAgentPlan(kind,{action:'CHAT',message:claim}),false);
+   const action=kind==='pos'?'MENU':'AVAILABILITY';
+   assert.equal(validAgentPlan(kind,{action,message:claim+' {{RESULT}}'}),false);
+   const sent=[],jid='12345@lid',sock={sendMessage:async(_,m)=>sent.push(m.text)};
+   await agentSocket(sock,[jid],{action,message:claim+' {{RESULT}}'}).sendMessage(jid,{text:'Resultado real: sin cupos'});
+   assert.deepEqual(sent,['Resultado real: sin cupos']);
+   const result=await runAgent({kind,intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'reply',args:{text:claim}})},tools:{reply:'read'},state:()=>({}),execute:()=>assert.fail('unexpected tool')});
+   assert.match(result.text,/No tengo información comercial verificada/);
+  }
+  assert.equal(validAgentPlan(kind,{action:'CHAT',message:'¿En qué te puedo ayudar?'}),true);
+  for(const courtesy of ['¡Hola! 👋 ¿Qué deseas pedir hoy?','¿Quieres conocer los productos disponibles?','Gracias por escribirnos hoy.']){
+   assert.equal(validAgentPlan(kind,{action:'CHAT',message:courtesy}),true);
+   const result=await runAgent({kind,intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'reply',args:{text:courtesy}})},tools:{reply:'read'},state:()=>({}),execute:()=>assert.fail('unexpected tool')});
+   assert.equal(result.text,courtesy);
+  }
+ }
+});
+
+test('Verified information can be phrased naturally without inventing figures or commercial claims',()=>{
+ const {figuresVerified,infoClaimsVerified}=require('./intelligence');
+ const source='Productos y precios vigentes:\n• Arroz personal: $25.000\n• Arroz mediano: $45.000';
+ assert.equal(figuresVerified('Te recomiendo el arroz personal de $25.000.',source),true);
+ assert.equal(figuresVerified('Te recomiendo el arroz personal de $20.000.',source),false);
+ assert.equal(infoClaimsVerified('Te recomiendo el arroz personal de $25.000.',source),true);
+ assert.equal(infoClaimsVerified('Además tiene descuento y hay cupos.',source),false);
+});
+
+test('A verified read survives a later model interruption',async()=>{
+ const {runAgent}=require('./autonomous-agent');let calls=0;
+ const result=await runAgent({kind:'pos',intelligence:{enabled:()=>true,autonomousTurn:async()=>++calls===1?{tool:'catalog_info',args:{}}:null},
+  tools:{catalog_info:'read',reply:'reply'},state:()=>({}),execute:async()=>({ok:true,info:'Producto verificado: Arroz personal $25.000',followUp:'¿Deseas pedirlo?'})});
+ assert.equal(result.text,'Producto verificado: Arroz personal $25.000\n\n¿Deseas pedirlo?');
+});
+
+test('A successful draft update keeps its verified follow-up when the model repeats itself',async()=>{
+ const {runAgent}=require('./autonomous-agent');
+ const result=await runAgent({kind:'pos',intelligence:{enabled:()=>true,autonomousTurn:async()=>({tool:'update_draft',args:{}})},
+  tools:{update_draft:'write',reply:'reply'},state:()=>({}),execute:async()=>({ok:true,missing:['phone'],followUp:'Para continuar, nos falta:\n\n* Teléfono.'})});
+ assert.equal(result.text,'Para continuar, nos falta:\n\n* Teléfono.');
+ assert.equal(result.results.filter(x=>x.ok===true).length,1);
+});
+
+
+test('Nested WhatsApp attachments preserve type and caption',()=>{
+ const {messageContent,messageText,mediaKind}=require('./intelligence');
+ for(const [key,kind] of [['audioMessage','audio'],['imageMessage','image'],['documentMessage','document'],['videoMessage','other'],['liveLocationMessage','other']]){
+  const m={message:{ephemeralMessage:{message:{documentWithCaptionMessage:{message:{[key]:{caption:'Texto adjunto'}}}}}}};
+  assert.equal(mediaKind(messageContent(m)),kind);
+  assert.equal(messageText(m),['imageMessage','documentMessage','videoMessage'].includes(key)?'Texto adjunto':'');
  }
 });

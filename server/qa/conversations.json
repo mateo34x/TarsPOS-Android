@@ -1,0 +1,7 @@
+[
+  {"name":"aceptación natural","turns":[{"say":"te mando diez luquitas al nequi","tool":"set_mixed_amount","args":{"amount":10000}},{"say":"dale pues, así mismo","tool":"answer_transfer_proposal","args":{"decision":"accept"}}]},
+  {"name":"rechazo natural","turns":[{"say":"te mando diez luquitas al nequi","tool":"set_mixed_amount","args":{"amount":10000}},{"say":"nah, así no","tool":"answer_transfer_proposal","args":{"decision":"reject"}}]},
+  {"name":"corrección natural","turns":[{"say":"te mando diez luquitas al nequi","tool":"set_mixed_amount","args":{"amount":10000}},{"say":"mejor veinte mil","tool":"answer_transfer_proposal","args":{"decision":"correct","amount":20000}}]},
+  {"name":"pregunta no confirma","turns":[{"say":"¿y si mejor treinta?","tool":"answer_transfer_proposal","args":{"decision":"other"}}]},
+  {"name":"retiro de propuesta","turns":[{"say":"olvídalo, déjame pensarlo","tool":"decline_proposal","args":{}}]}
+]

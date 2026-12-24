@@ -11,6 +11,7 @@ const health=require('./session-guard').createSessionGuard();
 const {openAuth,atomicWrite}=require('./auth-store');
 const {createPOS,startUsbMonitor}=require('./commercial');
 const {start}=require('./app-api');
+const {messageContent,messageText}=require('./intelligence');
 const {inspect}=require('./recovery-store');
 let lib,sock,server,timer,heartbeat,currentStore,stopping=false,online=false,attempt=0,queue=Promise.resolve(),saved=Promise.resolve(),generation=0;
 const {inbound}=require('./inbound-ledger');
@@ -25,7 +26,7 @@ process.on('SIGINT',()=>flushExit(pair?1:0,'Proceso detenido. Datos conservados.
 process.on('uncaughtException',()=>flushExit(75,'Error fatal; revisar servicio.'));
 process.on('unhandledRejection',()=>flushExit(75,'Operación interrumpida; revisar servicio.'));
 async function proof(message,s,limit){
- const media=message.message?.ephemeralMessage?.message||message.message||{};
+ const media=messageContent(message);
  const meta=media.imageMessage||media.documentMessage||media.documentWithCaptionMessage?.message?.documentMessage;
  if(Number(meta?.fileLength)>limit)throw Error('Comprobante demasiado grande');
  let stream,timeout,expired=false;
@@ -107,7 +108,7 @@ async function connect(){
     if((m.key.fromMe&&sent.has(m.key.id))||(id&&seen.has(id)))continue;
     const handle=async()=>{
      remember(seen,id);
-     const body=m.message.conversation||m.message.extendedTextMessage?.text||'';
+     const body=messageText(m);
      if(await commercial.handle(m,current,body,()=>m.key.fromMe&&sent.has(m.key.id)))return;
      const self=[current.user?.id,current.user?.lid].filter(Boolean).map(x=>x.replace(/:\d+@/,'@'));
      if(m.key.fromMe&&self.includes(m.key.remoteJid.replace(/:\d+@/,'@'))&&['!ping','!estado'].includes(body.trim().toLowerCase()))await current.sendMessage(m.key.remoteJid,{text:'TARS POS · '+(body.trim().toLowerCase()==='!ping'?'Pong':health.snapshot().state)});
@@ -133,7 +134,7 @@ async function connect(){
   inbound(root,{install:true,storageOK:storage.ok})?.close();
   if(storage.ok)console.log('SQLite OK · WAL, reapertura y control de duplicados verificados.');
   else console.warn('SQLite no verificado. El registro autónomo sigue desactivado.');
-  assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
+  assert.equal(typeof require('./autonomous-agent').runAgent,'function','Módulo autónomo ausente');assert.equal(typeof require('./tool-schemas').validateArgs,'function','Esquemas de herramientas ausentes');assert.equal(typeof require('./tars-brain').collectDecision,'function','Módulo TARS Brain ausente');assert.equal(typeof require('./tars-runtime-bridge').createBridge,'function','Módulo TARS Runtime ausente');require('./business-settings').openBusiness(path.join(root,'data-pos'),()=> 'manual');console.log('CONFIGURACION Y MODULOS OK');return;}
  if(pair){
   if(hasLinkedAuth())throw Error('Sesión ya vinculada; no se reemplaza.');
   // Refuse corrupted or partially unreadable existing credentials instead of overwriting.
