@@ -79,7 +79,7 @@ const declinePurchase=t=>/^(?:(?:no )?nada(?: mas)?(?: (?:muchas )?gracias?)?|(?
 const simpleDecline=t=>/^(?:no|no gracias?|no por ahora)$/.test(courtesyText(t));
 const positiveFeedback=t=>/^(?:(?:muchas )?gracias? )?(?:(?:estaba|estuvo|quedo|esta) (?:muy )?(?:delicioso|rico|sabroso|bueno|excelente)|(?:muy )?(?:rico|delicioso|sabroso)|todo (?:muy )?(?:rico|delicioso|bien|excelente)|me gusto(?: mucho)?|nos gusto(?: mucho)?)(?: gracias?)?$/.test(courtesyText(t));
 const RECENT_DELIVERY_MS=24*60*60*1000, DRAFT_WAIT_MS=10*60*1000, REMIND_MS=5*60*1000, RESUME_MS=10*60*1000;
-const TARS_BRAIN=()=>process.env.TARS_BRAIN!=='legacy';
+const TARS_BRAIN=()=>true;
 /*SHARED*/
 // Solicitud a medias (faltan datos o la ubicación): recordatorio único a los 5 minutos y los datos se conservan.
 const dataCaptureDraft=o=>!!o&&['collect_details','choose_delivery','location'].includes(o.stage)&&!o.editField;
@@ -1159,7 +1159,7 @@ function autonomousPOS(m,s,body,chat,alias){
 }
 async function autonomousPOSInner(m,s,body,chat,alias){
  const {runAgent}=require('./autonomous-agent');
- const BRAIN=require('./tars-brain'),brainOn=process.env.TARS_BRAIN!=='legacy';
+ const BRAIN=require('./tars-brain'),brainOn=true;
  const unavailable=()=>s.sendMessage(chat,{text:UNAVAILABLE});
  const synthetic=autonomousLab&&/^1000000000[1-9]@lid$/.test(chat),live=!autonomousLab&&intelligence.autonomousEnabled?.('pos')===true;
  if(!synthetic&&!live||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
@@ -1602,7 +1602,7 @@ async function autonomousPOSInner(m,s,body,chat,alias){
  if(sent?.key?.id&&draft()?.askTransfer&&!draft().askTransfer.offerId&&result.results.some(row=>row.ok&&row.transferProposal)){draft().askTransfer.offerId=sent.key.id;save();}
  session.history=[...(session.history||[]),{role:'user',text:safeIncoming},...(muted?[]:[{role:'assistant',text:result.text}])].slice(-24);
  session.fails=result.results.some(row=>row.ok===false||(row.ok!==true&&row.error))?(session.fails||0)+1:0;save();
- if(session.fails>=3){session.fails=0;save();try{const handoff=await execute('handoff',{});if(handoff.ok&&handoff.verifiedText)await s.sendMessage(chat,{text:handoff.verifiedText});}catch{}}
+ // Tool failures do not automatically transfer conversational ownership.
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
  return true;
 }
@@ -1611,12 +1611,12 @@ let chain=Promise.resolve();async function handle(m,s,body){let chat=m.key?.remo
 const matches=own?[]:draftStore.all().filter(o=>sameCustomer(o,chat,alias));
 const drafts=matches.filter(o=>!['confirmed','cancelled'].includes(o.stage)&&db.active[o.chat]===o.id);
 let active=draftStore.get(db.active[chat])||drafts.find(o=>o.chat===alias)||drafts[0];
-if(!own&&drafts.length>1&&!drafts.every(o=>o.id===active?.id)){
+if(!agentOnly&&!own&&drafts.length>1&&!drafts.every(o=>o.id===active?.id)){
  await s.sendMessage(chat,{text:'Hay varias solicitudes abiertas. Pide atención humana para revisar la correcta.'});return true;
 }
 const humanKey=humanChats()[chat]?chat:Object.keys(humanChats()).find(k=>own?sameCustomer(draftStore.get(humanChats()[k].order),chat,null):matches.some(o=>o.id===humanChats()[k].order));
 let raw=customerContent(m);if(raw===null)return false;body=raw;let t=norm(body),cmd=t.split(/\s+/)[0];let admin=own&&self&&['!pos','!posdemo','!pospedidos','!posprecio','!posdomicilio','!pospago','!posgrupo','!posreimprimir','!poshumano','!posretomar'].includes(cmd);if(!admin){if(own&&humanKey&&!self){const h=humanChats()[humanKey];humanReplied(h);h.at=Date.now();inboxLog(h,'out',body||'[Archivo multimedia]',m.key.id);save();return true;}if(own&&!(self&&active?.test))return false;if(!own&&((!db.enabled&&service().open)||active?.test))return false;if(own&&t.startsWith('!')&&!['!pedido','!poscancelar'].includes(cmd))return false;}
-let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&!admin&&autonomousLab&&!/^1000000000[1-9]@lid$/.test(chat))return autonomousPOS(m,s,body,chat,alias);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;if(!own&&!admin&&autonomousLab)return autonomousPOS(m,s,body,chat,alias);let turnPlan=null,agentPlan=null;
+let stamp=Number(m.messageTimestamp);if(stamp&&Date.now()/1000-stamp>600)return true;let mk=m.key.id?(active?.chat||draftStore.get(humanChats()[humanKey]?.order)?.chat||chat)+'|'+m.key.id:null;if(mk&&seen.has(mk))return true;remember(mk);if(!own&&!admin&&agentOnly&&!autonomousLab){if(humanKey&&await humanIncoming(m,s,humanKey,body))return true;return autonomousPOS(m,s,body,chat,alias);}if(!own&&!admin&&autonomousLab&&!/^1000000000[1-9]@lid$/.test(chat))return autonomousPOS(m,s,body,chat,alias);if(!own&&await captureDeliveryIncoming(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await captureLocationChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!own&&await acceptAssistedChange(s,chat,m,body,matches,humanChats()[humanKey||chat]))return true;if(!admin&&(!own||(own&&self&&active?.test&&draftStore.get(humanChats()[chat]?.order)?.test))&&await humanIncoming(m,s,humanKey||chat,body))return true;if(!own&&!admin&&autonomousLab)return autonomousPOS(m,s,body,chat,alias);let turnPlan=null,agentPlan=null;
 const router=createTurnRouter(intelligence,'pos',{scope:active?.chat||chat,stage:active?.stage||'idle',media:mediaKind(msgContent(m)||{}),test:own||admin||!!active?.test});
 async function askAI(control=false){if(agentPlan)return null;turnPlan=await router.ask(body,{control});if(turnPlan)s=conversationSocket(s,[chat,active?.chat],turnPlan);return turnPlan;}
 try{
