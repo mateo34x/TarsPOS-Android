@@ -330,7 +330,7 @@ function createTurnRouter(ai,kind,{scope='',stage='idle',media='text',test=false
 
 function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now,syntheticAutonomous=false,liveAutonomous=true}={}){
  const root=path.join(home,'.tars-intelligence'),cache=new Map(),recent=new Map();
- const brainOn=()=>process.env.TARS_BRAIN!=='legacy'&&config()?.brain!=='legacy';
+ const brainOn=()=>true;
  let busy=false,cooldown=null,lastFailure=null,strictSupported=true,failStreak=0;
  const credentialKey=c=>crypto.createHash('sha256').update(c.account+'|'+c.token).digest('hex');
  const coolingDown=c=>!!(c&&cooldown&&cooldown.account===c.account&&now()<cooldown.until&&
