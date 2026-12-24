@@ -1,0 +1,159 @@
+'use strict';
+// TARS Runtime como motor de conversación del POS (TARS_ENGINE=runtime).
+// El runtime decide y redacta la conversación; el POS conserva catálogo, impresión, pagos, panel y apps.
+// Este módulo solo traduce: mensajes de WhatsApp -> runtime, y pedidos del runtime <-> pedidos del POS.
+const path=require('node:path');
+const {AsyncLocalStorage}=require('node:async_hooks');
+const {createRuntime}=require('./rt-runtime');
+const {createStore}=require('./rt-store');
+const {createPosDomain}=require('./rt-domain-pos');
+const AG=require('./rt-agent');
+
+const engineOn=()=>process.env.TARS_ENGINE==='runtime';
+// Etapas del flujo anterior que esperan a una persona (cotización manual, comprobante en revisión): no se pueden adoptar.
+const STAFF_STAGES=new Set(['quote','verify_transfer']);
+
+function createBridge(api){
+ const als=new AsyncLocalStorage();
+ const store=createStore({file:path.join(api.dir,'runtime-state.json')});
+ store.newOrderId=()=>String(api.db.next++).padStart(4,'0');   // un solo número de pedido para cliente, POS y apps
+ let runtime=null,domain=null,signature='',lastSock=null,timer=null;
+ const clean=v=>String(v??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,80);
+
+ const catalog=()=>api.PRODUCTS.flatMap((p,i)=>api.activeProduct(i)?[{id:i,name:p.name,price:p.price}]:[]);
+ const agent={name:'pos-intelligence',async decide(view){
+  const scope=als.getStore()?.scope||'';
+  const payload={message:{text:view.message.text,media:view.message.media},history:(view.history||[]).slice(-8).map(h=>({role:h.role,text:String(h.text).slice(0,300)})),state:view.state,tools:AG.compactTools(view.tools),results:AG.compactResults(view.results)};
+  const plan=await api.intelligence.runtimeDecide?.(payload,{scope,system:AG.SYSTEM});
+  if(!plan||typeof plan.tool!=='string')throw new Error('http_unavailable');
+  return plan;
+ }};
+ const transport={send:async(jid,text)=>{if(lastSock)await lastSock.sendMessage(jid,{text});}};
+
+ function ensureRuntime(){
+  const cat=catalog(),name=clean(api.profile().name)||'el negocio',sig=JSON.stringify([cat,name]);
+  if(runtime&&sig===signature)return runtime;
+  domain=createPosDomain({catalog:cat,business:name,
+   quote:()=>{const r=als.getStore()?.rate;return r?{fee:r.fee}:null;},
+   open:()=>api.service().open!==false,
+   closedMessage:()=>String(api.service().message||''),
+   profile:()=>({...api.profile(),name})});
+  runtime=createRuntime({agent,domain,store,transport,config:{agentHedgeMs:0,agentRetries:0,agentTimeoutMs:20000}});
+  signature=sig;return runtime;
+ }
+
+ // ── Solicitudes a medias del flujo anterior: la IA se hace cargo, sin borrar nada a mano ──────────────────────────
+ function posDraftOf(chat){
+  const id=api.db.active?.[chat],o=id?api.draftStore.get(id):null;
+  return o&&api.draftStore.isDraft(o)&&!o.test&&!['confirmed','cancelled'].includes(o.stage)?o:null;
+ }
+ // true: se adoptó (o no había nada); false: la solicitud espera a una persona y no se puede adoptar.
+ function adopt(chat){
+  const o=posDraftOf(chat);if(!o)return true;
+  if(STAFF_STAGES.has(o.stage)||o.proof)return false;
+  const ch=store.chat(chat);
+  if(!ch.draft){
+   const d=domain.newDraft();
+   d.items=(o.items||[]).filter(x=>api.activeProduct(x.i)&&Number.isSafeInteger(x.q)&&x.q>0).map(x=>({i:x.i,q:x.q}));
+   d.delivery=o.delivery||null;d.name=o.recipientName||null;d.phone=o.recipientPhone||null;d.address=o.address||null;
+   d.payment=o.payment||null;d.transferAmount=Number.isSafeInteger(o.transferAmount)?o.transferAmount:null;
+   d.observations=String(o.notes||o.observations||'');
+   if(d.delivery==='delivery'&&o.deliveryPricingMode&&Number.isFinite(o.deliveryFee))d.quote={fee:o.deliveryFee};
+   ch.draft=d;
+   try{domain.advance({chat:ch,store,message:{text:''}});}catch{}
+   ch.lastAt=ch.lastAt||o.createdAt||Date.now();
+  }
+  o.stage='cancelled';o.cancelledBy='adopted-by-runtime';delete api.db.active[chat];
+  if(api.db.draftTimers)delete api.db.draftTimers[o.id];
+  api.save();store.save();return true;
+ }
+
+ // ── Sincronización de pedidos registrados ──────────────────────────────────────────────────────────────────────────
+ const STATUS_OF={dispatched:'dispatched',delivered:'delivered'};
+ function posToRuntime(chat){
+  for(const ro of Object.values(store.orders())){
+   if(ro.chat!==chat)continue;const o=api.draftStore.get(ro.id);if(!o||o.stage==='draft')continue;
+   const was=ro.status;
+   if(o.verified===true&&ro.verified!==true){ro.verified=true;ro.paymentStatus='Pago verificado';}
+   if(o.stage==='cancelled')ro.status='cancelled';
+   else if(STATUS_OF[o.fulfillment])ro.status=STATUS_OF[o.fulfillment];
+   else if(ro.status==='dispatched'||ro.status==='delivered')ro.status='received';
+   else if(ro.status==='verifying'&&(o.payment==='cash'||ro.verified))ro.status='received';
+   if(ro.status!==was)ro.statusAt=Date.now();
+  }
+ }
+ async function register(s,chat,ro,m,alias){
+  const ch=store.chat(chat),proofSaved=ch.posProof||null;
+  const o={id:ro.id,chat,whatsappAlias:alias||null,name:clean(m?.pushName)||'Cliente',test:false,source:'whatsapp',engine:'runtime',
+   createdAt:ro.createdAt||Date.now(),customerAcceptedAt:ro.createdAt||Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',
+   items:ro.items.map(x=>({i:x.i,q:x.q})),delivery:ro.delivery,deliveryFee:ro.deliveryFee||0,chargeFee:ro.chargeFee||0,joinedWith:ro.joinedWith||null,
+   recipientName:ro.name,recipientPhone:ro.phone,address:ro.address||null,payment:ro.payment,notes:ro.observations||'',verified:false};
+  if(Number.isSafeInteger(ro.transferAmount))o.transferAmount=ro.transferAmount;
+  if(ro.delivery==='delivery'){
+   o.deliveryPricingMode='auto';const r=ch.posRate;
+   if(r){o.coords=r.coords;o.km=r.km;o.routeProvider=r.provider||null;o.deliverySurcharge=r.surcharge??0;}
+  }
+  if(ro.payment!=='cash')o.proof={...(proofSaved||{id:'runtime',receivedAt:Date.now()})};
+  delete ch.posProof;
+  await api.register(s,o);
+ }
+ async function runtimeToPos(s,chat,alias,m){
+  for(const ro of Object.values(store.orders())){
+   if(ro.chat!==chat)continue;const o=api.draftStore.get(ro.id);
+   if(!o){if(ro.status!=='cancelled')await register(s,chat,ro,m,alias);continue;}
+   if(o.stage==='cancelled')continue;
+   if(ro.status==='cancelled'){o.stage='cancelled';delete api.db.active[chat];api.save();await api.notice(s,`🔴 Pedido #${o.id} cancelado por el cliente.`);continue;}
+   let changed=false;
+   if(ro.payment!==o.payment){o.payment=ro.payment;changed=true;await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);}
+   if(Number.isSafeInteger(ro.transferAmount)&&ro.transferAmount!==o.transferAmount){o.transferAmount=ro.transferAmount;changed=true;}
+   for(const k of ['deliveryFee','chargeFee','joinedWith'])if((ro[k]??(k==='joinedWith'?null:0))!==(o[k]??(k==='joinedWith'?null:0))){o[k]=ro[k]??(k==='joinedWith'?null:0);changed=true;}
+   if(ro.payment!=='cash'&&!o.proof){const ch=store.chat(chat);o.proof={...(ch.posProof||{id:'runtime',receivedAt:Date.now()})};delete ch.posProof;changed=true;}
+   if(changed)api.save();
+  }
+ }
+
+ // ── Turno ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+ async function turn(m,s,body,chat,alias,{content={},kind='text',begin,hasHuman=false}={}){
+  lastSock=s;ensureRuntime();start();
+  const ch=store.chat(chat);
+  if(ch.mode==='human'&&ch.posHuman&&!hasHuman){runtime.staffRelease(chat);ch.posHuman=false;}
+  if(!adopt(chat)){
+   const target=posDraftOf(chat);
+   await api.changeHuman(s,target,true,'customer',{...m.key,fromMe:false},body||'[Adjunto]');
+   await s.sendMessage(chat,{text:'Tu solicitud anterior quedó en revisión de un encargado, que continuará atendiéndote por este chat.'});
+   return true;
+  }
+  posToRuntime(chat);
+  let media=null;const text=String(body||'');
+  if(content.locationMessage){const l=content.locationMessage;media={type:'location',lat:l.degreesLatitude,lng:l.degreesLongitude};}
+  else if(kind==='image'||kind==='document')media={type:'image',id:m.key?.id};
+  else if(kind==='audio')media={type:'audio'};
+  let rate=null;
+  if(media?.type==='location'&&Number.isFinite(media.lat)&&Number.isFinite(media.lng)&&Math.abs(media.lat)<=90&&Math.abs(media.lng)<=180&&api.deliveryAuto()){
+   try{const r=await api.quote({lat:media.lat,lng:media.lng},Date.now());if(r&&Number.isSafeInteger(r.fee)&&r.fee>=0&&r.fee<=99999999){rate=r;ch.posRate={coords:{lat:media.lat,lng:media.lng},km:r.km,provider:r.provider,surcharge:r.surcharge};}}catch{console.warn('[POS rutas] Cotización automática no disponible');}
+  }
+  if(media?.type==='image'){
+   const d=ch.draft,expecting=(d&&d.stage==='need_proof')||(ch.payChange&&ch.payChange.stage==='need_proof');
+   if(expecting){const tmp={proof:{id:m.key?.id,receivedAt:Date.now()},test:false};await api.captureProof(s,tmp,m);ch.posProof={...tmp.proof};}
+  }
+  await als.run({scope:chat,rate},()=>runtime.handle({chatId:chat,id:m.key?.id,text,media}));
+  await runtimeToPos(s,chat,alias,m);
+  if(ch.mode==='human'&&ch.humanBy==='bot'&&!ch.posHuman){
+   ch.posHuman=true;store.save();
+   const rows=Object.values(store.orders()).filter(x=>x.chat===chat).sort((a,b)=>Number(b.id)-Number(a.id));
+   const target=(rows[0]&&api.draftStore.get(rows[0].id))||begin?.(false);
+   if(target)await api.changeHuman(s,target,true,'customer',{...m.key,fromMe:false},body||'[Adjunto]');
+  }
+  return true;
+ }
+
+ // Recordatorios (5 min) y reanudación: el runtime los envía solo; también sincroniza pedidos pendientes de registrar.
+ function start(){
+  if(timer)return;
+  timer=setInterval(async()=>{try{if(!lastSock||!runtime)return;await runtime.sweep();}catch(e){console.warn('[TARS runtime] recordatorio:',e.message);}},60000);
+  timer.unref?.();
+ }
+ function stop(){if(timer){clearInterval(timer);timer=null;}}
+ return {turn,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
+}
+module.exports={createBridge,engineOn};

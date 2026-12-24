@@ -1152,6 +1152,20 @@ function splitEmbeddedContact(address,{needPhone,needName}){
  return rest?{address:rest,phone:needPhone?found[1]:null,name}:null;
 }
 const autonomousQueues=new Map();
+// ── TARS Runtime (v27) como motor de conversación: TARS_ENGINE=runtime ─────────────────────────────────────────────
+const RUNTIME_ON=()=>process.env.TARS_ENGINE==='runtime';
+let runtimeBridge=null;
+async function runtimeRegister(s,o){
+ db.orders[o.id]=o;o.printStatus=autoPrint()?'sending':skipped();save();await printOrder(o);
+ await adminNotice(s,`🟢 Pedido #${o.id} registrado. ${printLabel(o)}`);
+ if(o.printStatus==='uncertain')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);
+ if(o.payment!=='cash'&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);
+}
+function getRuntimeBridge(){
+ return runtimeBridge??=require('./tars-runtime-bridge').createBridge({dir,db,save,PRODUCTS,activeProduct,profile,service,intelligence,draftStore,
+  quote:(coords,at)=>quoteDelivery(coords,at),deliveryAuto:()=>deliveryMode()==='auto'&&routingConfigured(),
+  captureProof,changeHuman,register:runtimeRegister,notice:adminNotice});
+}
 function autonomousPOS(m,s,body,chat,alias){
  const previous=autonomousQueues.get(chat)||Promise.resolve();
  const run=previous.catch(()=>{}).then(()=>autonomousPOSInner(m,s,body,chat,alias));
@@ -1675,6 +1689,11 @@ if(cmd==='!posreimprimir'){if(printerMode()==='off'){await reply('Activa impresi
 // Intelligence is the sole dialogue entry point when enabled. The existing
 // order engine is a tool, and receives only the original data or a canonical
 // read-only operation chosen by the agent.
+if(!own&&!admin&&!active?.test&&agentOnly&&RUNTIME_ON()){
+ const content=msgContent(m)||{},kind=mediaKind(content);
+ if(kind==='text'||kind==='audio'||kind==='image'||content.locationMessage||kind==='document'&&content.documentMessage?.mimetype==='application/pdf')
+  return getRuntimeBridge().turn(m,s,body,chat,alias,{content,kind,begin,hasHuman:!!humanKey});
+}
 if(!own&&!admin&&!active?.test){
  const media=msgContent(m),kind=mediaKind(media);
  const unsupported=kind==='audio'||kind==='other'||kind==='document'&&media.documentMessage?.mimetype!=='application/pdf'||(kind==='image'||kind==='document')&&active?.stage!=='proof';
