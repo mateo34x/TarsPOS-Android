@@ -14,7 +14,9 @@ Volver atrás: borrar esa línea y reiniciar. Los pedidos ya registrados siguen 
 
 ## Qué hace
 - Cada mensaje de cliente (texto, ubicación, foto o PDF de comprobante, audio) va al runtime. Responde el runtime.
-- Un pedido registrado por el runtime se crea en el POS con el mismo número, se imprime y avisa al encargado.
+- Pedido en efectivo: se crea en el POS con el mismo número, se imprime y avisa al encargado.
+- Pedido por transferencia o pago mixto: se crea en el POS como "verificar transferencia" (etapa verify_transfer), sin imprimir ni entrar a preparación. El encargado lo aprueba o rechaza desde la app (Verificar pago) o con `!pospago <n>`. Al aprobar, el POS lo confirma, lo imprime y avisa al cliente; el runtime recibe el pago como verificado. Al rechazar, el POS pide nuevo comprobante y el runtime queda esperándolo; el siguiente comprobante vuelve el pedido a verificación.
+- Pedidos por transferencia que una versión anterior dejó confirmados y sin verificar (con comprobante, sin despachar) se devuelven solos a verificación al primer mensaje; al aprobarlos se imprimen otra vez.
 - Antes de cada turno, el estado del POS (despachado, entregado, cancelado, pago verificado) pasa al runtime.
 - Después de cada turno, el pago, el monto de transferencia, el domicilio y las cancelaciones del runtime pasan al POS.
 - La cotización de domicilio usa la ruta automática del POS (si está en modo automático y con clave). Si no, el cliente pasa a un encargado.

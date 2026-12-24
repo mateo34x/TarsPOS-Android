@@ -151,17 +151,59 @@ test('con TARS_ENGINE sin definir el comportamiento anterior no cambia',async t=
  await f.say(pos,'quiero info');assert.equal(calls.length,0);
 });
 
-test('transferencia: comprobante por foto, pedido en el POS con comprobante pendiente de verificar y el pago verificado en el panel',async t=>{
- const {f,pos}=await start(t,{'quiero un arroz personal para recoger, transferencia, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'transfer',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]]});
- await f.say(pos,'quiero un arroz personal para recoger, transferencia, Mateo 3107996853');await f.say(pos,'sí');
- assert.equal(f.read().orders['0001'],undefined);
- await f.photo(pos);
+const SAY='quiero un arroz personal para recoger, transferencia, Mateo 3107996853';
+const SCRIPT={[SAY]:[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'transfer',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]]};
+async function paidByTransfer(t){
+ const {f,pos}=await start(t,SCRIPT);
+ await f.say(pos,SAY);await f.say(pos,'sí');await f.photo(pos);
+ return {f,pos};
+}
+
+test('transferencia: el pedido queda pendiente de verificar (sin imprimir ni preparar) y se aprueba desde la app',async t=>{
+ const {f,pos}=await paidByTransfer(t);
  const o=f.read().orders['0001'];
  assert.ok(o);assert.equal(o.payment,'transfer');assert.equal(o.verified,false);assert.ok(o.proof);
- assert.ok(f.admin().some(x=>/revisa la transferencia/.test(x)));
- const db=f.read();db.orders['0001'].verified=true;f.write(db);
+ assert.equal(o.stage,'verify_transfer');assert.equal(o.fulfillment,undefined);assert.equal(f.prints(),0);
+ assert.ok(f.admin().some(x=>/pendiente de verificar el pago/.test(x)));
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ const v=f.read().orders['0001'];
+ assert.equal(v.stage,'confirmed');assert.equal(v.verified,true);assert.equal(v.fulfillment,'preparing');assert.equal(f.prints(),1);
  const pos2=f.make({intelligence:scripted({}).intelligence});await pos2.appAction(f.socket,{action:'enabled',value:true},false,'qa');
  await f.say(pos2,'gracias');
  const st=JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
- assert.equal(st.orders['0001'].verified,true);
+ assert.equal(st.orders['0001'].verified,true);assert.equal(st.orders['0001'].status,'received');
+});
+
+test('transferencia: si el encargado rechaza el comprobante, el runtime pide uno nuevo y el pedido vuelve a verificación',async t=>{
+ const {f,pos}=await paidByTransfer(t);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'reject'},false,'qa');
+ let o=f.read().orders['0001'];assert.equal(o.stage,'proof');assert.equal(o.proof,undefined);
+ await f.say(pos,'hola');
+ let st=JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
+ assert.equal(st.orders['0001'].proofRejected,true);assert.ok(st.chats[customer].payChange);
+ await f.photo(pos);
+ o=f.read().orders['0001'];assert.equal(o.stage,'verify_transfer');assert.ok(o.proof);assert.equal(f.prints(),0);
+ assert.ok(f.admin().some(x=>/nuevo comprobante/.test(x)));
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ assert.equal(f.read().orders['0001'].stage,'confirmed');
+});
+
+test('pedido por transferencia confirmado por una versión anterior vuelve a verificación y se puede aprobar',async t=>{
+ const {f,pos}=await paidByTransfer(t);
+ const db=f.read();Object.assign(db.orders['0001'],{stage:'confirmed',fulfillment:'preparing',confirmedAt:Date.now()});f.write(db);
+ const pos2=f.make({intelligence:scripted({}).intelligence});await pos2.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.say(pos2,'gracias');
+ const o=f.read().orders['0001'];assert.equal(o.stage,'verify_transfer');assert.equal(o.fulfillment,undefined);
+ await pos2.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ assert.equal(f.read().orders['0001'].verified,true);
+});
+
+test('pago mixto: queda pendiente de verificar y al aprobar se divide transferencia y efectivo',async t=>{
+ const M='quiero dos arroz personal para recoger, mixto, transfiero 1000, Mateo 3107996853';
+ const {f,pos}=await start(t,{[M]:[['save_info',{items:[{i:0,q:2}],delivery:'pickup',payment:'mixed',transferAmount:1000,name:'Mateo',phone:'3107996853',quotes:{items:'dos arroz personal',transferAmount:'transfiero 1000'}}]]});
+ await f.say(pos,M);await f.say(pos,'sí');await f.say(pos,'sí');await f.photo(pos);
+ const o=f.read().orders['0001'];
+ assert.ok(o);assert.equal(o.payment,'mixed');assert.equal(o.stage,'verify_transfer');assert.equal(f.prints(),0);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ const v=f.read().orders['0001'];assert.equal(v.stage,'confirmed');assert.equal(v.verified,true);assert.equal(v.transferAmount,1000);
 });

@@ -14,6 +14,7 @@ const engineOn=()=>process.env.TARS_ENGINE==='runtime';
 const STAFF_STAGES=new Set(['quote','verify_transfer']);
 
 function createBridge(api){
+ let repaired=false;
  const als=new AsyncLocalStorage();
  const store=createStore({file:path.join(api.dir,'runtime-state.json')});
  store.newOrderId=()=>String(api.db.next++).padStart(4,'0');   // un solo número de pedido para cliente, POS y apps
@@ -74,6 +75,11 @@ function createBridge(api){
   for(const ro of Object.values(store.orders())){
    if(ro.chat!==chat)continue;const o=api.draftStore.get(ro.id);if(!o||o.stage==='draft')continue;
    const was=ro.status;
+   if(o.stage==='proof'&&!o.proof&&ro.status==='verifying'&&!ro.proofRejected){
+    ro.proofRejected=true;ro.paymentStatus='Comprobante rechazado; falta nuevo comprobante';
+    const ch=store.chat(chat);if(!ch.payChange&&!ch.draft)ch.payChange={orderId:ro.id,payment:ro.payment,transferAmount:ro.transferAmount??null,stage:'need_proof'};
+   }
+   if(o.stage==='verify_transfer'&&ro.proofRejected){delete ro.proofRejected;ro.paymentStatus='Comprobante recibido; pendiente de verificación';}
    if(o.verified===true&&ro.verified!==true){ro.verified=true;ro.paymentStatus='Pago verificado';}
    if(o.stage==='cancelled')ro.status='cancelled';
    else if(STATUS_OF[o.fulfillment])ro.status=STATUS_OF[o.fulfillment];
@@ -85,9 +91,10 @@ function createBridge(api){
  async function register(s,chat,ro,m,alias){
   const ch=store.chat(chat),proofSaved=ch.posProof||null;
   const o={id:ro.id,chat,whatsappAlias:alias||null,name:clean(m?.pushName)||'Cliente',test:false,source:'whatsapp',engine:'runtime',
-   createdAt:ro.createdAt||Date.now(),customerAcceptedAt:ro.createdAt||Date.now(),confirmedAt:Date.now(),stage:'confirmed',fulfillment:'preparing',
+   createdAt:ro.createdAt||Date.now(),customerAcceptedAt:ro.createdAt||Date.now(),confirmedAt:Date.now(),stage:ro.payment==='cash'?'confirmed':'verify_transfer',
    items:ro.items.map(x=>({i:x.i,q:x.q})),delivery:ro.delivery,deliveryFee:ro.deliveryFee||0,chargeFee:ro.chargeFee||0,joinedWith:ro.joinedWith||null,
    recipientName:ro.name,recipientPhone:ro.phone,address:ro.address||null,payment:ro.payment,notes:ro.observations||'',verified:false};
+  if(ro.payment==='cash')o.fulfillment='preparing';
   if(Number.isSafeInteger(ro.transferAmount))o.transferAmount=ro.transferAmount;
   if(ro.delivery==='delivery'){
    o.deliveryPricingMode='auto';const r=ch.posRate;
@@ -107,14 +114,27 @@ function createBridge(api){
    if(ro.payment!==o.payment){o.payment=ro.payment;changed=true;await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);}
    if(Number.isSafeInteger(ro.transferAmount)&&ro.transferAmount!==o.transferAmount){o.transferAmount=ro.transferAmount;changed=true;}
    for(const k of ['deliveryFee','chargeFee','joinedWith'])if((ro[k]??(k==='joinedWith'?null:0))!==(o[k]??(k==='joinedWith'?null:0))){o[k]=ro[k]??(k==='joinedWith'?null:0);changed=true;}
-   if(ro.payment!=='cash'&&!o.proof){const ch=store.chat(chat);o.proof={...(ch.posProof||{id:'runtime',receivedAt:Date.now()})};delete ch.posProof;changed=true;}
+   if(o.stage==='proof'&&!o.proof){
+    const ch=store.chat(chat);
+    if(ch.posProof){o.proof={...ch.posProof};delete ch.posProof;o.stage='verify_transfer';delete ro.proofRejected;changed=true;await api.notice(s,`Pedido #${o.id}: el cliente envió un nuevo comprobante. Verifica la transferencia en la app o con !pospago ${o.id}.`);}
+   }else if(ro.payment!=='cash'&&!o.proof&&o.stage==='confirmed'){const ch=store.chat(chat);o.proof={...(ch.posProof||{id:'runtime',receivedAt:Date.now()})};delete ch.posProof;changed=true;}
    if(changed)api.save();
   }
  }
 
+ // Pedidos por transferencia registrados por una versión anterior ya confirmados sin verificar: vuelven a "verificar pago".
+ function repairLegacy(){
+  let n=0;
+  for(const o of Object.values(api.db.orders||{})){
+   if(o.engine!=='runtime'||o.test||o.stage!=='confirmed'||o.payment==='cash'||o.verified===true)continue;
+   if(!['pending','preparing'].includes(o.fulfillment||'preparing')||!o.proof)continue;
+   o.stage='verify_transfer';delete o.fulfillment;o.legacyRepaired=Date.now();n++;
+  }
+  if(n){api.save();console.warn('[TARS runtime] '+n+' pedido(s) por transferencia volvieron a pendiente de verificación');}
+ }
  // ── Turno ──────────────────────────────────────────────────────────────────────────────────────────────────────────
  async function turn(m,s,body,chat,alias,{content={},kind='text',begin,hasHuman=false}={}){
-  lastSock=s;ensureRuntime();start();
+  lastSock=s;ensureRuntime();start();if(!repaired){repaired=true;try{repairLegacy();}catch(e){console.warn('[TARS runtime] reparación:',e.message);}}
   const ch=store.chat(chat);
   if(ch.mode==='human'&&ch.posHuman&&!hasHuman){runtime.staffRelease(chat);ch.posHuman=false;}
   if(!adopt(chat)){

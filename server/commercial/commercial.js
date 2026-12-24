@@ -1156,7 +1156,9 @@ const autonomousQueues=new Map();
 const RUNTIME_ON=()=>process.env.TARS_ENGINE==='runtime';
 let runtimeBridge=null;
 async function runtimeRegister(s,o){
- db.orders[o.id]=o;o.printStatus=autoPrint()?'sending':skipped();save();await printOrder(o);
+ db.orders[o.id]=o;
+ if(o.stage==='verify_transfer'){save();await adminNotice(s,`🟡 Pedido #${o.id} recibido con ${o.payment==='mixed'?'pago mixto':'transferencia'}: pendiente de verificar el pago. Se imprimirá al aprobarlo. Apruébalo o recházalo en la app (Verificar pago) o con !pospago ${o.id}.`);return;}
+ o.printStatus=autoPrint()?'sending':skipped();save();await printOrder(o);
  await adminNotice(s,`🟢 Pedido #${o.id} registrado. ${printLabel(o)}`);
  if(o.printStatus==='uncertain')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);
  if(o.payment!=='cash'&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);
