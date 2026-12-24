@@ -38,6 +38,7 @@ function createBridge(api){
    quote:()=>{const r=als.getStore()?.rate;return r?{fee:r.fee}:null;},
    open:()=>api.service().open!==false,
    closedMessage:()=>String(api.service().message||''),
+   auto:()=>!!api.deliveryAuto(),
    queue:st=>{const ids=api.queueIds?api.queueIds():null;if(!ids)return Object.values(st.orders()).filter(o=>['received','preparing'].includes(o.status)&&(o.payment==='cash'||o.verified===true));const by=new Map(Object.values(st.orders()).map(o=>[o.id,o]));return ids.map(id=>by.get(id)).filter(o=>o&&['received','preparing'].includes(o.status));},
    profile:()=>({...api.profile(),name})});
   runtime=createRuntime({agent,domain,store,transport,config:{agentHedgeMs:0,agentRetries:0,agentTimeoutMs:20000}});
@@ -47,7 +48,7 @@ function createBridge(api){
  // ── Solicitudes a medias del flujo anterior: la IA se hace cargo, sin borrar nada a mano ──────────────────────────
  function posDraftOf(chat){
   const id=api.db.active?.[chat],o=id?api.draftStore.get(id):null;
-  return o&&api.draftStore.isDraft(o)&&!o.test&&!['confirmed','cancelled'].includes(o.stage)?o:null;
+  return o&&o.engine!=='runtime'&&api.draftStore.isDraft(o)&&!o.test&&!['confirmed','cancelled'].includes(o.stage)?o:null;
  }
  // true: se adoptó (o no había nada); false: la solicitud espera a una persona y no se puede adoptar.
  function adopt(chat){
@@ -115,8 +116,9 @@ function createBridge(api){
   if(ro.payment==='cash')o.fulfillment='preparing';
   if(Number.isSafeInteger(ro.transferAmount))o.transferAmount=ro.transferAmount;
   if(ro.delivery==='delivery'){
-   o.deliveryPricingMode='auto';const r=ch.posRate;
-   if(r){o.coords=r.coords;o.km=r.km;o.routeProvider=r.provider||null;o.deliverySurcharge=r.surcharge??0;}
+   const r=ch.posRate,man=ch.posManual;
+   if(man){o.deliveryPricingMode='manual';o.coords=man.coords;delete ch.posManual;}
+   else{o.deliveryPricingMode='auto';if(r){o.coords=r.coords;o.km=r.km;o.routeProvider=r.provider||null;o.deliverySurcharge=r.surcharge??0;}}
   }
   if(ro.payment!=='cash')o.proof={...(proofSaved||{id:'runtime',receivedAt:Date.now()})};
   delete ch.posProof;
@@ -160,6 +162,31 @@ function createBridge(api){
   }
   if(n){api.save();console.warn('[TARS runtime] '+n+' pedido(s) por transferencia volvieron a pendiente de verificación');}
  }
+
+ // ── Cotización de domicilio por el encargado ──────────────────────────────────────────────────────────────────────
+ function quoteStubOf(chat){return Object.values(api.db.whatsappDrafts||{}).find(o=>o.engine==='runtime'&&o.stage==='quote'&&o.rtQuoteChat===chat)||null;}
+ function dropStub(o){delete api.db.whatsappDrafts[o.id];if(api.db.active[o.chat]===o.id)delete api.db.active[o.chat];if(api.db.draftTimers)delete api.db.draftTimers[o.id];}
+ async function syncQuoteStub(s,chat,alias,m){
+  const ch=store.chat(chat),aq=ch.draft&&ch.draft.awaitingQuote,stub=quoteStubOf(chat);
+  if(!aq){if(stub){dropStub(stub);api.save();}return;}
+  const d=ch.draft,fields={items:(d.items||[]).map(x=>({i:x.i,q:x.q})),delivery:'delivery',address:d.address||'',recipientName:d.name||'Cliente',recipientPhone:d.phone||'',payment:d.payment||null,coords:{lat:aq.loc.lat,lng:aq.loc.lng}};
+  if(stub){Object.assign(stub,fields);api.save();return;}
+  const o=api.draftStore.begin(chat,alias||null,d.name||clean(m?.pushName)||'Cliente');
+  Object.assign(o,fields,{engine:'runtime',rtQuoteChat:chat,stage:'quote',stateRevision:0,deliveryFee:0,customerAcceptedAt:Date.now()});
+  api.save();
+  await api.notice(lastSock,`📍 Domicilio por cotizar · ${fields.recipientName} ${fields.recipientPhone}\n${fields.address}\nUbicación: https://maps.google.com/?q=${aq.loc.lat},${aq.loc.lng}\nCotízalo en la app (Solicitudes → Cotizar domicilio). El cliente queda esperando y la IA le avisa apenas lo cotices.`);
+ }
+ async function staffQuote(s,stub,fee){
+  if(!Number.isSafeInteger(fee)||fee<0||fee>99999999)throw Error('Cotización inválida');
+  lastSock=s||lastSock;ensureRuntime();
+  const ch=store.chat(stub.rtQuoteChat),ctx={chat:ch,store,message:{text:''}};
+  const r=domain.staffQuote(ctx,fee);
+  if(!r.ok){dropStub(stub);api.save();throw Error(r.error);}
+  ch.posManual={coords:stub.coords,fee};delete ch.posRate;
+  dropStub(stub);api.save();store.save();
+  await runtime.notify(stub.rtQuoteChat,[r.say,r.prompt].filter(Boolean).join('\n'));
+  return 'Cotización enviada al cliente';
+ }
  // ── Turno ──────────────────────────────────────────────────────────────────────────────────────────────────────────
  async function turn(m,s,body,chat,alias,{content={},kind='text',begin,hasHuman=false}={}){
   lastSock=s;ensureRuntime();start();if(!repaired){repaired=true;try{repairLegacy();}catch(e){console.warn('[TARS runtime] reparación:',e.message);}}
@@ -186,6 +213,7 @@ function createBridge(api){
   }
   await als.run({scope:chat,rate},()=>runtime.handle({chatId:chat,id:m.key?.id,text,media}));
   await runtimeToPos(s,chat,alias,m);
+  try{await syncQuoteStub(s,chat,alias,m);}catch(e){console.warn('[TARS runtime] cotización pendiente:',e.message);}
   if(ch.mode==='human'&&ch.humanBy==='bot'&&!ch.posHuman){
    ch.posHuman=true;store.save();
    const rows=Object.values(store.orders()).filter(x=>x.chat===chat).sort((a,b)=>Number(b.id)-Number(a.id));
@@ -202,6 +230,6 @@ function createBridge(api){
   timer.unref?.();
  }
  function stop(){if(timer){clearInterval(timer);timer=null;}}
- return {turn,pump,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
+ return {turn,pump,staffQuote,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
 }
 module.exports={createBridge,engineOn};

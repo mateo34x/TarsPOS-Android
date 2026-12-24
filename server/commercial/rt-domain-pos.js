@@ -9,7 +9,8 @@ const DEFAULT_CATALOG=[{id:0,name:'Arroz personal',price:25000},{id:1,name:'Arro
 const LABEL={items:'tu pedido (producto y cantidad)',delivery:'si es a domicilio o para recoger',name:'el nombre de quien recibe',phone:'un teléfono de contacto',address:'la dirección',payment:'la forma de pago (efectivo, transferencia o mixto)'};
 const LOCKED=['need_proof'];
 
-function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>'',queue=null}={}){
+function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>'',queue=null,auto=()=>true}={}){
+ const locWhy=()=>auto()?'cotizar el domicilio':'que el encargado cotice el domicilio';
  const byId=new Map(catalog.map(p=>[p.id,p]));
  const newDraft=()=>({items:[],delivery:null,name:null,phone:null,address:null,payment:null,transferAmount:null,observations:'',quote:null,proof:null,revision:0,reviewAccepted:false,amountAccepted:false,editing:false,stage:'collecting',createdAt:now()});
  const total=d=>d.items.reduce((n,x)=>n+byId.get(x.i).price*x.q,0)+(d.delivery==='delivery'&&d.quote?d.quote.fee:0);
@@ -26,7 +27,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  const isPureYes=text=>{const w=norm(String(text||'')).replace(/[^a-zñ\s]/g,' ').split(/\s+/).filter(Boolean);return w.length>0&&w.length<=7&&w.some(x=>YES_ANCHOR.has(x))&&w.every(x=>YES_ANCHOR.has(x)||YES_FILL.has(x));};
  const consentOk=text=>{if(/^\s*(?:no|nunca|todavia no|aun no|espera|ni)\b/.test(norm(text)))return false;return !/[?¿]/.test(text)||(LEAD.test(text)&&!/¿/.test(String(text).split(/[,.!;:]/)[0]));};
  const TOPIC_EVIDENCE={eta:/\b(demora\w*|tarda\w*|tiempo|cuando|cuanto|llega\w*|minutos?|hora|listo)\b/,service:/\b(servicio|abiert\w*|atiend\w*|atendiendo|disponible|hola|buenas|buenos)\b/,address:/\b(donde|direccion|ubicad\w*|ubicacion|queda\w*|recoger|punto|sede|local)\b/,hours:/\b(hora\w*|horario\w*|abren|abre|cierran|cierra|abierto\w*|atienden|atiende)\b/,delivery:/\b(domicilio\w*|envio\w*|llevan|llevar|recoger|recojo|entrega\w*|cobertura|zona\w*)\b/,payment:/\b(pago\w*|pagar|efectivo|transfer\w*|nequi|daviplata|tarjeta|bancolombia|medios?|mixto|mitad|resto|parte)\b/,promotions:/\b(promo\w*|descuento\w*|oferta\w*|combo\w*)\b/,policies:/\b(politica\w*|cancel\w*|devol\w*|cambio\w*|garantia|minimo|reglas?|condicion\w*)\b/};
- const deliveryAnswer=ctx=>{const d=ctx.chat.draft;if(d&&d.delivery==='delivery'){return d.quote?'El domicilio de tu pedido cuesta '+money(d.quote.fee)+'.':'El valor del domicilio se calcula con tu ubicación: compártela desde WhatsApp (📎 → Ubicación) y te digo el valor al instante.';}return 'Hacemos domicilio: el valor se cotiza con tu ubicación (la compartes desde WhatsApp y te digo el valor). También puedes recoger en el punto.';};
+ const deliveryAnswer=ctx=>{const d=ctx.chat.draft;if(d&&d.delivery==='delivery'){return d.quote?'El domicilio de tu pedido cuesta '+money(d.quote.fee)+'.':auto()?'El valor del domicilio se calcula con tu ubicación: compártela desde WhatsApp (📎 → Ubicación) y te digo el valor al instante.':'El valor del domicilio lo cotiza el encargado según tu ubicación: compártela desde WhatsApp (📎 → Ubicación) y te escribo con el valor apenas lo tenga.';}return auto()?'Hacemos domicilio: el valor se cotiza con tu ubicación (la compartes desde WhatsApp y te digo el valor). También puedes recoger en el punto.':'Hacemos domicilio: el valor lo cotiza el encargado con tu ubicación (la compartes desde WhatsApp y te escribo con el valor). También puedes recoger en el punto.';};
  // Domicilio: si el cliente ya tiene un pedido a domicilio, a la MISMA dirección, que todavía no salió a reparto, los pedidos siguientes viajan con él sin costo.
  const NOT_OUT=['verifying','received','preparing'];
  const joinableOrder=(ctx,d)=>{if(d.delivery!=='delivery'||!d.address)return null;const key=norm(d.address);return Object.values(ctx.store.orders()).filter(x=>x.chat===ctx.chat.id&&x.delivery==='delivery'&&NOT_OUT.includes(x.status)&&norm(x.address||'')===key).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||Number(a.id)-Number(b.id))[0]||null;};
@@ -143,10 +144,11 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  // Lleva el borrador al siguiente paso según lo que ya tiene. Nunca borra datos.
  function advance(ctx){
   const {chat}=ctx,d=chat.draft;if(!d)return;
+  if(d.awaitingQuote&&d.delivery!=='delivery')delete d.awaitingQuote;
   if(d.stage==='need_proof')return;
   const miss=missing(d);
   if(miss.length){d.stage='collecting';chat.pending=null;return;}
-  if(d.delivery==='delivery'&&!d.quote){d.stage='need_location';chat.pending=null;return;}
+  if(d.delivery==='delivery'&&!d.quote){if(d.awaitingQuote){d.stage='await_quote';chat.pending=null;return;}d.stage='need_location';chat.pending=null;return;}
   if(!d.reviewAccepted){
    if(d.editing){d.stage='collecting';return;}
    if(!chat.pending||chat.pending.kind!=='review'||chat.pending.revision!==d.revision)chat.pending={kind:'review',revision:d.revision,text:summary(d),at:now(),announced:false,turn:ctx.turn};
@@ -173,7 +175,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
    const L=k=>({items:()=>'tu pedido',delivery:()=>'la entrega ('+(d.delivery==='delivery'?'a domicilio':'recoger en el punto')+')',name:()=>'el nombre ('+d.name+')',phone:()=>'el teléfono ('+d.phone+')',address:()=>'la dirección ('+d.address+')',payment:()=>'el método de pago ('+({cash:'efectivo',transfer:'transferencia',mixed:'mixto'})[d.payment]+')'})[k](),parts=[...new Set(changed)].map(L);
    const m=d.stage==='collecting'?missing(d):[];
    d.askedContinue=true;
-   return {mode:'ack',text:'Listo, actualicé '+parts.join(' y ')+'.',prompt:m.length?'Aún falta: '+m.map(k=>LABEL[k]).join(', ')+'.'+(d.delivery==='delivery'&&!d.quote?'\nPara cotizar el domicilio, compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':''):null};
+   return {mode:'ack',text:'Listo, actualicé '+parts.join(' y ')+'.',prompt:m.length?'Aún falta: '+m.map(k=>LABEL[k]).join(', ')+'.'+(d.delivery==='delivery'&&!d.quote?'\nPara '+locWhy()+', compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':''):null};
   }
   if(d&&!d.editing&&!chat.pending&&!chat.payChange&&(d.stage==='need_location'||d.stage==='need_amount')&&d.promptedStage===d.stage+':'+d.revision){
    if(saved.length)d.askedContinue=false;
@@ -183,14 +185,14 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   if(!d||d.stage!=='collecting'||d.editing||chat.pending||chat.payChange)return null;
   const m=missing(d);if(!m.length||!d.missingAnnounced)return null;
   if(saved.length)d.askedContinue=false;
-  if(usedInfo){if(d.askedContinue)return {mode:'plain'};d.askedContinue=true;return {mode:'note',text:'¿Deseas continuar con tu pedido? Aún falta: '+m.map(k=>LABEL[k]).join(', ')+'.'+(d.delivery==='delivery'&&!d.quote?'\nPara cotizar el domicilio, compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':'')};}
+  if(usedInfo){if(d.askedContinue)return {mode:'plain'};d.askedContinue=true;return {mode:'note',text:'¿Deseas continuar con tu pedido? Aún falta: '+m.map(k=>LABEL[k]).join(', ')+'.'+(d.delivery==='delivery'&&!d.quote?'\nPara '+locWhy()+', compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':'')};}
   if(!said.length)return {mode:'silent'};
   return null;
  }
  const humanAgo=ms=>{const min=Math.max(1,Math.round(ms/60000));if(min<60)return min+(min===1?' minuto':' minutos');const h=Math.round(min/60);if(h<24)return h+(h===1?' hora':' horas');const dd=Math.round(h/24);return dd+(dd===1?' día':' días');};
  function reminderText(ctx){
   const d=ctx.chat.draft;if(!incomplete(d))return null;
-  if(d.stage==='need_location')return '👋 Vi que estabas haciendo un pedido. Para terminarlo, compárteme tu ubicación desde WhatsApp (📎 → Ubicación) y así cotizo el domicilio.';
+  if(d.stage==='need_location')return '👋 Vi que estabas haciendo un pedido. Para terminarlo, compárteme tu ubicación desde WhatsApp (📎 → Ubicación) '+(auto()?'y así cotizo el domicilio.':'para que el encargado cotice el domicilio.');
   if(d.stage==='need_amount')return '👋 Vi que estabas haciendo un pedido. Para terminarlo, dime cuánto vas a transferir; el resto se paga en efectivo al recibir.';
   return '👋 Vi que estabas haciendo un pedido. Por favor termina de enviarme los datos que faltan: '+labelsOf(d)+'.';
  }
@@ -207,8 +209,9 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   if(!d){const pc=chat.payChange;if(!pc)return '';if(chat.pending)return chat.pending.text;return pc.stage==='need_amount'?'¿Cuánto vas a transferir? El resto se paga en efectivo al recibir.':'Envíame la foto del comprobante de la transferencia para confirmar el cambio.';}
   if(chat.pending)return chat.pending.text;
   switch(d.stage){
-   case 'collecting':{const m=missing(d),loc=d.delivery==='delivery'&&!d.quote?'\nPara cotizar el domicilio, compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':'';if(!d.editing&&m.length)d.missingAnnounced=true;return d.editing?'¿Qué deseas cambiar de tu pedido?':m.length?'Para tomar tu pedido correctamente me falta: '+m.map(k=>LABEL[k]).join(', ')+'. Puedes enviarlos en uno o varios mensajes.'+loc:'';}
-   case 'need_location':d.promptedStage='need_location:'+d.revision;return 'Compárteme tu ubicación desde WhatsApp para cotizar el domicilio.';
+   case 'collecting':{const m=missing(d),loc=d.delivery==='delivery'&&!d.quote?'\nPara '+locWhy()+', compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':'';if(!d.editing&&m.length)d.missingAnnounced=true;return d.editing?'¿Qué deseas cambiar de tu pedido?':m.length?'Para tomar tu pedido correctamente me falta: '+m.map(k=>LABEL[k]).join(', ')+'. Puedes enviarlos en uno o varios mensajes.'+loc:'';}
+   case 'await_quote':return 'Estoy esperando que el encargado cotice tu domicilio; te aviso por aquí apenas lo tenga. Si prefieres recoger en el punto, dímelo.';
+   case 'need_location':d.promptedStage='need_location:'+d.revision;return 'Compárteme tu ubicación desde WhatsApp para '+locWhy()+'.';
    case 'need_amount':d.promptedStage='need_amount:'+d.revision;return '¿Cuánto vas a transferir? El resto se paga en efectivo al recibir.';
    case 'need_proof':return 'Envíame la foto del comprobante de la transferencia para terminar.';
    default:return '';
@@ -520,9 +523,19 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  function onLocation(ctx,loc){
   const {chat}=ctx,d=chat.draft;
   if(!d||d.delivery!=='delivery')return {say:'Recibí tu ubicación. La usaré cuando tengas un pedido a domicilio abierto.'};
-  const q=quote(loc);if(!q&&q!==0)return {say:'No pude cotizar esa ubicación; un encargado revisará el domicilio.',handoff:true};
+  const q=quote(loc);if(!q&&q!==0){d.awaitingQuote={at:now(),loc:{lat:loc.lat,lng:loc.lng}};d.stage='await_quote';chat.pending=null;return {say:(auto()?'No pude cotizar esa ubicación automáticamente. Ya le pasé tu ubicación al encargado para que cotice el domicilio; apenas la tenga te escribo por aquí.':'Recibí tu ubicación. El encargado cotiza el domicilio: ya se la pasé y apenas tenga el valor te escribo por aquí.'),needStaffQuote:true};}
+  delete d.awaitingQuote;
   d.quote=priceDelivery(ctx,d,typeof q==='number'?q:q.fee);d.revision++;d.reviewAccepted=false;chat.pending=null;advance(ctx);
   return {say:d.quote.joinedWith?'Domicilio sin costo mientras salga junto con tu pedido #'+d.quote.joinedWith+'; si sale por separado se cobra '+money(d.quote.chargeFee)+'.':'Domicilio cotizado: '+money(d.quote.fee)+'.'};
+ }
+ // El encargado cotiza el domicilio desde la app: el runtime retoma el pedido y avisa al cliente.
+ function staffQuote(ctx,fee){
+  const {chat}=ctx,d=chat.draft;
+  if(!d||d.delivery!=='delivery'||!d.awaitingQuote)return {ok:false,error:'Esta conversación ya no espera cotización de domicilio'};
+  delete d.awaitingQuote;d.quote=priceDelivery(ctx,d,fee);d.revision++;d.reviewAccepted=false;chat.pending=null;advance(ctx);
+  const say=d.quote.joinedWith?'Domicilio sin costo mientras salga junto con tu pedido #'+d.quote.joinedWith+'; si sale por separado se cobra '+money(d.quote.chargeFee)+'.':'Domicilio cotizado: '+money(d.quote.fee)+'.';
+  const prompt=nextPrompt(ctx);if(chat.pending)chat.pending.announced=true;
+  return {ok:true,say,prompt};
  }
  function onProof(ctx){
   const {chat}=ctx,d=chat.draft,pc=chat.payChange;
@@ -604,6 +617,6 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   return {saved,changed:changedF};
  }
  const isClosing=ctx=>{const t=norm(ctx.message?.text||'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();return !!t&&t.length<=60&&/^(muchas |mil |ok |vale |listo |bueno |super |perfecto |genial |excelente |dale )*(gracias|grac|gracia|de nada|chao|chau|adios|hasta luego|bendiciones|ok|vale|listo|perfecto|genial|excelente|dale)( .*)?$/.test(t);};
- return {isClosing,tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
+ return {staffQuote,isClosing,tools,welcome,greetingReply,isPureYes,collectPolicy,reminderText,openResume,safetyNet,invitation,staffAction,orderText,queueOf,view,advance,afterTurn,nextPrompt,onLocation,onProof,localFallback,summary,total,missing,money,norm,newDraft,catalog};
 }
 module.exports={createPosDomain,DEFAULT_CATALOG,norm,money};

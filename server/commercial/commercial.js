@@ -2190,6 +2190,7 @@ async function appAction(s,a,test,actor){
   if(test)return 'Pedido #'+o.id+' registrado · impresión simulada';
   await printOrder(o);return 'Pedido #'+o.id+' registrado · '+printLabel(o);
  }
+ if(action==='quote'){const rq=draftStore.get(String(a.id||''));if(rq&&rq.engine==='runtime'&&draftStore.isDraft(rq)){if(!s)fail('WhatsApp desconectado. Intenta cuando vuelva a conectar');if(rq.stage!=='quote'||a.expected!=='quote')fail('La cotización ya no está pendiente');return await getRuntimeBridge().staffQuote(s,rq,a.value);}}
  const o=db.orders[String(a.id||'')];if(!o||!!o.test!==test)fail('Pedido no disponible en este modo');
  if(action==='photo'){if(!o.posPhoto)fail('Sin foto');return fs.readFileSync(path.join(dir,'proofs',o.posPhoto)).toString('base64');}
  const current=o.stage==='confirmed'?(o.fulfillment||'preparing'):o.stage;

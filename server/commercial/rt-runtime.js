@@ -91,7 +91,7 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(!media&&gap>=cfg.resumeAfterMs&&chat.draft&&!chat.pending&&!chat.payChange)domain.openResume?.(ctx,gap);
   // Medios: los maneja la infraestructura, sin depender del agente.
   if(media)chat.offTopic=null;
-  if(media?.type==='location'){const r=domain.onLocation(ctx,media);if(r.handoff)setHuman(chat,'bot');reply([r.say,domain.nextPrompt(ctx)].filter(Boolean).join('\n'));if(chat.pending)chat.pending.announced=true;await send();return finish();}
+  if(media?.type==='location'){const r=domain.onLocation(ctx,media);if(r.handoff)setHuman(chat,'bot');reply([r.say,r.needStaffQuote?'':domain.nextPrompt(ctx)].filter(Boolean).join('\n'));if(chat.pending)chat.pending.announced=true;await send();return finish();}
   if(media?.type==='image'){const r=domain.onProof(ctx,media);reply([r.say,chat.draft?domain.nextPrompt(ctx):''].filter(Boolean).join('\n'));if(chat.pending)chat.pending.announced=true;await send();return finish();}
   if(media?.type==='audio'){reply('Por el momento no reconozco audios. Por favor escríbeme tu mensaje.'+(chat.draft?'\n'+domain.nextPrompt(ctx):''));await send();return finish();}
 
@@ -180,7 +180,8 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   if(stuck){parts.push(chat.pending.text);reply(parts.join('\n'));await send();return finish();}
   if(said.length)parts.push(said.join('\n'));
   else{
-   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':(agentText||ackText(saved));
+   const askedByModel=chat.draft&&/\b(me falta|falta|necesito|comp[aá]rteme|env[ií]ame|dame|dime|cu[eé]ntame|indícame|indicame)\b/i.test(agentText||'');   // el sistema ya pregunta lo que falta: no se repite con las palabras del modelo
+   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':((askedByModel?'':agentText)||ackText(saved));
    if(lead)parts.push(lead);
   }
   if(cp?.mode==='ack')parts.push(cp.text);
