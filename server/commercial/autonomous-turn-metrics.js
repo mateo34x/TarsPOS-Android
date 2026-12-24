@@ -2,8 +2,9 @@
 // One observed agent turn, not a completed commercial transaction.
 // No message, customer, order ID, provider response or credential is retained.
 const {performance}=require('node:perf_hooks');
-function createTurnMetrics({capacity=500,clock=()=>performance.now()}={}){
+function createTurnMetrics({capacity=500,clock=()=>performance.now(),mode='synthetic_lab'}={}){
  if(!Number.isInteger(capacity)||capacity<1||capacity>10000)throw Error('Invalid capacity');
+ if(!['synthetic_lab','business_tools'].includes(mode))throw Error('Invalid mode');
  const rows={pet:[],pos:[]},cursor={pet:0,pos:0};
  function start(kind){
   if(!Object.hasOwn(rows,kind))throw Error('Invalid kind');
@@ -18,7 +19,7 @@ function createTurnMetrics({capacity=500,clock=()=>performance.now()}={}){
   const r=kind?rows[kind]||[]:[...rows.pet,...rows.pos],times=r.map(x=>x.ms).sort((a,b)=>a-b),q=p=>times.length?Math.round(times[Math.ceil(times.length*p)-1]):null;
   const sum=k=>r.reduce((n,x)=>n+x[k],0),outcomes={verified:0,reply:0,clarification:0,failed:0,uncertain:0,disabled:0},tools=new Map();
   for(const x of r){outcomes[x.result]++;for(const [k,v] of x.tools)tools.set(k,(tools.get(k)||0)+v);}
-  return {unit:'agent_turn',mode:'synthetic_lab',volatile:true,turns:r.length,outcomes,p50ms:q(.5),p95ms:q(.95),modelCalls:sum('calls'),callsWithoutUsage:sum('calls')-sum('known'),knownInputTokens:sum('input'),knownOutputTokens:sum('output'),tools:Object.fromEntries(tools)};
+  return {unit:'agent_turn',mode,volatile:true,turns:r.length,outcomes,p50ms:q(.5),p95ms:q(.95),modelCalls:sum('calls'),callsWithoutUsage:sum('calls')-sum('known'),knownInputTokens:sum('input'),knownOutputTokens:sum('output'),tools:Object.fromEntries(tools)};
  }
  return {start,summary};
 }

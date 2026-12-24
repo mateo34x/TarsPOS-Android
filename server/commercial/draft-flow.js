@@ -7,7 +7,7 @@ const LOCATION_PROMPT='📍 Para calcular el valor de tu domicilio, por favor co
 const fieldLabels={items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe',observations:'Observaciones del pedido'};
 const keys={items:'items',address:'address',phone:'recipientPhone',payment:'payment',name:'recipientName'};
 const intakeStates=new Set(['choose_delivery','collect_details','editing_details','location','quote','accept_total','cash','mixed_amount']);
-const confirm=/^(?:1|si|si confirmo|confirmo|confirmo (?:mi|el) pedido|confirmar(?: pedido)?|todo correcto|esta bien|de acuerdo|perfecto)$/;
+const confirm=/^(?:1|si|si por favor|si gracias|si confirmo|si (?:es|esta|está) (?:correct[oa]|bien)(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|confirmo|confirmo (?:mi|el|la) (?:pedido|solicitud|orden)|confirmo que (?:la informacion|la información|el pedido|la solicitud|la orden|todo) (?:es|esta|está) (?:correct[oa]|bien)|confirmar(?: (?:mi|el|la) (?:pedido|solicitud|orden))?|(?:la informacion|la información) (?:es|esta|está) correcta(?: confirmo (?:mi |el |la )?(?:pedido|solicitud|orden))?|todo correcto|todo esta correcto|todo está correcto|esta bien|está bien|de acuerdo|perfecto|correcto|correcta)$/;
 const edit=/^(?:2|modificar(?: informacion| mi pedido)?|cambiar(?: informacion| mi pedido)?|quiero modificar mi pedido)$/;
 const editFields=['delivery','items','recipientName','recipientPhone','address','payment','cash','transferAmount','mixedHint','mixedCashHint','notes','coords','km','routeProvider','deliveryFee','deliverySurcharge','deliveryPricingMode','quoteAddress','autoQuoteOffered','customerAcceptedAt','reviewReady','reviewSummary','unresolved'];
 const manualLocation=/^(?:sin ubicacion|no puedo (?:enviar|compartir)(?: la)? ubicacion|cotizacion manual)$/;
@@ -30,7 +30,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null,legacyDialogue=true}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -108,10 +108,19 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    if(draft)await reply(socket,draft,text);
    else await socket.sendMessage(chat,{text});
  }
- async function greet(socket,draft,{returning=false}={}){
+ async function greet(socket,draft,{returning=false,silent=false}={}){
    if(draft.greeted)return;
    draft.greeted=true;
    save();
+   // When the first customer message already contains products or other
+   // order data, the caller will advance the draft immediately. Do not emit
+   // the legacy welcome/menu/delivery bundle before that tool result; advance
+   // will send the single authoritative next prompt.
+   if(silent)return;
+   // In production the AI owns the conversation. The draft engine is still
+   // allowed to emit verified workflow prompts, but never the old welcome +
+   // menu bundle that made the legacy bot appear after an AI reply.
+   if(!legacyDialogue){await reply(socket,draft,deliveryPrompt());return;}
    const config=settings.view();
    if(!returning)await reply(socket,draft,config.welcome);
    if(!returning&&config.enabled)await sendMenu(socket,draft.chat,draft);
@@ -286,7 +295,9 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
    
  }
  async function handle(socket,draft,text,content,messageId,originalMessage,precomputed=null){
-   const p=phrase(text);
+   // WhatsApp users naturally write “Sí, está correcta”; punctuation must not
+   // prevent the deterministic confirmation parser from recognizing it.
+   const p=phrase(text).replace(/[,:;]+/g,' ').replace(/\s+/g,' ').trim();
    const correction=precomputed||analyzeOrder(text,catalog,{pending:draft.editField?[draft.editField]:missing(draft)});
    if((draft.messages||[]).some(m=>m.id===messageId))return true;
    inboxLog(draft,'in',text||'[Archivo multimedia]',messageId,content.locationMessage);

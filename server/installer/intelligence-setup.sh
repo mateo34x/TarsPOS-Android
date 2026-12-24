@@ -9,7 +9,7 @@ case "${1:-setup}" in
 status) node - "$dir" <<'JS'
 const fs=require('node:fs'),p=process.argv[2];let c={};try{c=JSON.parse(fs.readFileSync(p+'/config.json'))}catch{}
 let n=0;try{n=fs.readdirSync(p+'/usage/'+new Date().toISOString().slice(0,10)).filter(x=>/^\d+\.call$/.test(x)).length}catch{}
-console.log(JSON.stringify({enabled:c.enabled===true,configured:!!c.token,used:n,limit:80,reset:'UTC 00:00'},null,2))
+console.log(JSON.stringify({enabled:c.enabled===true,configured:!!c.token,used:n,limit:300,reset:'UTC 00:00'},null,2))
 JS
 ;;
 off|on)
