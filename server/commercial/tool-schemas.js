@@ -14,13 +14,14 @@ const SCHEMAS={
  confirm_cancel_order:none,discard_draft:none,decline_proposal:none,
  review_cancel_order:idArg,set_mixed_amount:{type:'object',required:['amount'],properties:{amount:money},additionalProperties:false},
  set_cash_amount:{type:'object',required:['amount'],properties:{amount:money},additionalProperties:false},
- order_status:idArg,order_eta:idArg,handoff:idArg,repeat_order:idArg,
+ off_topic:none,order_status:{type:'object',properties:{id:{type:['string','integer']},all:{type:'boolean'}},additionalProperties:false},
+ start_new_order:{type:'object',required:['items'],additionalProperties:false,properties:{items:{type:'array',minItems:1,maxItems:60,items:{type:'object',required:['i','q'],additionalProperties:false,properties:{i:{type:'integer',minimum:0,maximum:999},q:{type:'integer',minimum:1,maximum:30}}}}}},order_eta:idArg,handoff:idArg,repeat_order:idArg,
  catalog_info:{type:'object',properties:{ids:{type:'array',maxItems:60,items:{type:'integer',minimum:0,maximum:999}}},additionalProperties:false},
  business_info:{type:'object',required:['topic'],properties:{topic:{type:'string',enum:['hours','address','delivery','payment','promotions','policies']}},additionalProperties:false},
  answer_transfer_proposal:{type:'object',required:['decision'],additionalProperties:false,properties:{decision:{type:'string',enum:['accept','reject','correct','other']},amount:money}},
  reply:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',maxLength:1800}}}
 };
-const typeOk=(type,value)=>(Array.isArray(type)?type:[type]).some(expected=>expected==='integer'?Number.isSafeInteger(value):expected==='string'?typeof value==='string':expected==='array'?Array.isArray(value):expected==='object'?!!value&&typeof value==='object'&&!Array.isArray(value):false);
+const typeOk=(type,value)=>(Array.isArray(type)?type:[type]).some(expected=>expected==='integer'?Number.isSafeInteger(value):expected==='string'?typeof value==='string':expected==='array'?Array.isArray(value):expected==='boolean'?typeof value==='boolean':expected==='object'?!!value&&typeof value==='object'&&!Array.isArray(value):false);
 function check(schema,value,at){
  if(!typeOk(schema.type,value))return 'Tipo inválido en '+at+' (se espera '+[].concat(schema.type).join('|')+')';
  if(schema.enum&&!schema.enum.includes(value))return 'Valor inválido en '+at+'. Opciones: '+schema.enum.join(', ');

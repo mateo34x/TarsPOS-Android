@@ -78,7 +78,11 @@ const farewell=t=>/^(?:(?:muchas |mil )?gracias? )?(?:hasta luego|hasta pronto|n
 const declinePurchase=t=>/^(?:(?:no )?nada(?: mas)?(?: (?:muchas )?gracias?)?|(?:ya )?no (?:quiero|deseo|necesito|voy a pedir|voy a comprar) (?:nada|nada mas|pedir|comprar)(?: (?:muchas )?gracias?)?|(?:no )?por ahora no(?: gracias?)?|no (?:necesito|quiero) (?:nada|mas)(?: gracias?)?|(?:mejor|por el momento) no(?: gracias?)?)$/.test(courtesyText(t));
 const simpleDecline=t=>/^(?:no|no gracias?|no por ahora)$/.test(courtesyText(t));
 const positiveFeedback=t=>/^(?:(?:muchas )?gracias? )?(?:(?:estaba|estuvo|quedo|esta) (?:muy )?(?:delicioso|rico|sabroso|bueno|excelente)|(?:muy )?(?:rico|delicioso|sabroso)|todo (?:muy )?(?:rico|delicioso|bien|excelente)|me gusto(?: mucho)?|nos gusto(?: mucho)?)(?: gracias?)?$/.test(courtesyText(t));
-const RECENT_DELIVERY_MS=24*60*60*1000, DRAFT_WAIT_MS=10*60*1000;
+const RECENT_DELIVERY_MS=24*60*60*1000, DRAFT_WAIT_MS=10*60*1000, REMIND_MS=5*60*1000, RESUME_MS=10*60*1000;
+const TARS_BRAIN=()=>process.env.TARS_BRAIN!=='legacy';
+/*SHARED*/
+// Solicitud a medias (faltan datos o la ubicación): recordatorio único a los 5 minutos y los datos se conservan.
+const dataCaptureDraft=o=>!!o&&['collect_details','choose_delivery','location'].includes(o.stage)&&!o.editField;
 const newOrderIntent = t=>/^(?:(?:hola|buenas(?: tardes| noches)?|buenos dias) )?(?:(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:hacer|realizar|colocar|poner) (?:un|otro|mi|nuevo|un nuevo) pedido|(?:quiero|quisiera|deseo|necesito|me gustaria|puedo) (?:pedir|comprar|ordenar)|(?:quiero|quisiera|deseo|necesito) (?:un|otro|nuevo|un nuevo) pedido|(?:hacer|realizar|nuevo|otro|un nuevo) (?:un )?pedido|pedido nuevo|pedido|quiero pedir algo)(?: por favor)?$/.test(t);
 const modifyIntent=t=>/^(?:2|modificar(?: (?:mi|el) pedido)?|cambiar(?: (?:mi|el) pedido)?|quiero (?:modificar|cambiar)(?: (?:mi|el) pedido)?)$/.test(t);
 const finishItems=t=>/^(?:1|eso(?: es| seria)? todo|nada mas|solo eso|terminar|finalizar(?: (?:mi|el) pedido)?|continuar|listo|no(?: gracias)?|confirmo|si(?: gracias)?)$/.test(t);
@@ -328,6 +332,62 @@ function readProof(id,test){
  return {mime:o.proof.mime,data:fs.readFileSync(file).toString('base64')};
 }
 const draftTimers=()=>db.draftTimers??={};
+// ── Domicilio compartido ──────────────────────────────────────────────────────────────────────────────────────────
+// Un pedido a domicilio pendiente en una dirección es la "ancla" y paga el domicilio; los siguientes a la misma dirección
+// viajan sin costo si salen juntos. Si salen por separado, el primero que queda atrás paga y encabeza a los demás.
+const flat=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+const SHARED_GRACE_MS=()=>Number(process.env.TARS_SHARED_GRACE_MS||120000);
+function sharedAnchor(o){
+ if(o.delivery!=='delivery'||!o.address)return null;
+ return draftStore.all().filter(x=>x!==o&&x.id!==o.id&&['confirmed','verify_transfer'].includes(x.stage)&&x.delivery==='delivery'&&sameCustomer(x,o.chat,o.whatsappAlias)&&['pending','preparing'].includes(x.fulfillment||'preparing')&&flat(x.address)===flat(o.address)&&!x.joinedWith)
+  .sort((a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0))[0]||null;
+}
+function sharedDelivery(o){
+ if(!TARS_BRAIN()||!o||o.delivery!=='delivery'||!o.address||!(o.deliveryFee>0||o.joinedWith))return;
+ const base=o.joinedWith&&o.deliveryFee===0?(o.chargeFee||0):(o.deliveryFee||0);
+ if(!base)return;
+ const anchor=sharedAnchor(o);
+ if(anchor){o.chargeFee=base;o.joinedWith=anchor.id;o.deliveryFee=0;}
+ else{o.deliveryFee=base;delete o.joinedWith;delete o.chargeFee;}
+}
+function chargeShared(o,why){
+ const fee=o.chargeFee||0;delete o.joinedWith;if(!fee)return null;
+ const old=total(o);
+ if(o.payment==='transfer'){o.payment='mixed';o.transferAmount=old;}   // lo ya transferido queda como transferencia; el domicilio se paga en efectivo y el encargado confirma el recaudo
+ if(o.payment!=='cash')o.extraCash=(o.extraCash||0)+fee;
+ o.deliveryFee=(o.deliveryFee||0)+fee;o.stateRevision=(o.stateRevision||0)+1;
+ (o.appHistory??=[]).push({from:'shared-delivery',to:'charged',at:Date.now(),actor:'bot:'+why});
+ const sent=['dispatched','delivered'].includes(o.fulfillment);
+ return 'Tu pedido #'+o.id+' sale por separado, por eso se cobra el domicilio ('+cop(fee)+'). Nuevo total: '+cop(total(o))+'.'+(sent&&o.extraCash>0?' Debes cancelar el excedente de '+cop(o.extraCash)+' en efectivo cuando llegue tu pedido.':'');
+}
+function settleShared(){
+ if(!TARS_BRAIN())return false;
+ const now=Date.now(),grace=SHARED_GRACE_MS(),byAge=(a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0);
+ const live=draftStore.all().filter(o=>['confirmed','verify_transfer'].includes(o.stage));
+ let changed=false;
+ for(const aid of new Set(live.map(o=>o.joinedWith).filter(Boolean))){
+  const A=draftStore.get(aid),joiners=live.filter(o=>o.joinedWith===aid).sort(byAge);
+  const gone=!A||A.stage==='cancelled';
+  const notes=[];
+  if(gone&&joiners.length){const n=chargeShared(joiners[0],'anchor-cancelled');for(const x of joiners.slice(1))x.joinedWith=joiners[0].id;if(n)notes.push([joiners[0],n]);changed=true;}
+  else if(A){
+   const group=[A,...joiners],out=group.filter(o=>['dispatched','delivered'].includes(o.fulfillment)).map(o=>o.dispatchedAt||now);
+   if(!out.length)continue;
+   const first=Math.min(...out);if(now-first<grace)continue;     // todavía pueden salir juntos
+   const together=group.filter(o=>['dispatched','delivered'].includes(o.fulfillment)&&(o.dispatchedAt||first)-first<=grace);
+   if(together.includes(A)){
+    const left=joiners.filter(o=>!together.includes(o));
+    if(left.length){const n=chargeShared(left[0],'left-behind');for(const x of left.slice(1))x.joinedWith=left[0].id;if(n)notes.push([left[0],n]);changed=true;}
+   }else{
+    const trip=together.filter(o=>o!==A).sort(byAge);
+    if(trip.length){const n=chargeShared(trip[0],'left-alone');for(const x of trip.slice(1))x.joinedWith=trip[0].id;if(n)notes.push([trip[0],n]);changed=true;}
+   }
+  }
+  for(const [o,text] of notes)try{smart.enqueue(o,text);}catch{}
+ }
+ if(changed)save();
+ return changed;
+}
 const cancellableDraft=o=>!!o&&!o.test&&(!o.source||o.source==='whatsapp')&&
  ['items','cart','recipient_name','recipient_phone','delivery','address','choose_delivery','collect_details','editing_details','location','quote','accept_total','payment','cash','confirm'].includes(o.stage)&&
  !o.proof&&!o.verified&&(draftStore.isDraft(o)||o.payment!=='transfer')&&!o.confirmedAt&&
@@ -356,6 +416,15 @@ async function expireDrafts(s,getSocket){
   if(!jid||own.includes(jid)||own.includes(o.whatsappAlias))continue;
   if(timer.state==='sending'){timer.state='uncertain';save();continue;}
   if(timer.state==='uncertain')continue;
+  if(TARS_BRAIN()&&dataCaptureDraft(o)){
+   if(timer.state==='sent')continue;   // un solo recordatorio; sin más mensajes y sin cerrar la solicitud
+   if(Number.isFinite(timer.at)&&Date.now()-timer.at>=REMIND_MS){
+    timer.state='sending';save();
+    const sent=await sendDraftNotice(s,jid,'👋 Vi que estabas haciendo un pedido. Por favor termina de enviarme los datos que faltan.\n\n'+draftFlow.prompt(o));
+    timer.state=sent?'sent':'uncertain';if(sent)timer.sentAt=Date.now();save();
+   }
+   continue;
+  }
   if(timer.state==='sent'){
    if(Date.now()-timer.sentAt<DRAFT_WAIT_MS)continue;
    if(closeDraft(o,'inactivity'))await sendDraftNotice(s,jid,'Hemos cerrado tu solicitud por falta de respuesta. Si deseas realizar un pedido más adelante, estaremos atentos. 😊');
@@ -493,7 +562,7 @@ async function finalizeOrder(s,o){
      (o.delivery==='delivery'&&!o.deliveryPricingMode))throw Error('La solicitud requiere confirmación y pago válido');
   draftStore.promote(o);
  }
- o.stage='confirmed';o.fulfillment='preparing';o.confirmedAt=Date.now();o.printStatus=autoPrint()?'sending':skipped();if(db.active[o.chat]===o.id)delete db.active[o.chat];save();await printOrder(o);let msg=`✅ Pedido #${o.id} registrado.\n${summary(o)}\n${o.payment==='mixed'?'Transferencia verificada: '+cop(o.transferAmount)+' · Efectivo al recibir: '+cop(total(o)-o.transferAmount):o.payment==='transfer'?(o.verified?'Pago por transferencia verificado.':'Comprobante recibido. Pago pendiente de verificación.'):'Pago en efectivo al recibir o recoger.'}`;msg+=queueText(o);if(o.test)msg='[PRUEBA] '+msg;await s.sendMessage(o.chat,{text:msg});await adminNotice(s,`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id} registrado. ${printLabel(o)}`);if(o.printStatus==='uncertain')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);if(o.payment==='transfer'&&!o.test&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);}
+ o.stage='confirmed';o.fulfillment='preparing';o.confirmedAt=Date.now();o.printStatus=autoPrint()?'sending':skipped();if(db.active[o.chat]===o.id)delete db.active[o.chat];save();await printOrder(o);let msg=`✅ Pedido #${o.id} registrado.\n${summary(o)}\n${o.payment==='mixed'?'Transferencia verificada: '+cop(o.transferAmount)+' · Efectivo al recibir: '+cop(total(o)-o.transferAmount):o.payment==='transfer'?(o.verified?'Pago por transferencia verificado.':'Comprobante recibido. Pago pendiente de verificación.'):'Pago en efectivo al recibir o recoger.'}`;msg+=queueText(o);if(o.joinedWith&&TARS_BRAIN())msg+='\nEl domicilio no se cobra mientras salga junto con el pedido #'+o.joinedWith+'; si sale por separado se cobra '+cop(o.chargeFee||0)+'.';if(o.test)msg='[PRUEBA] '+msg;await s.sendMessage(o.chat,{text:msg});await adminNotice(s,`🟢 ${o.test?'[PRUEBA] ':''}Pedido #${o.id} registrado. ${printLabel(o)}`);if(o.printStatus==='uncertain')await adminNotice(s,`⚠️ Pedido #${o.id}: impresión no confirmada. Revisa antes de usar !posreimprimir ${o.id}.`);if(o.payment==='transfer'&&!o.test&&!o.verified)await adminNotice(s,`Pedido #${o.id}: revisa la transferencia en el banco y luego usa !pospago ${o.id}. El comprobante está en el chat del cliente.`);}
 const humanChats=()=>db.humanChats??(db.humanChats={});
 const HUMAN_MS=600000;
 const HUMAN_REMINDER_MS=60000,HUMAN_OWNER_MS=180000,HUMAN_APOLOGY_MS=300000;
@@ -1090,6 +1159,7 @@ function autonomousPOS(m,s,body,chat,alias){
 }
 async function autonomousPOSInner(m,s,body,chat,alias){
  const {runAgent}=require('./autonomous-agent');
+ const BRAIN=require('./tars-brain'),brainOn=process.env.TARS_BRAIN!=='legacy';
  const unavailable=()=>s.sendMessage(chat,{text:UNAVAILABLE});
  const synthetic=autonomousLab&&/^1000000000[1-9]@lid$/.test(chat),live=!autonomousLab&&intelligence.autonomousEnabled?.('pos')===true;
  if(!synthetic&&!live||typeof intelligence.autonomousTurn!=='function'){await unavailable();return true;}
@@ -1114,7 +1184,7 @@ async function autonomousPOSInner(m,s,body,chat,alias){
   set_mixed_amount:'Enter the explicit transfer portion after confirmation. Args {amount?:integer}; local evidence must match. If unclear ask the customer for a single amount.',
   receive_proof:'When state.media is image/document and draft.stage is proof, call this with {}. Never verify bank payment yourself.',
   set_cash_amount:'For draft.stage cash, record the exact cash offered by customer {amount?:integer}; local evidence must match, then review total again.',
-  order_status:'Read authoritative current order and payment status. Args {id?:string}. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
+  order_status:'Read authoritative current order and payment status. Args {id?:string,all?:boolean}. Use all:true when the customer asks to see all their orders. Omit id for latest owned order. Required for questions about order progress or payment. Never infer from conversation history.',
   order_eta:'Answer any question about how long an owned order will take or when it will arrive. Args {id?:string}. Returns status and only a configured/verified estimate; never invent time.',
   catalog_info:'Read verified product names and prices. Args {ids?:integer[]}. Use after update_draft when a message both selects products and asks their price. Omit ids for the full catalog.',
   business_info:'Read published business information. Args {topic:string}, where topic is hours, address, delivery, payment, promotions or policies.',
@@ -1124,6 +1194,8 @@ async function autonomousPOSInner(m,s,body,chat,alias){
   handoff:'Request authorized staff help when the customer asks for a person or is clearly frustrated, including paid cancellation, modification or location change of a registered order. Args {id?:string}. Never change a confirmed order directly.',
   repeat_order:'Copy the products of an owned previous confirmed order into a new draft, only on explicit request to repeat. Args {id?:string}. Current prices apply; no automatic confirmation.',
   discard_draft:'Cancel only a draft that has not been confirmed or paid, with explicit customer request. Args {}.',
+  start_new_order:'Use when the customer wants to ADD a product AFTER an order was already registered (state.orders has it and there is no state.draft). Args {items:[{i,q}]} with ONLY the new products, backed by the customer message. It creates a NEW order (the registered one is never modified) and the server asks whether to reuse the previous name, phone, address and payment.',
+  off_topic:'Use ONLY when the WHOLE message is unrelated to this business (trivia, math, jokes, opinions, homework, chit-chat). Args {}. The server warns once and then stays silent. Never use it for greetings, thanks, answers to what the server asked, order data, or anything about menu, prices, hours, delivery, payment, orders.',
   reply:'Reply naturally to the customer, {text}. If state.justSaved lists fields, the server already saved them: confirm briefly and ask only for what state.missing still lists; when nothing is missing continue with quote_delivery or review_order. For a greeting, thanks or acknowledgement answer naturally and briefly; do not call order_status or repeat an order state unless the customer asked for it. Stay exclusively within this business; for unrelated knowledge or personal-assistant requests, briefly redirect to the business capabilities. Understand follow-ups from conversation history and never require fixed wording. Never claim an order, payment or price change succeeded without tool verification.'
  };
  const transferTool={answer_transfer_proposal:'ONLY when state.draft.transferProposal exists. Args {decision:"accept"|"reject"|"correct"|"other", amount?:integer COP to transfer when correcting}. Interpret natural wording; the server validates the pending proposal and consent.'};
@@ -1203,6 +1275,28 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    delete session.cancelProposal;save();
    return {ok:true,terminal:true,verifiedText:'Pedido #'+o.id+' cancelado. No se registró ningún cobro ni devolución.'};
   }
+  if(tool==='start_new_order'){
+   if(closed)return reject(service().message);
+   if(draft())return reject('Hay una solicitud abierta: cambia sus productos con update_draft');
+   const prior=ownedOrders().find(o=>o.stage==='confirmed');
+   if(!prior)return reject('No hay un pedido registrado: usa update_draft para crear la solicitud');
+   const evidence=analyzeOrder(body,PRODUCTS,{pending:[]}),incoming=args.items;
+   if(!Array.isArray(incoming)||incoming.some(x=>!x||!Number.isInteger(x.i)||!activeProduct(x.i)||!Number.isInteger(x.q)||x.q<1||x.q>30)||new Set(incoming.map(x=>x.i)).size!==incoming.length)return reject('Productos o cantidades inválidos');
+   const proposed=canonicalCart(incoming),supported=evidencedCart([],evidence);
+   if(!(supported&&JSON.stringify(proposed)===JSON.stringify(supported))&&!semanticCartSupported(proposed,[],body))return reject('El producto adicional no coincide con lo que el cliente pidió expresamente.');
+   const o=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));
+   if(!draftFlow.apply(o,{values:{items:proposed},invalid:[]}))return reject('No se pudo preparar el pedido nuevo');
+   o.stage='collect_details';trackDraft(o);(session.brain??={}).reuse={draftId:o.id,orderId:prior.id};save();
+   const pay={cash:'Efectivo',transfer:'Transferencia',mixed:'Mixto (efectivo y transferencia)'}[prior.payment]||'—';
+   return {ok:true,terminal:true,verifiedText:'Lo tomaré como un pedido nuevo: el pedido #'+prior.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.\n\n¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:\n• Nombre: '+(prior.recipientName||'—')+'\n• Teléfono: '+(prior.recipientPhone||'—')+'\n• Entrega: '+(prior.delivery==='delivery'?'A domicilio ('+(prior.address||'—')+')':'Recoger en nuestro punto')+'\n• Pago: '+pay+'\n\nResponde sí para usarlos tal cual, o dime qué quieres cambiar.'};
+  }
+  if(tool==='off_topic'){
+   const b=session.brain??={};
+   if(!BRAIN.offTopicAllowed(body,{productWords:PRODUCTS.flatMap(p=>String(p?.name||'').split(/\s+/)),hasOpenDraft:!!draft()}))return reject('Este mensaje parece del negocio o una respuesta al pedido: no uses off_topic.');
+   if(b.offTopic?.warned){b.offTopic.count=(b.offTopic.count||1)+1;save();return {ok:true,terminal:true,mute:true,verifiedText:''};}
+   b.offTopic={warned:true,count:1,at:Date.now()};save();
+   const o=draft();return {ok:true,terminal:true,verifiedText:BRAIN.OFF_TOPIC_NOTICE+'\n'+(o?draftFlow.prompt(o):'Cuéntame qué deseas pedir o escribe "menú" para ver los productos.')};
+  }
   if(tool==='catalog_info'){
    if(Object.keys(args).some(k=>k!=='ids'))return reject('Argumentos de catálogo inválidos');
    const ids=args.ids===undefined?PRODUCTS.flatMap((p,i)=>activeProduct(i)?[i]:[]):args.ids;
@@ -1234,6 +1328,7 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    const allowed=['items','delivery','name','phone','address','payment','observations','mixedHint','mixedCashHint'];
    if(Object.keys(args).some(k=>!allowed.includes(k)))return reject('Campos inválidos');
    const prior=draft(),pending=prior?.editField?[prior.editField]:prior?draftFlow.missing(prior):[],priorStage=prior?.stage;
+   const before=prior?{items:JSON.stringify(prior.items||[]),delivery:prior.delivery,name:prior.recipientName,phone:prior.recipientPhone,address:prior.address,payment:prior.payment}:null;
    const evidence=analyzeOrder(body,PRODUCTS,{pending});
    // The model separates name, phone and address in any layout; the server accepts only text that is
    // literally in the customer's message, so nothing can be invented.
@@ -1293,7 +1388,8 @@ async function autonomousPOSInner(m,s,body,chat,alias){
     await draftFlow.offer(s,o);sentByTool=true;
     return {ok:true,terminal:true,verifiedText:o.reviewSummary};
    }
-   return {ok:true,draft:safeDraft(o),missing,followUp};
+   const changed=before?[['items',JSON.stringify(o.items||[])],['delivery',o.delivery],['name',o.recipientName],['phone',o.recipientPhone],['address',o.address],['payment',o.payment]].filter(([k,v])=>before[k]&&before[k]!==v&&!(k==='items'&&before.items==='[]')).map(([k])=>k):[];
+   return {ok:true,draft:safeDraft(o),missing,followUp,changed};
   }
   if(tool==='review_order'){
    if(closed)return reject(service().message);
@@ -1360,7 +1456,15 @@ async function autonomousPOSInner(m,s,body,chat,alias){
    o.cash=amount;save();await draftFlow.offer(s,o);sentByTool=true;return {ok:true,terminal:true,verifiedText:o.reviewSummary};
   }
   if(tool==='order_status'){
-   const rows=ownedOrders(),o=args.id?rows.find(x=>x.id===String(args.id)):draft()?null:rows[0];
+   const rows=ownedOrders();
+   if(!args.id&&!draft()){
+    const act=rows.filter(x=>x.stage==='confirmed'&&x.fulfillment!=='delivered');
+    if(args.all||act.length>1){
+     const list=(args.all?rows:act).slice(0,8);
+     if(list.length)return {ok:true,terminal:true,verifiedText:(args.all?'Tus pedidos':'Tienes '+act.length+' pedidos activos')+':\n'+list.map(x=>'#'+x.id+' · '+(x.stage==='cancelled'?'Cancelado':status(x))+' · '+cop(total(x))+' · '+x.items.map(i=>i.q+' × '+(PRODUCTS[i.i]?.name||'Producto')).join(', ')).join('\n')+'\nDime el número del pedido si quieres el detalle.'};
+    }
+   }
+   const o=args.id?rows.find(x=>x.id===String(args.id)):draft()?null:rows[0];
    if(!o){const d=args.id?null:draft();return {ok:true,terminal:true,verifiedText:d?'Tu solicitud todavía no es un pedido confirmado. '+paymentLabel(d)+'.':'No encuentro un pedido registrado para tu cuenta.'};}
    const labels={pending:'Pendiente',preparing:'En preparación',dispatched:'En reparto',delivered:'Entregado',cancelled:'Cancelado'};
    const p=customerOrder(o),payment=p.paymentStatus+(o.payment==='mixed'?' · Transferencia '+cop(p.transferAmount)+' · Efectivo '+cop(p.cashAmount):'');
@@ -1411,14 +1515,92 @@ async function autonomousPOSInner(m,s,body,chat,alias){
     }
    }
   }}
+ const BRAIN_ON=brainOn;
+ const stopAfter=(tool,r)=>BRAIN_ON&&tool==='update_draft'&&r.ok===true&&!BRAIN.isQuestionish(body)&&!session.cancelProposal&&!draft()?.askTransfer;
+ const shapeReply=t=>{if(!BRAIN_ON)return t;if(BRAIN.claimsRegistration(t))return '';return (draft()||session.cancelProposal)?BRAIN.stripQuestions(t):t;};
+ const collecting=o=>!!o&&['collect_details','choose_delivery'].includes(o.stage)&&!o.editField&&(!o.delivery||draftFlow.missing(o).length>0);
+ const brainSend=async text=>{const sent=await s.sendMessage(chat,{text});session.history=[...(session.history||[]),{role:'user',text:String(body??'').normalize('NFC').slice(0,1500)},{role:'assistant',text}].slice(-24);save();return sent;};
+ // Respuesta del cerebro TARS: avisa una vez, calla mientras llegan los datos, confirma correcciones y encadena el siguiente paso del POS.
+ const brainCompose=async result=>{
+  const b=session.brain??={},R=result.results||[],d=draft();
+  if(!R.some(r=>r.tool==='off_topic'&&r.ok===true))b.offTopic=null;
+  if(R.some(r=>r.mute))return {mute:true};
+  if(sentByTool)return null;
+  if(!d)return null;
+  if(b.reuse&&b.reuse.draftId===d.id)return null;   // se está preguntando si se reutilizan los datos del pedido anterior
+  if(result.quick&&!collecting(d)&&d.delivery){const next=d.delivery==='pickup'||d.deliveryPricingMode?'review_order':'quote_delivery';let r=null;try{r=await execute(next,{});}catch{}if(sentByTool)return null;if(r?.ok&&r.verifiedText)return {text:r.verifiedText};}
+  if(!collecting(d))return result.quick?{text:draftFlow.prompt(d)}:null;
+  const upd=R.filter(r=>r.tool==='update_draft'&&r.ok===true),changed=upd.flatMap(r=>r.changed||[]),saved=upd.length||savedFields.length?['x']:[];
+  const usedInfo=R.some(r=>r.ok===true&&typeof r.info==='string'),hasSay=R.some(r=>r.ok===true&&r.terminal&&typeof r.verifiedText==='string'&&r.verifiedText)||R.some(r=>r.tool==='update_draft'&&r.ok===false);   // una escritura rechazada se explica, no se calla
+  const decision=BRAIN.collectDecision(session,{draftId:d.id,missing:[...(d.delivery?[]:['delivery']),...draftFlow.missing(d)],saved,changed,usedInfo,hasSay,deliveryKnown:!!d.delivery});
+  const prompt=draftFlow.prompt(d),base=result.quick?'':result.text;
+  if(!decision)return null;
+  if(decision.mode==='silent')return {mute:true};
+  if(decision.mode==='announce')return {text:[base,prompt].filter(Boolean).join('\n\n')};
+  if(decision.mode==='ack')return {text:[base,BRAIN.ackChanged(changed,{delivery:d.delivery,name:d.recipientName,phone:d.recipientPhone,address:d.address,payment:d.payment}),prompt].filter(Boolean).join('\n')};
+  if(decision.mode==='note')return {text:[base,'¿Deseas continuar con tu pedido?\n'+prompt].filter(Boolean).join('\n\n')};
+  return null;
+ };
+ if(BRAIN_ON&&!content.locationMessage&&!content.imageMessage&&!content.documentMessage){
+  const plain=String(body??''),br=session.brain??={},d0=draft();
+  if(d0)trackDraft(d0);   // cada mensaje del cliente reinicia los 5 minutos del recordatorio
+  const resumeLabels=o=>[...(!o.delivery?['Tipo de entrega']:[]),...draftFlow.missing(o).map(k=>({items:'Tu pedido (producto y cantidad)',address:'Dirección',phone:'Teléfono',payment:'Forma de pago',name:'Nombre de quien recibe'})[k]),...(o.stage==='location'?['Ubicación de WhatsApp para cotizar el domicilio']:[])];
+  if(d0&&br.reuse&&br.reuse.draftId===d0.id){
+   const base=draftStore.get(br.reuse.orderId),answer=BRAIN.parseReuseAnswer(plain),yesFirst=BRAIN.startsWithYes(plain);delete br.reuse;
+   const copy=()=>{
+    if(!base)return;
+    Object.assign(d0,{recipientName:base.recipientName,recipientPhone:base.recipientPhone,delivery:base.delivery,payment:base.payment});
+    if(base.delivery==='delivery'){Object.assign(d0,{address:base.address,coords:base.coords?{...base.coords}:base.coords,km:base.km,routeProvider:base.routeProvider,deliverySurcharge:base.deliverySurcharge||0,deliveryPricingMode:base.deliveryPricingMode,quoteAddress:base.quoteAddress,deliveryFee:base.chargeFee||base.deliveryFee||0});}
+    d0.stage='collect_details';d0.stateRevision=(d0.stateRevision||0)+1;trackDraft(d0);save();
+   };
+   if(answer==='same'||answer===null&&yesFirst){
+    copy();
+    if(answer==='same'){
+     if(!draftFlow.missing(d0).length&&d0.delivery&&(d0.delivery==='pickup'||d0.deliveryPricingMode)){await execute('review_order',{});if(!sentByTool)await brainSend(draftFlow.prompt(d0));else{session.history=[...(session.history||[]),{role:'user',text:plain.slice(0,1500)}].slice(-24);save();}}
+     else await brainSend(draftFlow.prompt(d0));
+     return true;
+    }
+   }else if(answer==='different'){await brainSend('Listo, dime los datos del pedido nuevo.\n\n'+draftFlow.prompt(d0));return true;}
+   save();
+  }else if(d0&&br.resume&&br.resume.draftId===d0.id){
+   const answer=BRAIN.parseResumeAnswer(plain);delete br.resume;
+   if(answer==='continue'){trackDraft(d0);await brainSend('Perfecto, continuemos con tu pedido.\n\n'+draftFlow.prompt(d0));return true;}
+   if(answer==='new'){
+    const had={name:d0.recipientName,phone:d0.recipientPhone};closeDraft(d0,'replaced');
+    const nd=draftStore.begin(chat,alias,safe(m.pushName||'Cliente'));if(had.name)nd.recipientName=had.name;if(had.phone)nd.recipientPhone=had.phone;nd.stage='choose_delivery';trackDraft(nd);save();
+    await brainSend('Listo, empecemos una orden nueva.'+(had.name||had.phone?' Conservé tu '+[had.name&&'nombre',had.phone&&'teléfono'].filter(Boolean).join(' y ')+'.':'')+'\n\n'+draftFlow.prompt(nd));return true;
+   }
+   save();
+  }else if(d0&&dataCaptureDraft(d0)&&idleMs>=RESUME_MS&&!Object.keys(analyzeOrder(plain,PRODUCTS,{pending:draftFlow.missing(d0)}).values||{}).length&&!BRAIN.isGreeting(plain)||d0&&dataCaptureDraft(d0)&&idleMs>=RESUME_MS&&BRAIN.isGreeting(plain)){
+   br.resume={draftId:d0.id,at:Date.now()};save();
+   const lines=[d0.items.length?d0.items.map(i=>i.q+' × '+(PRODUCTS[i.i]?.name||'Producto')).join(', '):'(todavía sin productos)',d0.delivery?'Entrega: '+(d0.delivery==='delivery'?'A domicilio'+(d0.address?' ('+d0.address+')':''):'Recoger en nuestro punto'):null,d0.recipientName?'Nombre: '+d0.recipientName:null,d0.recipientPhone?'Teléfono: '+d0.recipientPhone:null,d0.payment?'Pago: '+({cash:'Efectivo',transfer:'Transferencia',mixed:'Mixto'})[d0.payment]:null].filter(Boolean);
+   await brainSend('¡Hola de nuevo! Hace '+BRAIN.humanAgo(idleMs)+' hiciste una solicitud:\n'+lines.join('\n')+'\n\nPero faltaron estos datos:\n'+resumeLabels(d0).map(x=>'* '+x).join('\n')+'\n\n¿Deseas continuar con esta solicitud o prefieres hacer una orden nueva?');return true;
+  }
+  if(!draft()&&BRAIN.isGreeting(plain)){
+   (session.brain??={}).offTopic=null;
+   const last=ownedOrders()[0];
+   await brainSend(BRAIN.welcome({business:profile().name,name:last?.recipientName,seed:(session.history||[]).length+[...chat].reduce((a,ch)=>a+ch.charCodeAt(0),0),now:Date.now(),open:!closed,closedText:closed?service().message:''}));
+   return true;
+  }
+  if(BRAIN.isPureYes(plain)){
+   const tool=draft()?.stage==='accept_total'&&draft()?.reviewReady===true?'confirm':session.cancelProposal?'confirm_cancel_order':null;
+   if(tool){
+    (session.brain??={}).offTopic=null;let r=null;try{r=await execute(tool,{});}catch{}
+    if(r?.ok===true&&(sentByTool||r.verifiedText)){if(!sentByTool)await brainSend(r.verifiedText);else{session.history=[...(session.history||[]),{role:'user',text:String(body??'').slice(0,1500)}].slice(-24);save();}return true;}
+   }
+  }
+ }
  const offeredTools=pendingLocation?{receive_location:tools.receive_location}:pendingProof?{receive_proof:tools.receive_proof}:{...tools,...(asked?transferTool:{}),...(asked||session.cancelProposal?declineTool:{})};
  const safeIncoming=String(body??'').normalize('NFC').slice(0,1500),safeHistory=(session.history||[]).slice(-12).map(x=>({role:x.role==='assistant'?'assistant':'user',text:String(x.text??'').slice(0,1500)}));
  const directTool=pendingLocation?'receive_location':pendingProof?'receive_proof':undefined;
- const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+safeIncoming,history:safeHistory,state,tools:offeredTools,execute,directTool});
- if(!sentByTool&&!result.results.length&&/^No pude completar la consulta/.test(result.text)&&draft())result.text='No pude procesar ese mensaje ahora. Tu solicitud sigue abierta y lo que ya me diste está guardado.\n'+stagePrompt(draft());
- let sent;if(!sentByTool)sent=await s.sendMessage(chat,{text:result.text});
+ const result=await runAgent({intelligence,kind:'pos',scope:chat,message:(content.locationMessage?'[Ubicación adjunta] ':content.imageMessage?'[Imagen adjunta] ':content.documentMessage?'[Documento adjunto] ':'')+safeIncoming,history:safeHistory,state,tools:offeredTools,execute,directTool,stopAfter,shapeReply});
+ const providerFailed=!sentByTool&&!result.results.length&&/^No pude completar la consulta/.test(result.text)&&!!draft();
+ if(providerFailed)result.text='No pude procesar ese mensaje ahora. Tu solicitud sigue abierta y lo que ya me diste está guardado.\n'+stagePrompt(draft());
+ let muted=false;
+ if(BRAIN_ON&&!providerFailed){const out=await brainCompose(result);if(out?.mute)muted=true;else if(out?.text)result.text=out.text;else if(result.quick&&!result.text)muted=!draft();}
+ let sent;if(!sentByTool&&!muted)sent=await s.sendMessage(chat,{text:result.text});
  if(sent?.key?.id&&draft()?.askTransfer&&!draft().askTransfer.offerId&&result.results.some(row=>row.ok&&row.transferProposal)){draft().askTransfer.offerId=sent.key.id;save();}
- session.history=[...(session.history||[]),{role:'user',text:safeIncoming},{role:'assistant',text:result.text}].slice(-24);
+ session.history=[...(session.history||[]),{role:'user',text:safeIncoming},...(muted?[]:[{role:'assistant',text:result.text}])].slice(-24);
  session.fails=result.results.some(row=>row.ok===false||(row.ok!==true&&row.error))?(session.fails||0)+1:0;save();
  if(session.fails>=3){session.fails=0;save();try{const handoff=await execute('handoff',{});if(handoff.ok&&handoff.verifiedText)await s.sendMessage(chat,{text:handoff.verifiedText});}catch{}}
  console.log(JSON.stringify({autonomousToolResults:result.results.map(({tool,ok,error})=>({tool,ok,error}))}));
@@ -2009,7 +2191,7 @@ function serial(operation) {
 }
 const smart=createSmartOrders({db,save,project:projectOrder,serial});
 const draftFlow=createDraftFlow({catalog:PRODUCTS,settings:whatsappMenu,menuText:menu,save,trackDraft,closeDraft,
- total,cop,quote:quoteDelivery,deliveryAvailable:type=>profile()[type]!==false,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,inboxLog,
+ total,cop,quote:quoteDelivery,deliveryAvailable:type=>profile()[type]!==false,quoteMode:deliveryMode,quoteNotice,proofNotice,finalize:finalizeOrder,sharedDelivery,inboxLog,
  transferInfo,captureProof,assistOrder:async raw=>orderProjection(raw,PRODUCTS)?.pairs??null,
  legacyDialogue:!agentOnly});
 let recoveredAlerts=false;
@@ -2041,7 +2223,7 @@ return {
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),
- async tick(s,getSocket=()=>s){await serial(async()=>{await expireHuman(s,getSocket);await expireDrafts(s,getSocket);});await smart.drain(getSocket);},
+ async tick(s,getSocket=()=>s){await serial(async()=>{await expireHuman(s,getSocket);await expireDrafts(s,getSocket);settleShared();});await smart.drain(getSocket);},
  handle:(m,s,body,isBotMessage)=>serial(()=>isBotMessage?.()?true:handle(m,s,body))
 };}
 module.exports={createPOS,receipt,parseItems,money,preparePrinter,startUsbMonitor};

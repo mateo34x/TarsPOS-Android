@@ -444,25 +444,23 @@ test('Tras recoger, agradecimientos, despedidas y negativa no abren otra solicit
  assert.equal(f.read().next,saved.next);
 });
 
-test('Recordatorio de solicitud abandonada, reinicio y cancelación solo tras aviso confirmado',async t=>{
+test('Recordatorio de solicitud abandonada: un solo aviso a los 5 minutos y la solicitud se conserva',async t=>{
  const f=fixture(t),{pos,req}=await api(t,f,()=>f.socket);
  await req('action',{action:'enabled',value:true});
  await f.customerMessage(pos,customer,'quiero hacer un pedido');
  const id=f.read().active[customer],db=f.read();
- db.draftTimers[id].at=Date.now()-601000;f.write(db);
+ db.draftTimers[id].at=Date.now()-299000;f.write(db);
  const restarted=f.make(),before=f.messages.length;
- await restarted.tick(f.socket);
- assert.equal(f.messages.length,before+1);assert.match(f.messages.at(-1).text,/Aún deseas continuar/);
+ await restarted.tick(f.socket);assert.equal(f.messages.length,before);   // todavía no pasan 5 minutos
+ const soon=f.read();soon.draftTimers[id].at=Date.now()-301000;f.write(soon);
+ const second=f.make();await second.tick(f.socket);
+ assert.equal(f.messages.length,before+1);assert.match(f.messages.at(-1).text,/Vi que estabas haciendo un pedido/);
  assert.equal(f.read().draftTimers[id].state,'sent');
- await restarted.tick(f.socket);assert.equal(f.messages.length,before+1);
- const after=f.read();after.draftTimers[id].sentAt=Date.now()-601000;f.write(after);
+ await second.tick(f.socket);assert.equal(f.messages.length,before+1);
+ const after=f.read();after.draftTimers[id].sentAt=Date.now()-601000;after.draftTimers[id].at=Date.now()-1200000;f.write(after);
  const again=f.make();await again.tick(f.socket);
- assert.equal(f.get(id).stage,'cancelled');
- assert.equal(f.get(id).cancelReason,'inactivity');
- assert.equal(f.read().active[customer],undefined);
- assert.match(f.messages.at(-1).text,/falta de respuesta/);
- await again.tick(f.socket);assert.equal(f.messages.length,before+2);
- assert.equal(f.prints(),0);
+ assert.equal(f.get(id).stage,'choose_delivery');assert.equal(f.read().active[customer],id);   // no se cierra: los datos se conservan
+ assert.equal(f.messages.length,before+1);assert.equal(f.prints(),0);
 });
 
 test('Respuesta al recordatorio conserva el pedido y la cancelación se confirma',async t=>{
@@ -1411,7 +1409,9 @@ test('POS live agent preserves greetings, a new-order request and thanks after a
  const pos=f.make({intelligence,agentOnly:true});await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
  for(const input of ['Hola buenos días','Hola buenos días quiero hacer otro pedido','Hola','Gracias']){
   await f.customerMessage(pos,customer,input);
-  assert.equal(f.messages.at(-1).text,answers.get(key(input)));
+  // Un saludo solo lo atiende la bienvenida local de TARS Brain (cálida, sin llamar al modelo); lo demás sigue siendo del modelo.
+  if(/^hola( buenos dias)?$/.test(key(input)))assert.match(f.messages.at(-1).text,/^¡(Buenos días|Buenas tardes|Buenas noches)!/);
+  else assert.equal(f.messages.at(-1).text,answers.get(key(input)));
   assert.doesNotMatch(f.messages.at(-1).text,/información comercial verificada|encargado continuará/i);
  }
 });
@@ -1678,8 +1678,8 @@ test('POS keeps the verified prompt after contact data and lets the model answer
  const draft=f.get(f.read().active[customer]);assert.equal(draft.recipientName,'Mateo');assert.equal(draft.recipientPhone,'3107996853');
  assert.match(f.messages.at(-1).text,/Cómo deseas recibir tu pedido/i);assert.doesNotMatch(f.messages.at(-1).text,/Necesito aclarar algunos datos/i);
  const before=calls;
- for(const [input,answer] of [['Hola buenas tardes',/Hola/],['Gracias',/mucho gusto/i],['Hasta luego',/excelente día/i]]){
+ for(const [input,answer] of [['Hola buenas tardes',/^¡(Buenos días|Buenas tardes|Buenas noches)!.*menú/s],['Gracias',/mucho gusto/i],['Hasta luego',/excelente día/i]]){
   await f.customerMessage(pos,other,input);assert.match(f.messages.at(-1).text,answer);
  }
- assert.equal(calls,before+3);
+ assert.equal(calls,before+2);   // el saludo se responde sin llamar al modelo
 });

@@ -13,7 +13,7 @@ async function runAgent(options){
   return await runTurn({...options,task,observe},note);
  }finally{try{task?.end(outcome);}catch{}}
 }
-async function runTurn({intelligence,kind,scope,message,history,state,tools,execute,directTool,task,observe},note){
+async function runTurn({intelligence,kind,scope,message,history,state,tools,execute,directTool,task,observe,stopAfter,shapeReply},note){
  const results=[];
  const stopUncertain=tool=>{observe('uncertain');note('noteEvent','tool_error');results.push({tool,ok:false,terminal:true,uncertain:true});return {text:'No pude verificar el resultado. Un encargado debe revisar la operación antes de repetirla.',results};};
  // Only the caller's exact, validated intent may bypass the model; the same tool guards still run.
@@ -40,7 +40,7 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   if(!plan)return interrupted();
   if(plan.tool==='reply'){
    if(!Object.hasOwn(tools,'reply')){results.push({tool:'reply',ok:false,error:'Esta consulta requiere una herramienta autorizada; no respondas con información sin verificar.'});continue;}
-   const candidate=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';
+   let candidate=typeof plan.args.text==='string'?plan.args.text.trim().slice(0,1800):'';if(typeof shapeReply==='function')candidate=shapeReply(candidate);
    const ai=require('./intelligence'),source=info.join('\n');
    // The model may phrase verified information or explain a rejected write,
    // but it may never announce that an operation succeeded on its own.
@@ -63,6 +63,8 @@ async function runTurn({intelligence,kind,scope,message,history,state,tools,exec
   else unresolved=false;
   results.push({...result,tool:plan.tool});
   if(result.ok===true&&typeof result.info==='string')info.push(result.info);
+  // El servidor ya sabe cuál es el siguiente paso: se cierra el turno sin otra llamada al modelo solo para redactar.
+  if(result.ok===true&&typeof stopAfter==='function'&&stopAfter(plan.tool,result)){observe('verified');return {text:'',results,quick:true};}
   if(typeof result.followUp==='string')followUp=result.followUp;
   // Do not allow another write or a fabricated success after a terminal operation.
   if(result.terminal){observe(result.ok===true&&verified?'verified':'failed');return {text:result.ok===true?(verified||'No fue posible verificar el resultado.'):('No fue posible realizar la operación. '+(typeof result.error==='string'&&result.error.length<=240?result.error:'')),results};}

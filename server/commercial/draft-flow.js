@@ -30,7 +30,7 @@ function missing(draft){
 }
 function deliveryLabel(o){return o.delivery==='pickup'?'Recoger en nuestro punto':'A domicilio';}
 
-function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null,legacyDialogue=true}) {
+function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,total,cop,quote,quoteMode,deliveryAvailable=()=>true,quoteNotice,proofNotice,finalize,inboxLog,transferInfo,captureProof,assistOrder=async()=>null,legacyDialogue=true,sharedDelivery=()=>{}}) {
  function change(draft,stage,resetTimer=true){
    draft.stage=stage;
    draft.stateRevision=(draft.stateRevision||0)+1;
@@ -49,7 +49,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
  }
  function summary(draft){
    const products=draft.items.map(i=>i.q+' × '+catalog[i.i].name+' — '+cop(i.q*catalog[i.i].price)).join('\n');
-   const delivery=draft.delivery==='delivery'?'\nDomicilio: '+cop(draft.deliveryFee):'';
+   const delivery=draft.delivery==='delivery'?'\nDomicilio: '+(draft.joinedWith?'sin costo si sale junto con tu pedido #'+draft.joinedWith+' (si sale por separado se cobra '+cop(draft.chargeFee||0)+')':cop(draft.deliveryFee)):'';
    const address=draft.delivery==='delivery'?'\nDirección: '+draft.address:'';
    const route=draft.routeProvider==='geoapify'&&Number.isFinite(draft.km)
      ?'\nDistancia por carretera: '+draft.km.toFixed(2).replace('.',',')+' km\nRuta: Geoapify (https://www.geoapify.com/) · © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)':'';
@@ -62,6 +62,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
      '\n\n¿La información es correcta?\n\n1️⃣ Confirmar pedido.\n2️⃣ Modificar información.\n3️⃣ Cancelar solicitud.';
  }
  async function offer(socket,draft){
+   sharedDelivery(draft);
    draft.reviewReady=false;
    draft.offerAt=Date.now();
    change(draft,'accept_total');
@@ -224,6 +225,7 @@ function createDraftFlow({catalog,settings,menuText,save,trackDraft,closeDraft,t
  // Same confirmation implementation shared by legacy and autonomous entry points.
  async function confirmReviewed(socket,draft,originalMessage){
    if(draft.stage!=='accept_total')return false;
+   {const before=draft.deliveryFee,was=draft.joinedWith;sharedDelivery(draft);if(draft.deliveryFee!==before||draft.joinedWith!==was){await reply(socket,draft,'Actualicé el valor del domicilio de este pedido porque el pedido con el que iba ya salió a reparto.');await offer(socket,draft);return true;}}
      if(!draft.reviewReady||draft.reviewSummary!==summary(draft)||!currentConfirmation(originalMessage,draft.offerAt,draft.offerMessageId)){await offer(socket,draft);return true;}
      if(draft.items.some(({i})=>!catalog[i]||catalog[i].active===false)){
        draft.unresolved=[...new Set([...(draft.unresolved||[]),'items'])];draft.reviewReady=false;delete draft.customerAcceptedAt;
