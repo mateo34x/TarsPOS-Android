@@ -1,0 +1,26 @@
+# Resultados QA — Migración TARS POS a Runtime v27
+
+> **Nota de honestidad:** Todas las ejecuciones registradas en este entorno Linux usan **modelos simulados / en memoria** (`scripted` / mocks) y no equivalen a validación real contra Cloudflare Workers AI, WhatsApp Baileys, impresora USB física ni dispositivos Android/iOS reales.
+
+---
+
+## 2026-12-25 23:55 UTC — Línea base antes de modificaciones P0
+
+- **Rama:** `migration/runtime-v27` (base `38d27d2a3daeb8df44836683862bd431e8f819df`)
+- **Entorno:** Linux Ubuntu 24.04, Node.js `v22.23.5` (sin `node_modules` instalados en `server/`)
+- **Comando ejecutado** (cwd: `server/`):
+  ```bash
+  node --test qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js
+  ```
+- **Resultado exacto:**
+  - `tests`: `34`
+  - `pass`: `34`
+  - `fail`: `0`
+  - `skipped`: `0`
+  - `duration_ms`: `7568.284331`
+  - Detalle: `qa/tars-runtime-bridge-test.js` (26/26, modelo simulado), `qa/tars-sin-flujo-anterior-test.js` (5/5, contiene falsos positivos documentados en `continuidad/AUDITORIA.md`), `qa/mixed-payment-test.js` (3/3).
+
+### Pruebas NO ejecutadas aún en este entorno
+- `qa/websocket-test.js` y `qa/commercial-test.js` #4 — requieren dependencia `ws` (`node_modules` no instalado en este checkout).
+- Compilación iOS (`TARSApp.swift`) — requiere macOS/Xcode.
+- Pruebas con servicios reales (Cloudflare Workers AI, WhatsApp Baileys, impresora USB física, Android/iOS físicos) — `pendiente de validación real`.
