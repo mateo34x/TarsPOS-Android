@@ -20,7 +20,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Alcance: En `runtimeToPos`, al cambiar desde `cash` a `transfer`/`mixed`, pasar `o.stage='verify_transfer'`, eliminar `o.fulfillment`, mantener `o.verified=false`; permitir `mixed` en `!pospago` (y verificar aprobación/rechazo posterior desde app y WhatsApp).
   - Verificar también no duplicar avisos en rechazo (`GAP 19`).
 
-- [ ] **P0-3 — Inbox huérfano tras `claim` + `draftQuote` (`GAP 7`, ítem #11)**
+- [x] **P0-3 — Inbox huérfano tras `claim` + `draftQuote` (`GAP 7`, ítem #11)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`.
   - Alcance: En `staffQuote()` / `dropStub()`, limpiar o re-vincular `humanChats[chat]` antes de eliminar el stub para que el cliente no quede atrapado en `humanIncoming` con `inboxList()` en 0.
 

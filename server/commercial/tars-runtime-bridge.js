@@ -177,10 +177,24 @@ function createBridge(api){
 
  // ── Cotización de domicilio por el encargado ──────────────────────────────────────────────────────────────────────
  function quoteStubOf(chat){return Object.values(api.db.whatsappDrafts||{}).find(o=>o.engine==='runtime'&&o.stage==='quote'&&o.rtQuoteChat===chat)||null;}
- function dropStub(o){delete api.db.whatsappDrafts[o.id];if(api.db.active[o.chat]===o.id)delete api.db.active[o.chat];if(api.db.draftTimers)delete api.db.draftTimers[o.id];}
+ function dropStub(o){
+  delete api.db.whatsappDrafts[o.id];
+  if(api.db.active[o.chat]===o.id)delete api.db.active[o.chat];
+  if(api.db.draftTimers)delete api.db.draftTimers[o.id];
+  if(api.db.humanChats){
+   for(const [k,h] of Object.entries(api.db.humanChats)){
+    if(h&&h.order===o.id){
+     const archive=api.db.inboxArchive??={};
+     archive[(o.test?'test:':'real:')+k]={messages:(h.messages||[]).slice(-200),at:Date.now()};
+     delete api.db.humanChats[k];
+     if(runtime&&o.rtQuoteChat){runtime.staffRelease(o.rtQuoteChat);const ch=store.chat(o.rtQuoteChat);ch.posHuman=false;}
+    }
+   }
+  }
+ }
  async function syncQuoteStub(s,chat,alias,m){
   const ch=store.chat(chat),aq=ch.draft&&ch.draft.awaitingQuote,stub=quoteStubOf(chat);
-  if(!aq){if(stub){dropStub(stub);api.save();}return;}
+  if(!aq){if(stub){dropStub(stub);api.save();store.save();}return;}
   const d=ch.draft,fields={items:(d.items||[]).map(x=>({i:x.i,q:x.q})),delivery:'delivery',address:d.address||'',recipientName:d.name||'Cliente',recipientPhone:d.phone||'',payment:d.payment||null,coords:{lat:aq.loc.lat,lng:aq.loc.lng}};
   if(stub){Object.assign(stub,fields);api.save();return;}
   const o=api.draftStore.begin(chat,alias||null,d.name||clean(m?.pushName)||'Cliente');
@@ -193,7 +207,7 @@ function createBridge(api){
   lastSock=s||lastSock;ensureRuntime();
   const ch=store.chat(stub.rtQuoteChat),ctx={chat:ch,store,message:{text:''}};
   const r=domain.staffQuote(ctx,fee);
-  if(!r.ok){dropStub(stub);api.save();throw Error(r.error);}
+  if(!r.ok){dropStub(stub);api.save();store.save();throw Error(r.error);}
   ch.posManual={coords:stub.coords,fee};delete ch.posRate;
   dropStub(stub);api.save();store.save();
   await runtime.notify(stub.rtQuoteChat,[r.say,r.prompt].filter(Boolean).join('\n'));

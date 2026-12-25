@@ -167,3 +167,31 @@ test('P0-2 (GAP 19): rechazo de comprobante tras cash -> transfer avisa una sola
  assert.ok(o.proof);
  assert.equal(Object.keys(f.read().humanChats||{}).length,0);
 });
+
+// ── P0-3 (GAP 7): Inbox huérfano tras claim + draftQuote ──────────────────────────────────────────────────────────
+test('P0-3 (GAP 7): claim seguido de draftQuote no deja humanChats huérfano y permite confirmar con sí',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal a domicilio, efectivo, Mateo 3107996853, CRA 4 #12-01':[['save_info',{items:[{i:0,q:1}],delivery:'delivery',payment:'cash',name:'Mateo',phone:'3107996853',address:'CRA 4 #12-01',quotes:{items:'un arroz personal'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]]
+ });
+ await f.say(pos,'quiero un arroz personal a domicilio, efectivo, Mateo 3107996853, CRA 4 #12-01');
+ await f.where(pos);
+ const inboxBefore=pos.inboxList(false);
+ assert.equal(inboxBefore.length,1);
+ const stubId=inboxBefore[0].order;
+ // El encargado reclama primero la conversación y luego cotiza desde Inbox
+ await pos.inboxAction(f.socket,{action:'claim',id:inboxBefore[0].id},false,'qa');
+ const claimed=pos.inboxList(false);
+ assert.equal(claimed.length,1);
+ await pos.inboxAction(f.socket,{action:'draftQuote',id:claimed[0].id,orderId:stubId,revision:0,value:6000},false,'qa');
+ // No debe quedar ninguna atención humana huérfana apuntando al stub eliminado
+ const dbAfterQuote=f.read();
+ assert.equal(dbAfterQuote.whatsappDrafts[stubId],undefined);
+ assert.equal(Object.values(dbAfterQuote.humanChats||{}).some(h=>h.order===stubId),false,'humanChats quedó huérfano');
+ assert.equal(pos.inboxList(false).length,0);
+ // El "sí" del cliente debe llegar al runtime y registrar el pedido #0001
+ await f.say(pos,'sí');
+ const o=f.read().orders['0001'];
+ assert.ok(o,'El pedido debía registrarse tras el sí del cliente');
+ assert.equal(o.deliveryFee,6000);
+});

@@ -2,16 +2,16 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-3` (`GAP 7` — Inbox huérfano tras `claim` + `draftQuote`):**
-1. Revisar `server/commercial/tars-runtime-bridge.js:168-190` (`dropStub`, `staffQuote`) y `server/commercial/commercial.js:935,957,994-1003,2211`.
-2. Añadir prueba en `server/qa/runtime-v27-p0-test.js` reproduciendo `claim` + `draftQuote` (cliente atrapado en `humanIncoming` con `inboxList()` en 0).
-3. Verificar fallo, implementar limpieza/re-vinculación de `humanChats[chat]`, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
+**`P0-4` (`GAP 6` / `GAP 20` — sincronía RT↔POS de domicilio compartido y exclusión de `settleShared`):**
+1. Revisar `server/commercial/tars-runtime-bridge.js:100-154` y `server/commercial/commercial.js:365-392`.
+2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `GAP 6` y `GAP 20`.
+3. Verificar fallo, implementar sincronía RT→POS en `pump()` (incluyendo `joinedWith`, `deliveryFee`, `chargeFee`, `extraCash`, `payment`, `transferAmount`) y excluir `o.engine==='runtime'` en `settleShared()`, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
 
 ## Cola de tareas P0
 
 1. ~~`P0-1` (`GAP 1`): `transferInfo()` en `need_proof`.~~ *(terminado en pruebas simuladas)*
 2. ~~`P0-2` (`GAP 3b` / `GAP 19`): Cambio de pago `cash → transfer/mixed`, `!pospago` mixto y rechazo sin handoff.~~ *(terminado en pruebas simuladas)*
-3. **`P0-3` (`GAP 7`):** Inbox huérfano tras `claim` + `draftQuote` (`dropStub` / `humanChats`).
+3. ~~`P0-3` (`GAP 7`): Inbox huérfano tras `claim` + `draftQuote`.~~ *(terminado en pruebas simuladas)*
 4. **`P0-4` (`GAP 6`, `GAP 20`):** Sincronía RT↔POS de domicilio compartido en `pump()` y desactivar `settleShared()` para `o.engine==='runtime'`.
 5. **`P0-5` (`GAP 15`):** Arranque de `sweep()`, `start()`, `repairLegacy()` en inicialización POS / `pump()` sin pedidos registrados; revisar atomicidad de `db.next`.
 6. **`P0-6` (`GAP 8`):** Sincronización bidireccional `changeHuman()` / `finishHuman()` (`!poshumano`, `!posretomar`, `close`) ↔ `runtime.staffTakeover` / `runtime.staffRelease`.

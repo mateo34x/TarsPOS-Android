@@ -45,4 +45,15 @@
   - `tests`: `37`, `pass`: `37`, `fail`: `0`, `duration_ms`: `7318.776333`.
   - Nota: pruebas con modelo simulado (`scripted`).
 
+---
+
+## 2026-12-25 23:59 UTC — P0-3 (`GAP 7`: Inbox huérfano tras `claim` + `draftQuote`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `7`, `pass`: `6`, `fail`: `1` (`humanChats quedó huérfano`).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js`):
+  - `tests`: `38`, `pass`: `38`, `fail`: `0`, `duration_ms`: `6222.551401`.
+  - Nota: pruebas con modelo simulado (`scripted`).
+
+
 
