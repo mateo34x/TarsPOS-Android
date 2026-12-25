@@ -95,3 +95,75 @@ test('P0-1 (GAP 1): cambio de pago a transferencia (payChange) incluye transferI
  assert.match(reply,/comprobante/i);
  assert.ok(reply.includes('Nequi 3007654321'),`Faltan datos bancarios en payChange: ${reply}`);
 });
+
+// ── P0-2 (GAP 3b / GAP 19): cambio de pago cash -> transfer/mixed + !pospago mixed ───────────────────────────────
+test('P0-2 (GAP 3b): cash -> transfer con comprobante pasa a verify_transfer y se puede aprobar en la app',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],
+  'mejor pago por transferencia':[['modify_order',{payment:'transfer'}]]
+ },{},{transferInfo:'Nequi 3001234567'});
+ await f.say(pos,'quiero un arroz personal para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos,'sí');
+ await f.say(pos,'mejor pago por transferencia');
+ await f.photo(pos);
+ const o=f.read().orders['0001'];
+ assert.equal(o.payment,'transfer');
+ assert.equal(o.stage,'verify_transfer');
+ assert.equal(o.fulfillment,undefined);
+ assert.equal(o.verified,false);
+ assert.ok(o.proof);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ const after=f.read().orders['0001'];
+ assert.equal(after.stage,'confirmed');
+ assert.equal(after.verified,true);
+ assert.equal(after.fulfillment,'preparing');
+});
+
+test('P0-2 (GAP 3b): cash -> mixed con comprobante pasa a verify_transfer y !pospago acepta mixto pendiente',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],
+  'mejor pago mixto, transfiero 10000':[['modify_order',{payment:'mixed',transferAmount:10000,quotes:{transferAmount:'10000'}}]]
+ },{},{transferInfo:'Nequi 3001234567'});
+ await f.say(pos,'quiero un arroz personal para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos,'sí');
+ await f.say(pos,'mejor pago mixto, transfiero 10000');
+ await f.say(pos,'sí');
+ await f.photo(pos);
+ let o=f.read().orders['0001'];
+ assert.equal(o.payment,'mixed');
+ assert.equal(o.transferAmount,10000);
+ assert.equal(o.stage,'verify_transfer');
+ assert.equal(o.fulfillment,undefined);
+ assert.equal(o.verified,false);
+ // Simular pedido mixto confirmado con comprobante sin verificar para !pospago
+ const db=f.read();
+ Object.assign(db.orders['0001'],{stage:'confirmed',fulfillment:'preparing',verified:false,proof:{id:'p1',receivedAt:Date.now()}});
+ f.write(db);
+ const pos2=f.make({intelligence:scripted({}).intelligence});
+ await pos2.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.ownerSay(pos2,'!pospago 0001');
+ o=f.read().orders['0001'];
+ assert.equal(o.verified,true);
+});
+
+test('P0-2 (GAP 19): rechazo de comprobante tras cash -> transfer avisa una sola vez y acepta reenvío',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],
+  'mejor pago por transferencia':[['modify_order',{payment:'transfer'}]]
+ },{},{transferInfo:'Nequi 3001234567'});
+ await f.say(pos,'quiero un arroz personal para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos,'sí');
+ await f.say(pos,'mejor pago por transferencia');
+ await f.photo(pos);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'reject'},false,'qa');
+ await pos.tick(f.socket);
+ await pos.tick(f.socket);
+ const rejects=f.allTo(customer).filter(x=>/No hemos podido verificar/i.test(x));
+ assert.equal(rejects.length,1);
+ assert.ok(rejects[0].includes('Nequi 3001234567'));
+ await f.photo(pos);
+ const o=f.read().orders['0001'];
+ assert.equal(o.stage,'verify_transfer');
+ assert.ok(o.proof);
+ assert.equal(Object.keys(f.read().humanChats||{}).length,0);
+});

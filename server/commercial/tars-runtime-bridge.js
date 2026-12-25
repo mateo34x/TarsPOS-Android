@@ -144,7 +144,16 @@ function createBridge(api){
     o.changeRequested=true;o.changeNote=String(ro.changeNote||'Solicitud de cambio').slice(0,300);changed=true;
     await api.notice(s,`✏️ Pedido #${o.id}: el cliente pide un cambio: «${o.changeNote}». Revísalo con el cliente por este chat o en la app y márcalo como atendido.`);
    }
-   if(ro.payment!==o.payment){o.payment=ro.payment;changed=true;await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);}
+   if(ro.payment!==o.payment){
+    const wasCash=o.payment==='cash';
+    o.payment=ro.payment;changed=true;
+    if(wasCash&&ro.payment!=='cash'&&!ro.verified){
+     const ch=store.chat(chat);
+     o.stage='verify_transfer';delete o.fulfillment;o.verified=false;
+     o.proof={...(ch.posProof||{id:'runtime',receivedAt:Date.now()})};delete ch.posProof;
+    }
+    await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);
+   }
    if(Number.isSafeInteger(ro.transferAmount)&&ro.transferAmount!==o.transferAmount){o.transferAmount=ro.transferAmount;changed=true;}
    for(const k of ['deliveryFee','chargeFee','joinedWith'])if((ro[k]??(k==='joinedWith'?null:0))!==(o[k]??(k==='joinedWith'?null:0))){o[k]=ro[k]??(k==='joinedWith'?null:0);changed=true;}
    if(o.stage==='proof'&&!o.proof){

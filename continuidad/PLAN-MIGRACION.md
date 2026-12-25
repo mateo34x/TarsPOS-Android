@@ -15,7 +15,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Alcance: Inyectar `transferInfo` en `createPosDomain` y enviarlo al entrar a `need_proof`, tanto en borrador nuevo (`transfer` y `mixed`) como en `payChange`.
   - Prueba permanente: `server/qa/runtime-v27-p0-test.js`.
 
-- [ ] **P0-2 — Cambio de pago `cash → transfer/mixed` en pedido registrado (`GAP 3b`, ítem #17)**
+- [x] **P0-2 — Cambio de pago `cash → transfer/mixed` en pedido registrado (`GAP 3b`, ítem #17)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js` (`!pospago`).
   - Alcance: En `runtimeToPos`, al cambiar desde `cash` a `transfer`/`mixed`, pasar `o.stage='verify_transfer'`, eliminar `o.fulfillment`, mantener `o.verified=false`; permitir `mixed` en `!pospago` (y verificar aprobación/rechazo posterior desde app y WhatsApp).
   - Verificar también no duplicar avisos en rechazo (`GAP 19`).

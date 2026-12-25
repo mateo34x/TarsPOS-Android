@@ -566,8 +566,12 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   const {chat}=ctx,d=chat.draft,pc=chat.payChange;
   if(pc&&pc.stage==='need_proof'&&!(d&&d.stage==='need_proof')){
    const o=ctx.store.orders()[pc.orderId];chat.payChange=null;chat.pending=null;
+   if(o&&o.proofRejected&&o.status==='verifying'){
+    o.paymentStatus='Comprobante recibido; pendiente de verificación';
+    return {say:'Recibimos tu nuevo comprobante para el pedido #'+o.id+'. Te aviso apenas lo aprueben.'};
+   }
    if(!o||o.payment!=='cash'||!['received','preparing'].includes(o.status))return {say:'El pedido ya cambió de estado; un encargado revisará el comprobante contigo.',handoff:true};
-   o.payment=pc.payment;o.transferAmount=pc.transferAmount;o.verified=false;o.paymentStatus='Comprobante recibido; pendiente de verificación';
+   o.payment=pc.payment;o.transferAmount=pc.transferAmount;o.verified=false;o.status='verifying';o.statusAt=now();o.paymentStatus='Comprobante recibido; pendiente de verificación';
    return {say:'Cambio registrado: el pedido #'+o.id+' ahora se paga con '+PAYNAME[pc.payment]+'. Recibimos tu comprobante: te aviso apenas aprueben el pago.'};
   }
   if(!d||d.stage!=='need_proof')return {say:'Recibí la imagen, pero no tienes un pago pendiente de comprobante.'};

@@ -2,15 +2,15 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-2` (`GAP 3b` — cambio de pago `cash → transfer/mixed` en pedido registrado y `!pospago` con `mixed`):**
-1. Revisar `server/commercial/tars-runtime-bridge.js:145-152` y `server/commercial/commercial.js:1703,2224`.
-2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `GAP 3b` (cambio `cash → transfer` y `cash → mixed` + comprobante, `appAction('proof')`, `!pospago`) y verificando `GAP 19` (rechazo avisa 1 sola vez).
-3. Verificar fallo antes del fix, implementar corrección, ejecutar pruebas, actualizar `continuidad/`, hacer commit y push a `migration/runtime-v27`.
+**`P0-3` (`GAP 7` — Inbox huérfano tras `claim` + `draftQuote`):**
+1. Revisar `server/commercial/tars-runtime-bridge.js:168-190` (`dropStub`, `staffQuote`) y `server/commercial/commercial.js:935,957,994-1003,2211`.
+2. Añadir prueba en `server/qa/runtime-v27-p0-test.js` reproduciendo `claim` + `draftQuote` (cliente atrapado en `humanIncoming` con `inboxList()` en 0).
+3. Verificar fallo, implementar limpieza/re-vinculación de `humanChats[chat]`, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
 
 ## Cola de tareas P0
 
 1. ~~`P0-1` (`GAP 1`): `transferInfo()` en `need_proof`.~~ *(terminado en pruebas simuladas)*
-2. **`P0-2` (`GAP 3b`):** Cambio de pago `cash → transfer/mixed` en pedido registrado (`stage='verify_transfer'`, borrar `fulfillment`, `verified=false`, soportar `mixed` en `!pospago`, confirmar `GAP 19` aviso único en rechazo).
+2. ~~`P0-2` (`GAP 3b` / `GAP 19`): Cambio de pago `cash → transfer/mixed`, `!pospago` mixto y rechazo sin handoff.~~ *(terminado en pruebas simuladas)*
 3. **`P0-3` (`GAP 7`):** Inbox huérfano tras `claim` + `draftQuote` (`dropStub` / `humanChats`).
 4. **`P0-4` (`GAP 6`, `GAP 20`):** Sincronía RT↔POS de domicilio compartido en `pump()` y desactivar `settleShared()` para `o.engine==='runtime'`.
 5. **`P0-5` (`GAP 15`):** Arranque de `sweep()`, `start()`, `repairLegacy()` en inicialización POS / `pump()` sin pedidos registrados; revisar atomicidad de `db.next`.

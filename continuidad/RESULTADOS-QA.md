@@ -35,3 +35,14 @@
   - `tests`: `34`, `pass`: `34`, `fail`: `0`, `duration_ms`: `7393.739613`.
   - Nota: pruebas con modelo simulado (`scripted`).
 
+---
+
+## 2026-12-25 23:58 UTC — P0-2 (`GAP 3b` / `GAP 19`: `cash → transfer/mixed` y `!pospago` mixto)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `6`, `pass`: `3`, `fail`: `3` (los 3 casos P0-2 fallaban porque el pedido seguía en `stage='confirmed'`).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js`):
+  - `tests`: `37`, `pass`: `37`, `fail`: `0`, `duration_ms`: `7318.776333`.
+  - Nota: pruebas con modelo simulado (`scripted`).
+
+
