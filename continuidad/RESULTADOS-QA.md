@@ -24,3 +24,14 @@
 - `qa/websocket-test.js` y `qa/commercial-test.js` #4 — requieren dependencia `ws` (`node_modules` no instalado en este checkout).
 - Compilación iOS (`TARSApp.swift`) — requiere macOS/Xcode.
 - Pruebas con servicios reales (Cloudflare Workers AI, WhatsApp Baileys, impresora USB física, Android/iOS físicos) — `pendiente de validación real`.
+
+---
+
+## 2026-12-25 23:56 UTC — P0-1 (`GAP 1`: `transferInfo` en `need_proof`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `3`, `pass`: `0`, `fail`: `3` (los 3 escenarios — transferencia nueva, mixto nuevo y `payChange` — omitían los datos bancarios de `whatsapp-menu.json`).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js`):
+  - `tests`: `34`, `pass`: `34`, `fail`: `0`, `duration_ms`: `7393.739613`.
+  - Nota: pruebas con modelo simulado (`scripted`).
+

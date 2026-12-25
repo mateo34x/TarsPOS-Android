@@ -41,7 +41,8 @@ function createBridge(api){
    closedMessage:()=>String(api.service().message||''),
    auto:()=>!!api.deliveryAuto(),
    queue:st=>{const ids=api.queueIds?api.queueIds():null;if(!ids)return Object.values(st.orders()).filter(o=>['received','preparing'].includes(o.status)&&(o.payment==='cash'||o.verified===true));const by=new Map(Object.values(st.orders()).map(o=>[o.id,o]));return ids.map(id=>by.get(id)).filter(o=>o&&['received','preparing'].includes(o.status));},
-   profile:()=>({...api.profile(),name})});
+   profile:()=>({...api.profile(),name}),
+   transferInfo:()=>String(api.transferInfo?.()||'').trim()});
   runtime=createRuntime({agent,domain,store,transport,config:{agentHedgeMs:0,agentRetries:0,agentTimeoutMs:20000}});
   signature=sig;return runtime;
  }
@@ -86,7 +87,8 @@ function createBridge(api){
    if(o.stage==='proof'&&!o.proof&&ro.status==='verifying'&&!ro.proofRejected){
     ro.proofRejected=true;ro.paymentStatus='Comprobante rechazado; falta nuevo comprobante';
     const ch=store.chat(ro.chat);if(!ch.payChange&&!ch.draft)ch.payChange={orderId:ro.id,payment:ro.payment,transferAmount:ro.transferAmount??null,stage:'need_proof'};
-    out.push({chat:ro.chat,text:'No hemos podido verificar el pago del pedido #'+ro.id+'. Envíame nuevamente la foto del comprobante.'});
+    const ti=String(api.transferInfo?.()||'').trim();
+    out.push({chat:ro.chat,text:'No hemos podido verificar el pago del pedido #'+ro.id+'. Envíame nuevamente la foto del comprobante.'+(ti?'\n'+ti:'')});
    }
    if(o.fulfillment==='dispatched'&&!['dispatched','ready','delivered'].includes(ro.status))act(o.delivery==='pickup'?'ready':'dispatch');
    else if(o.fulfillment==='delivered'&&ro.status!=='delivered')act('deliver');

@@ -10,7 +10,7 @@ Derivado de `continuidad/AUDITORIA.md` (commit base `38d27d2a3daeb8df44836683862
 
 Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca → verificar fallo → implementar fix → ejecutar pruebas → actualizar continuidad → commit + push → verificar en GitHub.
 
-- [ ] **P0-1 — Datos bancarios (`transferInfo`) en `need_proof` (`GAP 1`, ítems #15 y #16)**
+- [x] **P0-1 — Datos bancarios (`transferInfo`) en `need_proof` (`GAP 1`, ítems #15 y #16)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/rt-domain-pos.js`, `server/commercial/tars-runtime-bridge.js`, `server/commercial/whatsapp-menu.js` (solo lectura si ya expone `view().transferInfo`).
   - Alcance: Inyectar `transferInfo` en `createPosDomain` y enviarlo al entrar a `need_proof`, tanto en borrador nuevo (`transfer` y `mixed`) como en `payChange`.
   - Prueba permanente: `server/qa/runtime-v27-p0-test.js`.

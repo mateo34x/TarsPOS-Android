@@ -2,17 +2,14 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-1` (`GAP 1` — datos bancarios `transferInfo` en `need_proof`):**
-1. Revisar `server/commercial/rt-domain-pos.js`, `server/commercial/tars-runtime-bridge.js` y `server/commercial/whatsapp-menu.js`.
-2. Crear `server/qa/runtime-v27-p0-test.js` reproduciendo que el mensaje al entrar a `need_proof` (en `transfer` y `mixed`, borrador nuevo y `payChange`) no contiene los datos bancarios configurados en `whatsappMenu.view().transferInfo`.
-3. Ejecutar la prueba y comprobar fallo esperado.
-4. Implementar la inyección y envío de `transferInfo` en Runtime v27.
-5. Ejecutar la prueba nueva + `qa/tars-runtime-bridge-test.js` + `qa/tars-sin-flujo-anterior-test.js`.
-6. Actualizar `continuidad/`, hacer commit y publicar en `migration/runtime-v27`, verificando en GitHub.
+**`P0-2` (`GAP 3b` — cambio de pago `cash → transfer/mixed` en pedido registrado y `!pospago` con `mixed`):**
+1. Revisar `server/commercial/tars-runtime-bridge.js:145-152` y `server/commercial/commercial.js:1703,2224`.
+2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `GAP 3b` (cambio `cash → transfer` y `cash → mixed` + comprobante, `appAction('proof')`, `!pospago`) y verificando `GAP 19` (rechazo avisa 1 sola vez).
+3. Verificar fallo antes del fix, implementar corrección, ejecutar pruebas, actualizar `continuidad/`, hacer commit y push a `migration/runtime-v27`.
 
 ## Cola de tareas P0
 
-1. **`P0-1` (`GAP 1`):** `transferInfo()` en `need_proof` (borrador y `payChange`, `transfer` y `mixed`).
+1. ~~`P0-1` (`GAP 1`): `transferInfo()` en `need_proof`.~~ *(terminado en pruebas simuladas)*
 2. **`P0-2` (`GAP 3b`):** Cambio de pago `cash → transfer/mixed` en pedido registrado (`stage='verify_transfer'`, borrar `fulfillment`, `verified=false`, soportar `mixed` en `!pospago`, confirmar `GAP 19` aviso único en rechazo).
 3. **`P0-3` (`GAP 7`):** Inbox huérfano tras `claim` + `draftQuote` (`dropStub` / `humanChats`).
 4. **`P0-4` (`GAP 6`, `GAP 20`):** Sincronía RT↔POS de domicilio compartido en `pump()` y desactivar `settleShared()` para `o.engine==='runtime'`.

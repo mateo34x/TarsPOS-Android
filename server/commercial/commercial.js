@@ -1181,7 +1181,7 @@ async function runtimeRegister(s,o){
 function getRuntimeBridge(){
  return runtimeBridge??=require('./tars-runtime-bridge').createBridge({dir,db,save,PRODUCTS,activeProduct,profile,service,intelligence,draftStore,
   quote:(coords,at)=>quoteDelivery(coords,at),deliveryAuto:()=>deliveryMode()==='auto'&&routingConfigured(),
-  captureProof,changeHuman,register:runtimeRegister,notice:adminNotice,queueIds:()=>queueOrders(false).map(x=>x.id)});
+  captureProof,changeHuman,register:runtimeRegister,notice:adminNotice,transferInfo,queueIds:()=>queueOrders(false).map(x=>x.id)});
 }
 function autonomousPOS(m,s,body,chat,alias){
  const previous=autonomousQueues.get(chat)||Promise.resolve();

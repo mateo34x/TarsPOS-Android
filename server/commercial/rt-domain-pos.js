@@ -9,8 +9,9 @@ const DEFAULT_CATALOG=[{id:0,name:'Arroz personal',price:25000},{id:1,name:'Arro
 const LABEL={items:'tu pedido (producto y cantidad)',delivery:'si es a domicilio o para recoger',name:'el nombre de quien recibe',phone:'un teléfono de contacto',address:'la dirección',payment:'la forma de pago (efectivo, transferencia o mixto)'};
 const LOCKED=['need_proof'];
 
-function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>'',queue=null,auto=()=>true}={}){
+function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()=>7000,open=()=>true,now=Date.now,profile=()=>({}),closedMessage=()=>'',queue=null,auto=()=>true,transferInfo=()=>''}={}){
  const locWhy=()=>auto()?'cotizar el domicilio':'que el encargado cotice el domicilio';
+ const proofPrompt=base=>{const info=String(transferInfo()||'').trim();return info?info+'\n'+base:base;};
  const byId=new Map(catalog.map(p=>[p.id,p]));
  const newDraft=()=>({items:[],delivery:null,name:null,phone:null,address:null,payment:null,transferAmount:null,observations:'',quote:null,proof:null,revision:0,reviewAccepted:false,amountAccepted:false,editing:false,stage:'collecting',createdAt:now()});
  const total=d=>d.items.reduce((n,x)=>n+byId.get(x.i).price*x.q,0)+(d.delivery==='delivery'&&d.quote?d.quote.fee:0);
@@ -206,14 +207,14 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  }
  function nextPrompt(ctx){
   const {chat}=ctx,d=chat.draft;
-  if(!d){const pc=chat.payChange;if(!pc)return '';if(chat.pending)return chat.pending.text;return pc.stage==='need_amount'?'¿Cuánto vas a transferir? El resto se paga en efectivo al recibir.':'Envíame la foto del comprobante de la transferencia para confirmar el cambio.';}
+  if(!d){const pc=chat.payChange;if(!pc)return '';if(chat.pending)return chat.pending.text;return pc.stage==='need_amount'?'¿Cuánto vas a transferir? El resto se paga en efectivo al recibir.':proofPrompt('Envíame la foto del comprobante de la transferencia para confirmar el cambio.');}
   if(chat.pending)return chat.pending.text;
   switch(d.stage){
    case 'collecting':{const m=missing(d),loc=d.delivery==='delivery'&&!d.quote?'\nPara '+locWhy()+', compárteme tu ubicación desde WhatsApp (📎 → Ubicación).':'';if(!d.editing&&m.length)d.missingAnnounced=true;return d.editing?'¿Qué deseas cambiar de tu pedido?':m.length?'Para tomar tu pedido correctamente me falta: '+m.map(k=>LABEL[k]).join(', ')+'. Puedes enviarlos en uno o varios mensajes.'+loc:'';}
    case 'await_quote':return 'Estoy esperando que el encargado cotice tu domicilio; te aviso por aquí apenas lo tenga. Si prefieres recoger en el punto, dímelo.';
    case 'need_location':d.promptedStage='need_location:'+d.revision;return 'Compárteme tu ubicación desde WhatsApp para '+locWhy()+'.';
    case 'need_amount':d.promptedStage='need_amount:'+d.revision;return '¿Cuánto vas a transferir? El resto se paga en efectivo al recibir.';
-   case 'need_proof':return 'Envíame la foto del comprobante de la transferencia para terminar.';
+   case 'need_proof':return proofPrompt('Envíame la foto del comprobante de la transferencia para terminar.');
    default:return '';
   }
  }

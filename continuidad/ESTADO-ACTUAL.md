@@ -2,64 +2,54 @@
 
 ## Último punto de control
 
-- **Fecha y hora:** 2026-12-25 23:55 UTC
+- **Fecha y hora:** 2026-12-25 23:56 UTC
 - **Rama actual:** `migration/runtime-v27`
-- **Commit base de referencia:** `38d27d2a3daeb8df44836683862bd431e8f819df` (`feature/tars-brain`, PR #9 intacto)
-- **Fase actual:** Preparación / Sistema de continuidad (antes de iniciar P0)
-- **Tarea actual:** `INIT-1` — Verificación de repositorio/workflows, creación de rama `migration/runtime-v27` y publicación inicial del sistema de continuidad.
-- **Estado:** `terminado` (pendiente de iniciar `P0-1`)
+- **Commit base de referencia:** `f1d04522b886891d333f27f1db74969da34ac9ae` (punto de control anterior; base auditada `38d27d2a3daeb8df44836683862bd431e8f819df`)
+- **Fase actual:** P0 — Bloqueantes de operación, dinero, consistencia y privacidad
+- **Tarea actual:** `P0-1` (`GAP 1`) — Datos bancarios (`transferInfo`) en `need_proof` (borrador nuevo transferencia/mixto, `payChange` y rechazo de comprobante)
+- **Estado:** `terminado` (en pruebas simuladas locales; pendiente de validación real en `P0-9`)
 
 ## Archivos modificados en este punto de control
 
-- `AGENTS.md` (nuevo)
-- `continuidad/AUDITORIA.md` (copia íntegra del informe original `auditoria_migracion_runtime_v27.md`)
-- `continuidad/ESTADO-ACTUAL.md` (nuevo)
-- `continuidad/PLAN-MIGRACION.md` (nuevo)
-- `continuidad/RESULTADOS-QA.md` (nuevo)
-- `continuidad/PENDIENTES.md` (nuevo)
-- `continuidad/DECISIONES.md` (nuevo)
+- `server/commercial/rt-domain-pos.js`
+- `server/commercial/tars-runtime-bridge.js`
+- `server/commercial/commercial.js`
+- `server/qa/runtime-v27-p0-test.js` (nuevo)
+- `continuidad/ESTADO-ACTUAL.md`, `continuidad/RESULTADOS-QA.md`, `continuidad/PENDIENTES.md`
 
 ## Verificaciones y correcciones realizadas
 
-- Verificado repositorio limpio en `feature/tars-brain` en commit `38d27d2a3daeb8df44836683862bd431e8f819df`.
-- Verificado PR #9 abierto (`feature/tars-brain` → `integration/pos-termux-20261217`), intacto.
-- Verificados los 11 workflows en `.github/workflows/`: ninguno dispara en `migration/runtime-v27` ni en `pull_request`. No hay auto-despliegues en esta rama.
-- Verificado que `migration/runtime-v27` no existía en local ni en `origin`; creada desde `38d27d2a3daeb8df44836683862bd431e8f819df`.
-- Verificado que las pruebas temporales de la auditoría (`audit-runtime-gaps*`) no están presentes en el repositorio; se reconstruirán como pruebas permanentes en `server/qa/runtime-v27-p0-test.js`.
-- Ningún código funcional modificado todavía.
-- Ejecutada línea base de pruebas runtime existentes (ver `continuidad/RESULTADOS-QA.md`).
+- Se creó `server/qa/runtime-v27-p0-test.js` con 3 pruebas permanentes para `GAP 1`; las 3 fallaron antes del fix reproduciendo exactamente la ausencia de `transferInfo`.
+- Se añadió parámetro dinámico `transferInfo=()=>''` y helper `proofPrompt()` en `createPosDomain()` (`rt-domain-pos.js`) y se usó en `nextPrompt()` para `need_proof` tanto en `chat.draft` (`transfer` y `mixed`) como en `chat.payChange`.
+- Se conectó `api.transferInfo` desde `commercial.js:getRuntimeBridge()` hacia `tars-runtime-bridge.js` (`createPosDomain` y aviso de comprobante rechazado en `syncOne()`).
 
 ## Pruebas aprobadas y fallidas (última ejecución)
 
-- **Aprobadas (simuladas/locales):** `34 / 34` (`qa/tars-runtime-bridge-test.js`: 26/26, `qa/tars-sin-flujo-anterior-test.js`: 5/5, `qa/mixed-payment-test.js`: 3/3).
-- **Fallidas:** `0` en la línea base ejecutada.
-- **No ejecutadas / pendientes de entorno o validación real:** `qa/websocket-test.js` y `qa/commercial-test.js` #4 (requieren `ws` instalado); toda validación con Cloudflare Workers AI real, Baileys real, impresora USB física, Android/iOS reales y compilación Xcode.
+- **Aprobadas (simuladas/locales):** `34 / 34` (`qa/runtime-v27-p0-test.js`: 3/3, `qa/tars-runtime-bridge-test.js`: 26/26, `qa/tars-sin-flujo-anterior-test.js`: 5/5).
+- **Fallidas:** `0`.
+- **No ejecutadas / pendientes de entorno o validación real:** `qa/websocket-test.js`, `qa/commercial-test.js` #4 (`ws` ausente); validación real (Cloudflare Workers AI, Baileys, USB, Android/iOS reales, Xcode).
 
 ## Comandos ejecutados
 
-- `git status && git branch -a && git log -n 5 --oneline && git remote -v`
-- `gh auth status && gh api repos/mateo34x/TarsPOS-Android/branches && gh pr view 9 ...`
-- `rg -n "on:|pull_request|branches:" .github/workflows/`
-- `git checkout -b migration/runtime-v27 38d27d2a3daeb8df44836683862bd431e8f819df`
-- `node --test qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js` (en `server/`, Node `v22.23.5`)
+- `node --test qa/runtime-v27-p0-test.js` (antes del fix: `0 / 3 pass, 3 fail`)
+- `node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js` (después del fix: `34 / 34 pass`)
 
 ## Problemas pendientes
 
-- Todos los hallazgos de P0 están abiertos (`P0-1` a `P0-9`).
-- No hay entorno macOS/Xcode ni servicios reales (Cloudflare/Baileys/USB) disponibles en este VM.
+- Quedan abiertos `P0-2` a `P0-9`.
 
 ## Próxima acción exacta
 
-Iniciar tarea **`P0-1` (`GAP 1` — `transferInfo` en `need_proof` para transferencia y mixto)**:
-1. Inspeccionar `server/commercial/rt-domain-pos.js`, `server/commercial/tars-runtime-bridge.js` y `server/commercial/whatsapp-menu.js`.
-2. Crear `server/qa/runtime-v27-p0-test.js` con prueba que reproduzca la ausencia de `transferInfo()` al pedir comprobante (borrador nuevo y `payChange`, tanto `transfer` como `mixed`).
-3. Confirmar fallo antes del fix, implementar inyección de `transferInfo`, re-ejecutar pruebas, actualizar `continuidad/`, hacer commit y push a `migration/runtime-v27`.
+Iniciar **`P0-2` (`GAP 3b` — cambio de pago `cash → transfer/mixed` en pedido registrado y `!pospago` con `mixed`)**:
+1. Revisar `tars-runtime-bridge.js:145-152`, `commercial.js:1703,2224` (`!pospago` y `appAction('proof')`).
+2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `GAP 3b` y verificando `GAP 19` (aviso único en rechazo).
+3. Implementar fix, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
 
 ## Resumen de avance P0
 
 | ID | Hallazgo | Estado |
 | --- | --- | --- |
-| P0-1 | GAP 1: `transferInfo()` en `need_proof` (`transfer`/`mixed`, borrador y `payChange`) | pendiente |
+| P0-1 | GAP 1: `transferInfo()` en `need_proof` (`transfer`/`mixed`, borrador, `payChange` y rechazo) | terminado (mock) |
 | P0-2 | GAP 3b: `cash → transfer/mixed` (`stage='verify_transfer'`, `!pospago` mixto) | pendiente |
 | P0-3 | GAP 7: Inbox huérfano tras `claim` + `draftQuote` | pendiente |
 | P0-4 | GAP 6 / GAP 20: Sincronía RT↔POS de domicilio compartido y exclusión de `settleShared` | pendiente |
