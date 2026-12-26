@@ -62,7 +62,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
 
  // Un pedido sin domicilio cobrado viaja con otro (el "ancla"). Si el ancla sale SIN él (o se cancela), deja de ir junto y se le cobra;
  // el primero de los que quedan atrás pasa a ser la nueva ancla y los demás viajan con ella.
- function chargeOrder(x,text){const fee=x.chargeFee||0;x.joinedWith=null;x.deliveryFee=fee;x.total+=fee;if(x.payment!=='cash')x.extraCash=(x.extraCash||0)+fee;return {chat:x.chat,text};}
+ function chargeOrder(x,text){const fee=x.chargeFee||0,old=x.total;x.joinedWith=null;x.deliveryFee=fee;x.total+=fee;if(x.payment==='transfer'){x.payment='mixed';x.transferAmount=old;}if(x.payment!=='cash')x.extraCash=(x.extraCash||0)+fee;return {chat:x.chat,text};}
  function leaveGroup(store,o,{together=[],reason='dispatch'}={}){
   const out=[];if(o.delivery!=='delivery')return out;
   const ids=new Set([o.id,...together]),orders=Object.values(store.orders()),by=(a,b)=>(a.createdAt||0)-(b.createdAt||0)||Number(a.id)-Number(b.id);

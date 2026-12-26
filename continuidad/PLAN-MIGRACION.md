@@ -24,7 +24,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`.
   - Alcance: En `staffQuote()` / `dropStub()`, limpiar o re-vincular `humanChats[chat]` antes de eliminar el stub para que el cliente no quede atrapado en `humanIncoming` con `inboxList()` en 0.
 
-- [ ] **P0-4 — Sincronía RT↔POS de domicilio compartido (`GAP 6` y `GAP 20`, ítem #8)**
+- [x] **P0-4 — Sincronía RT↔POS de domicilio compartido (`GAP 6` y `GAP 20`, ítem #8)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`, `server/commercial/rt-domain-pos.js`.
   - Alcance: Unificar dueño del cobro compartido; sincronizar RT→POS en `pump()` (incluyendo `joinedWith`, `deliveryFee`, `extraCash`, `payment`, `transferAmount`) y excluir `o.engine==='runtime'` de `settleShared()`.
 

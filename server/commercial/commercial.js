@@ -365,7 +365,7 @@ function chargeShared(o,why){
 function settleShared(){
  if(!TARS_BRAIN())return false;
  const now=Date.now(),grace=SHARED_GRACE_MS(),byAge=(a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0);
- const live=draftStore.all().filter(o=>['confirmed','verify_transfer'].includes(o.stage));
+ const live=draftStore.all().filter(o=>o.engine!=='runtime'&&['confirmed','verify_transfer'].includes(o.stage));
  let changed=false;
  for(const aid of new Set(live.map(o=>o.joinedWith).filter(Boolean))){
   const A=draftStore.get(aid),joiners=live.filter(o=>o.joinedWith===aid).sort(byAge);

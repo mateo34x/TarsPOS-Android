@@ -99,6 +99,19 @@ function createBridge(api){
   if(o.refundDoneNotice){delete o.refundDoneNotice;act('refund_done');api.save();}
   return out;
  }
+ function syncSharedFields(ro,o){
+  let changed=false;
+  for(const k of ['deliveryFee','chargeFee','joinedWith','extraCash']){
+   const empty=k==='joinedWith'?null:0,rv=ro[k]??empty,ov=o[k]??empty;
+   if(rv!==ov){o[k]=rv;changed=true;}
+  }
+  if((ro.extraCash||0)>0&&ro.payment==='mixed'&&o.payment==='transfer'){
+   o.payment='mixed';
+   if(Number.isSafeInteger(ro.transferAmount))o.transferAmount=ro.transferAmount;
+   changed=true;
+  }
+  return changed;
+ }
  async function syncOrders(chatFilter){
   const out=[];
   for(const ro of Object.values(store.orders())){
@@ -106,6 +119,13 @@ function createBridge(api){
    const o=api.draftStore.get(ro.id);if(!o||o.engine!=='runtime')continue;
    const list=await syncOne(ro,o);if(list.length)out.push(...list);
   }
+  let posChanged=false;
+  for(const ro of Object.values(store.orders())){
+   if(chatFilter&&ro.chat!==chatFilter)continue;
+   const o=api.draftStore.get(ro.id);if(!o||o.engine!=='runtime'||o.stage==='cancelled')continue;
+   if(syncSharedFields(ro,o))posChanged=true;
+  }
+  if(posChanged)api.save();
   if(out.length){store.save();await announce(chatFilter,out);}
  }
  async function pump(s){if(s)lastSock=s;if(!runtime){if(!Object.values(api.db.orders||{}).some(o=>o.engine==='runtime'&&!o.test))return;ensureRuntime();}await syncOrders(null);}
@@ -155,7 +175,7 @@ function createBridge(api){
     await api.notice(s,`💳 Pedido #${o.id}: el cliente cambió el pago a ${ro.payment==='cash'?'efectivo':ro.payment==='transfer'?'transferencia':'pago mixto'}. Revisa el comprobante.`);
    }
    if(Number.isSafeInteger(ro.transferAmount)&&ro.transferAmount!==o.transferAmount){o.transferAmount=ro.transferAmount;changed=true;}
-   for(const k of ['deliveryFee','chargeFee','joinedWith'])if((ro[k]??(k==='joinedWith'?null:0))!==(o[k]??(k==='joinedWith'?null:0))){o[k]=ro[k]??(k==='joinedWith'?null:0);changed=true;}
+   if(syncSharedFields(ro,o))changed=true;
    if(o.stage==='proof'&&!o.proof){
     const ch=store.chat(chat);
     if(ch.posProof){o.proof={...ch.posProof};delete ch.posProof;o.stage='verify_transfer';delete ro.proofRejected;changed=true;await api.notice(s,`Pedido #${o.id}: el cliente envió un nuevo comprobante. Verifica la transferencia en la app o con !pospago ${o.id}.`);}

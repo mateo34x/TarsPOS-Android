@@ -55,5 +55,16 @@
   - `tests`: `38`, `pass`: `38`, `fail`: `0`, `duration_ms`: `6222.551401`.
   - Nota: pruebas con modelo simulado (`scripted`).
 
+---
+
+## 2026-12-26 00:00 UTC — P0-4 (`GAP 6` / `GAP 20`: domicilio compartido RT↔POS y `settleShared`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `9`, `pass`: `7`, `fail`: `2` (`GAP 6`: `o2.joinedWith === '0001'`; `GAP 20`: `o2.joinedWith === undefined` por mutación de `settleShared()`).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/tars-brain-test.js`):
+  - `tests`: `57`, `pass`: `57`, `fail`: `0`, `duration_ms`: `8344.638164`.
+  - Nota: primera ejecución post-fix dio 56/57 por regex de test demasiado amplia (`sale por separado` aparecía también en resumen y confirmación de comprobante); se ajustó la regex únicamente al aviso de despacho separado (`salió a reparto sin el pedido #0002`). Pruebas con modelo simulado.
+
+
 
 

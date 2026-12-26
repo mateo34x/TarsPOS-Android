@@ -195,3 +195,78 @@ test('P0-3 (GAP 7): claim seguido de draftQuote no deja humanChats huérfano y p
  assert.ok(o,'El pedido debía registrarse tras el sí del cliente');
  assert.equal(o.deliveryFee,6000);
 });
+
+// ── P0-4 (GAP 6 / GAP 20): domicilio compartido RT<->POS y exclusión de settleShared ──────────────────────────────
+test('P0-4 (GAP 6): al despachar el ancla por app/pump, el segundo pedido se actualiza en orders.json con deliveryFee y joinedWith null',async t=>{
+ const quote=async()=>({fee:7000,km:2.5,provider:'qa',surcharge:0});
+ process.env.POS_GEOAPIFY_API_KEY='qa';t.after(()=>{delete process.env.POS_GEOAPIFY_API_KEY;});
+ const f=fixture(t,{quote});
+ fs.writeFileSync(path.join(f.root,'orders.json'),JSON.stringify({enabled:false,next:1,orders:{},active:{},seen:[],deliveryMode:'auto'}),{mode:0o600});
+ const m=scripted({
+  'quiero un arroz personal a domicilio, efectivo, Mateo 3107996853, CRA 4 #12-01':[['save_info',{items:[{i:0,q:1}],delivery:'delivery',payment:'cash',name:'Mateo',phone:'3107996853',address:'CRA 4 #12-01',quotes:{items:'un arroz personal'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]],
+  'agrega otro arroz personal':[['start_new_order',{items:[{i:0,q:1}],quotes:{items:'otro arroz personal'}}]]
+ });
+ const pos=f.make({intelligence:m.intelligence});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.say(pos,'quiero un arroz personal a domicilio, efectivo, Mateo 3107996853, CRA 4 #12-01');
+ await f.where(pos);
+ await f.say(pos,'sí');
+ await f.say(pos,'agrega otro arroz personal');
+ await f.say(pos,'sí');
+ await f.say(pos,'sí');
+ let o2=f.read().orders['0002'];
+ assert.ok(o2,'Debe existir pedido #0002');
+ assert.equal(o2.joinedWith,'0001');
+ assert.equal(o2.deliveryFee,0);
+ // Despachar ancla #0001 y ejecutar tick/pump
+ const o1=f.read().orders['0001'];
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'preparing',revision:o1.stateRevision||0,value:'dispatched'},false,'qa');
+ await pos.tick(f.socket);
+ o2=f.read().orders['0002'];
+ assert.equal(o2.joinedWith,null,'#0002 debía dejar de estar unido a #0001 en orders.json');
+ assert.equal(o2.deliveryFee,7000,'#0002 debía tener deliveryFee 7000 en orders.json');
+ const st=JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
+ assert.equal(st.orders['0002'].joinedWith,null);
+ assert.equal(st.orders['0002'].deliveryFee,7000);
+});
+
+test('P0-4 (GAP 20): settleShared no muta pedidos runtime por transferencia; runtime y orders.json quedan sincronizados',async t=>{
+ const quote=async()=>({fee:7000,km:2.5,provider:'qa',surcharge:0});
+ process.env.POS_GEOAPIFY_API_KEY='qa';t.after(()=>{delete process.env.POS_GEOAPIFY_API_KEY;});
+ const prevGrace=process.env.TARS_SHARED_GRACE_MS;
+ process.env.TARS_SHARED_GRACE_MS='0';
+ t.after(()=>{if(prevGrace===undefined)delete process.env.TARS_SHARED_GRACE_MS;else process.env.TARS_SHARED_GRACE_MS=prevGrace;});
+ const f=fixture(t,{quote});
+ fs.writeFileSync(path.join(f.root,'orders.json'),JSON.stringify({enabled:false,next:1,orders:{},active:{},seen:[],deliveryMode:'auto'}),{mode:0o600});
+ const m=scripted({
+  'quiero un arroz personal a domicilio, transferencia, Mateo 3107996853, CRA 4 #12-01':[['save_info',{items:[{i:0,q:1}],delivery:'delivery',payment:'transfer',name:'Mateo',phone:'3107996853',address:'CRA 4 #12-01',quotes:{items:'un arroz personal'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]],
+  'agrega otro arroz personal':[['start_new_order',{items:[{i:0,q:1}],quotes:{items:'otro arroz personal'}}]]
+ });
+ const pos=f.make({intelligence:m.intelligence});
+ await pos.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.say(pos,'quiero un arroz personal a domicilio, transferencia, Mateo 3107996853, CRA 4 #12-01');
+ await f.where(pos);
+ await f.say(pos,'sí');
+ await f.photo(pos);
+ await pos.appAction(f.socket,{action:'proof',id:'0001',expected:'verify_transfer',value:'approve'},false,'qa');
+ await f.say(pos,'agrega otro arroz personal');
+ await f.say(pos,'sí');
+ await f.say(pos,'sí');
+ await f.photo(pos);
+ await pos.appAction(f.socket,{action:'proof',id:'0002',expected:'verify_transfer',value:'approve'},false,'qa');
+ const o1=f.read().orders['0001'];
+ await pos.appAction(f.socket,{action:'state',id:'0001',expected:'preparing',revision:o1.stateRevision||0,value:'dispatched'},false,'qa');
+ await pos.tick(f.socket);
+ const o2=f.read().orders['0002'];
+ const st=JSON.parse(fs.readFileSync(path.join(f.root,'runtime-state.json'),'utf8'));
+ assert.equal(o2.joinedWith,null);
+ assert.equal(o2.deliveryFee,7000);
+ assert.equal(o2.extraCash,7000);
+ assert.equal(o2.payment,st.orders['0002'].payment,'orders.json y runtime-state.json deben coincidir en payment');
+ assert.equal(o2.transferAmount,st.orders['0002'].transferAmount,'orders.json y runtime-state.json deben coincidir en transferAmount');
+ assert.equal(o2.extraCash,st.orders['0002'].extraCash);
+ const notices=f.allTo(customer).filter(x=>/salió a reparto sin el pedido #0002/i.test(x));
+ assert.equal(notices.length,1,'Debe haber un solo aviso al cliente por el cobro de domicilio separado');
+});
