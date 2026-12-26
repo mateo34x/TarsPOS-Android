@@ -343,3 +343,17 @@ test('P0-6 (GAP 8): !poshumano marca mode=human de inmediato (evita sweep) y !po
  assert.equal(st.chats[customer].mode,'bot','!posretomar debía devolver mode=bot de inmediato en runtime-state.json');
  assert.equal(st.chats[customer].posHuman,false);
 });
+
+// ── P0-7 (GAP 17 / Paridad iOS): verificación estática de acciones proof y quote en OrderDetail ───────────────────
+test('P0-7 (GAP 17): iOS OrderDetail expone approve/reject de verify_transfer y quote (solo chequeo estático)',()=>{
+ const swift=fs.readFileSync(path.join(__dirname,'../../ios/Sources/TARSApp.swift'),'utf8');
+ const start=swift.indexOf('struct OrderDetail:View');
+ const end=swift.indexOf('struct ConfirmAction:View');
+ assert.ok(start>0&&end>start,'Debe existir OrderDetail');
+ const body=swift.slice(start,end);
+ assert.match(body,/order\.str\("stage"\)=="verify_transfer"/);
+ assert.match(body,/"action":"proof".*"value":"approve"/);
+ assert.match(body,/"action":"proof".*"value":"reject"/);
+ assert.match(body,/order\.str\("stage"\)=="quote"/);
+ assert.match(body,/"action":"quote".*"expected":"quote"/);
+});

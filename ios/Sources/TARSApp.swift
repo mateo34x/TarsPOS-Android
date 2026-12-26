@@ -285,8 +285,10 @@ struct OrderDetail:View {
     @EnvironmentObject var pos:POS
     let id:String
     @State private var proof=false
+    @State private var quote=""
     var order:JSON{pos.orders.first{$0.str("id")==id} ?? [:]}
     var chat:JSON?{pos.chats.first{$0.obj("draftOrder").str("id")==id || $0.obj("activeOrder").str("id")==id}}
+    var quoteValue:Int?{guard let v=Int(quote.trimmingCharacters(in:.whitespaces)),v>=0,v<=99_999_999 else{return nil};return v}
     var body:some View{
         List{
             if order.isEmpty{Text("Actualiza la lista de pedidos.")}
@@ -305,6 +307,24 @@ struct OrderDetail:View {
                 }
                 if let c=chat{NavigationLink("Abrir conversación"){Chat(id:c.str("id"))}}
                 if order.flag("hasProof")||order.flag("hasPhoto"){Button("Ver comprobante"){proof=true}}
+                if order.str("stage")=="quote"{
+                    Section("Cotizar domicilio"){
+                        if let lat=(order.obj("coords")["lat"] as? NSNumber)?.doubleValue,
+                           let lng=(order.obj("coords")["lng"] as? NSNumber)?.doubleValue,
+                           lat.isFinite,lng.isFinite,abs(lat)<=90,abs(lng)<=180,
+                           let url=URL(string:"https://www.google.com/maps/search/?api=1&query=\(lat),\(lng)"){
+                            Link("Ver ubicación en Google Maps",destination:url)
+                        }
+                        TextField("Valor en pesos",text:$quote).keyboardType(.numberPad)
+                        ConfirmAction(title:"Enviar cotización",path:"action",payload:["action":"quote","id":order.str("id"),"expected":"quote","revision":order.num("stateRevision"),"value":quoteValue ?? -1]).disabled(quoteValue==nil)
+                    }
+                }
+                if order.str("stage")=="verify_transfer"{
+                    Section("Verificar pago"){
+                        ConfirmAction(title:"Aprobar transferencia",path:"action",payload:["action":"proof","id":order.str("id"),"expected":"verify_transfer","revision":order.num("stateRevision"),"value":"approve"],message:"Comprueba el abono real en el banco antes de aprobar.")
+                        ConfirmAction(title:"Solicitar otro comprobante",path:"action",payload:["action":"proof","id":order.str("id"),"expected":"verify_transfer","revision":order.num("stateRevision"),"value":"reject"],message:"Se notificará al cliente.")
+                    }
+                }
                 if order.str("stage")=="confirmed"{OrderActions(order:order)}
             }
         }.scrollContentBackground(.hidden).background(TarsTheme.bg).navigationTitle("Detalle").navigationBarTitleDisplayMode(.inline).sheet(isPresented:$proof){Proof(id:id,physical:order.flag("hasPhoto"))}

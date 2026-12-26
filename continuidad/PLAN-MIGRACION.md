@@ -36,7 +36,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Archivos previstos: `server/commercial/commercial.js`, `server/commercial/tars-runtime-bridge.js`.
   - Alcance: Sincronizar `changeHuman()` y `finishHuman()` (incluyendo `!poshumano`, `!posretomar`, `close`) con `runtime.staffTakeover(chat)` y `runtime.staffRelease(chat)` en `runtime-state.json` de inmediato.
 
-- [ ] **P0-7 — Paridad crítica iOS para `verify_transfer`/`proof` y `quote` (`GAP 17`, ítems #18 y #11)**
+- [x] **P0-7 — Paridad crítica iOS para `verify_transfer`/`proof` y `quote` (`GAP 17`, ítems #18 y #11)** *(código implementado y verificado estáticamente; `pendiente de validación real` en Xcode/iOS)*
   - Archivos previstos: `ios/Sources/TARSApp.swift` (y revisión de `server/commercial/commercial.js` para visibilidad de `verify_transfer` en Inbox).
   - Alcance: Permitir aprobar/rechazar comprobantes (`verify_transfer`/`proof`) y cotizar `quote` desde `OrderDetail` en iOS; evaluar y documentar/ajustar visibilidad de `verify_transfer` en Inbox para ambas apps sin romper flujos existentes.
   - Nota: en este entorno Linux no hay Xcode/`swiftc` para compilar iOS ni dispositivo físico; la validación de compilación y UI real quedará marcada como `pendiente de validación real`.

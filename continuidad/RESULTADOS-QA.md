@@ -85,6 +85,15 @@
   - `tests`: `43`, `pass`: `43`, `fail`: `0`, `duration_ms`: `7225.620992`.
   - Nota: pruebas con modelo simulado (`scripted`).
 
+---
+
+## 2026-12-26 00:03 UTC — P0-7 (`GAP 17`: UI iOS `OrderDetail` para `verify_transfer`/`proof` y `quote`)
+
+- **Comando ejecutado:** `node --test qa/runtime-v27-p0-test.js`
+- **Resultado:** `tests`: `13`, `pass`: `13`, `fail`: `0`, `duration_ms`: `2926.402133`.
+- **Alcance real:** **Solo verificación estática** del código fuente de `ios/Sources/TARSApp.swift`. La compilación Swift/Xcode y la prueba en dispositivo/simulador iOS quedan **`pendiente de validación real`** (no hay macOS/Xcode en este VM).
+
+
 
 
 
