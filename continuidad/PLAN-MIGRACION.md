@@ -41,9 +41,9 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Alcance: Permitir aprobar/rechazar comprobantes (`verify_transfer`/`proof`) y cotizar `quote` desde `OrderDetail` en iOS; evaluar y documentar/ajustar visibilidad de `verify_transfer` en Inbox para ambas apps sin romper flujos existentes.
   - Nota: en este entorno Linux no hay Xcode/`swiftc` para compilar iOS ni dispositivo físico; la validación de compilación y UI real quedará marcada como `pendiente de validación real`.
 
-- [ ] **P0-8 — Cumplimiento de `redactPersonalData` en Runtime v27 (`GAP 23`, ítem #42)**
-  - Archivos previstos: `server/commercial/intelligence.js`, `server/commercial/tars-runtime-bridge.js` (y revisar `server/ACTUALIZACION-TARS-RUNTIME.md`).
-  - Alcance: Cuando `config().redactPersonalData` está activo, redactar datos personales en `view.message.text` y `history` (vía `redactNaturalText` o equivalente seguro) antes de llamar al modelo en `runtimeDecide()`, preservando la funcionalidad del runtime (p. ej. revisar si `save_info` / `localFallback` o mapa de restauración se necesitan para no corromper datos del pedido real — documentar claramente en `DECISIONES.md`!).
+- [x] **P0-8 — Cumplimiento de `redactPersonalData` en Runtime v27 (`GAP 23`, ítem #42)** *(terminado en pruebas simuladas; pendiente validación real con Cloudflare AI)*
+  - Archivos modificados: `server/commercial/intelligence.js`, `server/ACTUALIZACION-TARS-RUNTIME.md`, `server/qa/runtime-v27-p0-test.js`.
+  - Alcance: Cuando `config().redactPersonalData === true`, `createRuntimeRedactor()` redacta `message.text`, `history`, `state.draft` (elimina `name`/`phone`/`address` y redacta `observations`), `state.pending.question`, `results` y el reintento por JSON inválido en `runtimeDecide()`, y restaura localmente los marcadores en `plan.args` para preservar `grounded`/`save_info` (`DEC-008`).
 
 - [ ] **P0-9 — Batería de validación real (externa, bloqueada en este VM)**
   - Cloudflare Workers AI real (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys real, impresora USB física, compilación Xcode e iOS/Android físicos.

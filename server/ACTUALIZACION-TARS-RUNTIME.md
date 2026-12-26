@@ -34,4 +34,4 @@ Cambio respecto a v27: tras una ubicación o un comprobante, la propuesta pendie
 - No probado con Cloudflare, WhatsApp, impresora ni apps reales.
 - Los avisos de estado al cliente (en reparto, entregado) los envía el POS; el runtime solo sincroniza el estado.
 - El domicilio compartido lo calcula el runtime; el POS recibe los campos `joinedWith` y `chargeFee`.
-- Con `redactPersonalData` activo en el POS, este motor igualmente envía al modelo el texto del cliente.
+- Con `redactPersonalData: true` en `config.json`, `intelligence.runtimeDecide()` redacta datos personales con marcadores reversibles locales por llamada (sin enviar nombre, teléfono, dirección, correo ni identificadores de pedido al modelo y sin romper `grounded`/`save_info`). Pendiente de validación con Cloudflare AI real.

@@ -2,10 +2,8 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-8` (`GAP 23` — Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`):**
-1. Revisar `server/commercial/intelligence.js` (`redactNaturalText`, `runtimeDecide`) y `server/commercial/tars-runtime-bridge.js:26-34`.
-2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo fuga de nombre/teléfono/dirección hacia `runtimeDecide()` cuando `redactPersonalData` está activo.
-3. Implementar redacción reversible/segura sin corromper `save_info` ni `grounded` (`rt-domain-pos.js`), documentar en `DECISIONES.md`, probar, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
+**Revisión del cierre de P0 y validación real (`P0-9`).**
+No avanzar a **P1** hasta que el usuario revise y apruebe los resultados de P0 (`P0-1` a `P0-8`).
 
 ## Cola de tareas P0
 
@@ -16,8 +14,8 @@
 5. ~~`P0-5` (`GAP 15`): Arranque de `sweep()`, `start()`, `repairLegacy()` en `pump()` + `db.next` atómico sin colisiones.~~ *(terminado en pruebas simuladas)*
 6. ~~`P0-6` (`GAP 8`): Sincronización bidireccional `changeHuman()` / `finishHuman()` ↔ `staffTakeover` / `staffRelease`.~~ *(terminado en pruebas simuladas)*
 7. ~~`P0-7` (`GAP 17`, iOS): UI de `verify_transfer`/`proof` y `quote` en `OrderDetail` + `DEC-007`.~~ *(código listo; pendiente de validación real Xcode/iOS)*
-8. **`P0-8` (`GAP 23`):** Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`.
-9. **`P0-9` (Real QA):** Validación real con Cloudflare Workers AI, Baileys, USB, Android/iOS físicos y compilación Xcode (`pendiente de validación real`).
+8. ~~`P0-8` (`GAP 23`): Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()` (`DEC-008`).~~ *(terminado en pruebas simuladas; pendiente validar seguimiento de tokens con Cloudflare AI real)*
+9. **`P0-9` (Real QA):** Validación real con Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys, impresora USB física, compilación Xcode e iOS/Android físicos (`pendiente de validación real`).
 
 ## Cola de fases posteriores (bloqueadas hasta revisión de P0)
 

@@ -93,6 +93,26 @@
 - **Resultado:** `tests`: `13`, `pass`: `13`, `fail`: `0`, `duration_ms`: `2926.402133`.
 - **Alcance real:** **Solo verificación estática** del código fuente de `ios/Sources/TARSApp.swift`. La compilación Swift/Xcode y la prueba en dispositivo/simulador iOS quedan **`pendiente de validación real`** (no hay macOS/Xcode en este VM).
 
+---
+
+## 2026-12-26 00:48 UTC — P0-8 (`GAP 23`: `redactPersonalData` en `intelligence.runtimeDecide()`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `16`, `pass`: `13`, `fail`: `3`, `duration_ms`: `3640.436399` (los 3 casos P0-8 fallaron reproduciendo fuga de nombre, teléfono, dirección y correo hacia el payload enviado al modelo).
+- **Después del fix** (batería completa en `server/`):
+  ```bash
+  node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js qa/tars-brain-test.js
+  ```
+  - `tests`: `67`, `pass`: `67`, `fail`: `0`, `skipped`: `0`, `duration_ms`: `10573.696093`.
+  - Desglose:
+    - `qa/runtime-v27-p0-test.js`: `16 / 16` (15 pruebas simuladas + 1 chequeo estático de `TARSApp.swift`).
+    - `qa/tars-runtime-bridge-test.js`: `26 / 26` (modelo simulado).
+    - `qa/tars-sin-flujo-anterior-test.js`: `5 / 5` (con puntos ciegos documentados en `AUDITORIA.md`).
+    - `qa/mixed-payment-test.js`: `3 / 3`.
+    - `qa/tars-brain-test.js`: `17 / 17`.
+  - **Nota sobre primera ejecución intermedia:** dio `66 / 67` porque el test de flujo completo omitía el producto/cita `quotes.items` y usaba `chat` en vez de `chatId` en `rt.handle()`. Al depurarlo también se detectó y corrigió un falso positivo en la regex de IDs (`"pedido agrega"`), exigiendo al menos un dígito en el identificador.
+- **Alcance real:** Pruebas con `fetcher` y modelos simulados (`scripted`). Queda **`pendiente de validación real`** verificar con Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`) que el modelo respete los marcadores `[nombre_N]`/`[telefono_N]`/`[direccion_N]`, además de Baileys, USB, Xcode y dispositivos Android/iOS reales.
+
 
 
 

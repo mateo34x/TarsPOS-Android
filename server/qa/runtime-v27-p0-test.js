@@ -357,3 +357,152 @@ test('P0-7 (GAP 17): iOS OrderDetail expone approve/reject de verify_transfer y 
  assert.match(body,/order\.str\("stage"\)=="quote"/);
  assert.match(body,/"action":"quote".*"expected":"quote"/);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P0-8 (GAP 23): redactPersonalData en intelligence.runtimeDecide()
+// ─────────────────────────────────────────────────────────────────────────────
+function intelFixture(t,{redactPersonalData=true,fetcher}){
+ const {createIntelligence}=require('../commercial/intelligence');
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'tars-p0-intel-'));
+ t.after(()=>{fs.rmSync(home,{recursive:true,force:true});});
+ const cfgDir=path.join(home,'.tars-intelligence');
+ fs.mkdirSync(cfgDir,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(cfgDir,'config.json'),JSON.stringify({
+  enabled:true,
+  freePlanConfirmed:true,
+  account:'0123456789abcdef0123456789abcdef',
+  token:'tok_test_0123456789abcdef',
+  autonomous:true,
+  redactPersonalData
+ }),{mode:0o600});
+ return {home,intel:createIntelligence({home,fetcher})};
+}
+
+test('P0-8: runtimeDecide redacta PII en message, history, state y results cuando redactPersonalData=true',async t=>{
+ const captured=[];
+ const {intel}=intelFixture(t,{
+  redactPersonalData:true,
+  fetcher:async(_url,opts)=>{
+   const body=JSON.parse(opts.body);
+   captured.push(JSON.parse(body.messages[1].content));
+   return {
+    ok:true,
+    json:async()=>({
+     choices:[{message:{content:JSON.stringify({tool:'save_info',args:{items:[{i:0,q:2}],name:'[nombre_1]',phone:'[telefono_2]',address:'[direccion_3]'}})}}],
+     usage:{prompt_tokens:10,completion_tokens:10}
+    })
+   };
+  }
+ });
+ const view={
+  message:{text:'Mateo Perez 3107996853 Calle 10 #20-30',media:'text'},
+  history:[
+   {role:'user',text:'Soy Mateo Perez, mi correo es mateo@example.com'},
+   {role:'assistant',text:'Anotado teléfono 3107996853 y dirección Calle 10 #20-30'}
+  ],
+  state:{
+   draft:{name:'Mateo Perez',phone:'3107996853',address:'Calle 10 #20-30',observations:'Llamar al 3107996853 antes de llegar'},
+   pending:{kind:'confirm',question:'Nombre: Mateo Perez\nTeléfono: 3107996853\nEntrega: A domicilio (Calle 10 #20-30)'}
+  },
+  results:[{tool:'order_status',result:{say:'Pedido de Mateo Perez al 3107996853 en Calle 10 #20-30'}}]
+ };
+ const plan=await intel.runtimeDecide(view,{scope:'573107996853@s.whatsapp.net',system:'SYS'});
+ assert.equal(captured.length,1);
+ const sent=JSON.stringify(captured[0]);
+ assert.doesNotMatch(sent,/Mateo Perez/,'No debe enviar el nombre real al modelo');
+ assert.doesNotMatch(sent,/3107996853/,'No debe enviar el teléfono real al modelo');
+ assert.doesNotMatch(sent,/Calle 10 #20-30/,'No debe enviar la dirección real al modelo');
+ assert.doesNotMatch(sent,/mateo@example\.com/,'No debe enviar el correo real al modelo');
+ assert.equal(captured[0].state.draft.name,undefined);
+ assert.equal(captured[0].state.draft.phone,undefined);
+ assert.equal(captured[0].state.draft.address,undefined);
+ // Restauración local para no romper grounded/save_info
+ assert.equal(plan.tool,'save_info');
+ assert.equal(plan.args.name,'Mateo Perez');
+ assert.equal(plan.args.phone,'3107996853');
+ assert.equal(plan.args.address,'Calle 10 #20-30');
+});
+
+test('P0-8: reintento por JSON inválido en runtimeDecide mantiene PII redactada y restaura respuesta',async t=>{
+ const captured=[];
+ let call=0;
+ const {intel}=intelFixture(t,{
+  redactPersonalData:true,
+  fetcher:async(_url,opts)=>{
+   call++;
+   const body=JSON.parse(opts.body);
+   captured.push(JSON.parse(body.messages[1].content));
+   const content=call===1?'no es json valido':JSON.stringify({tool:'reply',args:{text:'Listo, recibimos tus datos.'}});
+   return {
+    ok:true,
+    json:async()=>({choices:[{message:{content}}],usage:{prompt_tokens:5,completion_tokens:5}})
+   };
+  }
+ });
+ const view={
+  message:{text:'Nombre: Laura Gomez\nTeléfono: 3001234567\nDirección: Carrera 15 #80-12',media:'text'},
+  history:[],
+  state:{draft:null},
+  results:[]
+ };
+ const plan=await intel.runtimeDecide(view,{scope:'573001234567@s.whatsapp.net',system:'SYS'});
+ assert.equal(captured.length,2);
+ for(const c of captured){
+  const s=JSON.stringify(c);
+  assert.doesNotMatch(s,/Laura Gomez/);
+  assert.doesNotMatch(s,/3001234567/);
+  assert.doesNotMatch(s,/Carrera 15 #80-12/);
+ }
+ assert.equal(plan.tool,'reply');
+});
+
+test('P0-8: flujo completo con redactPersonalData=true pasa grounded en save_info y no filtra PII al modelo',async t=>{
+ const {createRuntime}=require('../commercial/rt-runtime');
+ const {createStore}=require('../commercial/rt-store');
+ const {createPosDomain}=require('../commercial/rt-domain-pos');
+ const AG=require('../commercial/rt-agent');
+ const captured=[];
+ const {home,intel}=intelFixture(t,{
+  redactPersonalData:true,
+  fetcher:async(_url,opts)=>{
+   const body=JSON.parse(opts.body);
+   const view=JSON.parse(body.messages[1].content);
+   captured.push(view);
+   let out;
+   if(view.results&&view.results.length){
+    out={tool:'reply',args:{text:'¡Gracias! Ya guardé tus datos.'}};
+   }else{
+    const txt=String(view.message.text||'');
+    const name=(txt.match(/\[nombre_\d+\]/)||[])[0];
+    const phone=(txt.match(/\[telefono_\d+\]/)||[])[0];
+    const address=(txt.match(/\[direccion_\d+\]/)||[])[0];
+    out={tool:'save_info',args:{items:[{i:0,q:1}],quotes:{items:'1 arroz personal'},name,phone,address}};
+   }
+   return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(out)}}],usage:{prompt_tokens:5,completion_tokens:5}})};
+  }
+ });
+ const store=createStore({file:path.join(home,'runtime-state.json')});
+ const domain=createPosDomain({catalog:[{id:0,name:'Arroz personal',price:18000}],business:'Restaurante Prueba',quote:()=>({fee:5000}),open:()=>true,auto:()=>true,queue:()=>[],profile:()=>({name:'Restaurante Prueba'})});
+ const agent={name:'pos-intelligence',async decide(view){
+  const payload={message:{text:view.message.text,media:view.message.media},history:(view.history||[]).slice(-8).map(h=>({role:h.role,text:String(h.text).slice(0,300)})),state:view.state,tools:AG.compactTools(view.tools),results:AG.compactResults(view.results)};
+  const plan=await intel.runtimeDecide(payload,{scope:'573107996853@s.whatsapp.net',system:AG.SYSTEM});
+  if(!plan)throw new Error('http_unavailable');
+  return plan;
+ }};
+ const sent=[];
+ const rt=createRuntime({agent,domain,store,transport:{send:async(j,t)=>sent.push(t)},config:{agentHedgeMs:0,agentRetries:0,agentTimeoutMs:5000}});
+ await rt.handle({chatId:'573107996853@s.whatsapp.net',text:'Quiero 1 arroz personal.\nMateo Perez 3107996853 Calle 10 #20-30',id:'m1'});
+ assert.ok(captured.length>=1);
+ for(const c of captured){
+  const s=JSON.stringify(c);
+  assert.doesNotMatch(s,/Mateo Perez/);
+  assert.doesNotMatch(s,/3107996853/);
+  assert.doesNotMatch(s,/Calle 10 #20-30/);
+ }
+ const d=store.chat('573107996853@s.whatsapp.net').draft;
+ assert.ok(d,'Debe crear el borrador');
+ assert.equal(d.name,'Mateo Perez');
+ assert.equal(d.phone,'3107996853');
+ assert.equal(d.address,'Calle 10 #20-30');
+});
+

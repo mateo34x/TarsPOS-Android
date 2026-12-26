@@ -579,16 +579,100 @@ function createIntelligence({home=os.homedir(),fetcher=global.fetch,now=Date.now
    if(cache.size>=256)cache.delete(cache.keys().next().value);cache.set(key,{intent,until:now()+3600_000});return intent;
   }catch(error){noteEvent(kind,error.name==='TimeoutError'?'provider_timeout':'provider_error');finish(slot,kind,null,true);if(++failStreak>=2)cooldown={account:c.account,until:now()+20_000};return null;}finally{if(slot)noteEvent(kind,'turn',Math.round(performance.now()-started));if(!(autonomous&&brainOn()))busy=false;}
  }
+ // Redacción reversible local para runtimeDecide cuando redactPersonalData === true.
+ // Los tokens viven solo en memoria durante la llamada y nunca se persisten ni cachean.
+ function createRuntimeRedactor(){
+  const vault=new Map(),byKey=new Map(),known=[];
+  let seq=0;
+  const put=(kind,value)=>{
+   const v=String(value??'');
+   if(!v)return '';
+   const key=v.toLowerCase();
+   if(byKey.has(key))return byKey.get(key);
+   const token='['+kind+'_'+(++seq)+']';
+   vault.set(token,v);
+   byKey.set(key,token);
+   return token;
+  };
+  const remember=(kind,value)=>{
+   const v=String(value??'').trim();
+   if(!v||v.length<2)return;
+   const token=put(kind,v);
+   if(!known.some(k=>k.val.toLowerCase()===v.toLowerCase()))known.push({val:v,token});
+  };
+  const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const redactText=raw=>{
+   let text=String(raw??'').normalize('NFC').slice(0,1500);
+   if(!text)return text;
+   for(const {val,token} of [...known].sort((a,b)=>b.val.length-a.val.length)){
+    text=text.replace(new RegExp(esc(val),'giu'),token);
+   }
+   text=text.replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g,m=>put('correo',m));
+   text=text.replace(/\b(?:\+?\d[\d\s().-]{6,}\d)(?:@(?:s\.whatsapp\.net|lid))?\b/g,m=>put('telefono',m));
+   text=text.replace(/((?:nombre|cliente)\s*:\s*)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:nombre|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('nombre',v.trim()));
+   text=text.replace(/((?:tel[eé]fono|telefono|celular)\s*:\s*)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:telefono|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('telefono',v.trim()));
+   text=text.replace(/((?:direcci[oó]n|direccion)\s*:\s*)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:direccion|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('direccion',v.trim()));
+   text=text.replace(/((?:documento|c[eé]dula|cedula)\s*:\s*)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[dato_\d+\]$/.test(v.trim())?lbl+v:lbl+put('dato',v.trim()));
+   text=text.replace(/\b((?:mi\s+)?(?:tel[eé]fono|telefono|celular|n[uú]mero\s+de\s+contacto)\s+(?:es|ser[ií]a)\s+)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:telefono|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('telefono',v.trim()));
+   text=text.replace(/\b((?:me\s+llamo|mi\s+nombre\s+es|puedes\s+llamarme)\s+)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:nombre|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('nombre',v.trim()));
+   text=text.replace(/\b((?:mi\s+direcci[oó]n\s+es|vivo\s+en|entregar\s+en)\s+)([^\n,;]+)/giu,(_m,lbl,v)=>/^\[(?:direccion|dato)_\d+\]$/.test(v.trim())?lbl+v:lbl+put('direccion',v.trim()));
+   text=text.replace(/\b(?:pedido|orden|cita|reserva)\s*(?:(?:n[uú]mero|nro\.?)\s*)?(?:#|c[oó]digo\s*)?((?=[A-Z0-9-]*\d)[A-Z0-9-]{4,})\b/giu,(_m,id)=>'solicitud '+put('id',id));
+   text=text.replace(/\b(a\s+nombre\s+de|nombre\s+de|para)\s+([\p{Lu}][\p{L}'-]+(?:\s+[\p{Lu}][\p{L}'-]+)?)/gu,(_m,prep,name)=>prep+' '+put('nombre',name));
+   text=text.replace(/\b(?:calle|carrera|cra\.?|cl\.?|avenida|av\.?|manzana|mz\.?|casa|apartamento|apto\.?)\s+[^,;\n]+/giu,m=>put('direccion',m.trim()));
+   text=text.replace(/(^|\n)(\s*)([\p{Lu}][\p{L}'-]+(?:\s+[\p{Lu}][\p{L}'-]+){1,3})(?=\s+\[telefono_\d+\])/gu,(_m,nl,sp,name)=>nl+sp+put('nombre',name));
+   return text;
+  };
+  const TOKEN_RE=/\[(?:dato|nombre|telefono|direccion|correo|id)_\d+\]/g;
+  const restore=val=>{
+   if(typeof val==='string')return val.replace(TOKEN_RE,tok=>vault.has(tok)?vault.get(tok):tok);
+   if(Array.isArray(val))return val.map(restore);
+   if(val&&typeof val==='object'){const out={};for(const [k,v] of Object.entries(val))out[k]=restore(v);return out;}
+   return val;
+  };
+  const redactResultObj=obj=>{
+   if(!obj||typeof obj!=='object')return obj;
+   const out={...obj};
+   for(const k of ['say','info','error','userSay'])if(typeof out[k]==='string')out[k]=redactText(out[k]);
+   if(out.result&&typeof out.result==='object')out.result=redactResultObj(out.result);
+   return out;
+  };
+  const redactView=view=>{
+   if(view.state&&typeof view.state==='object'&&view.state.draft&&typeof view.state.draft==='object'){
+    for(const [k,kind] of [['name','nombre'],['recipientName','nombre'],['phone','telefono'],['recipientPhone','telefono'],['address','direccion']]){
+     if(typeof view.state.draft[k]==='string')remember(kind,view.state.draft[k]);
+    }
+   }
+   const projected=structuredClone(view);
+   if(projected.message&&typeof projected.message==='object'&&typeof projected.message.text==='string')projected.message.text=redactText(projected.message.text);
+   else if(typeof projected.message==='string')projected.message=redactText(projected.message);
+   if(Array.isArray(projected.history))projected.history=projected.history.map(h=>h&&typeof h==='object'?{...h,text:redactText(h.text)}:h);
+   if(projected.state&&typeof projected.state==='object'){
+    if(projected.state.draft&&typeof projected.state.draft==='object'){
+     for(const k of ['name','recipientName','phone','recipientPhone','address'])delete projected.state.draft[k];
+     if(typeof projected.state.draft.observations==='string')projected.state.draft.observations=redactText(projected.state.draft.observations);
+    }
+    if(projected.state.pending&&typeof projected.state.pending.question==='string')projected.state.pending.question=redactText(projected.state.pending.question);
+   }
+   if(Array.isArray(projected.results))projected.results=projected.results.map(redactResultObj);
+   return projected;
+  };
+  return {redactView,restore};
+ }
  // Motor de conversación TARS Runtime: el runtime arma la vista y el prompt; aquí solo se aplican presupuesto, pausa por fallos y límites por chat.
  async function runtimeDecide(view,{scope='',system}={}){
   if(typeof system!=='string'||!system||!view||typeof view!=='object')return null;
   const live=autonomousEnabled('pos');if(!live)return null;
-  const safe=JSON.stringify(view);if(safe.length>24000)return null;
+  const redactEnabled=config()?.redactPersonalData===true;
+  const redactor=redactEnabled?createRuntimeRedactor():null;
+  const projected=redactor?redactor.redactView(view):view;
+  const safe=JSON.stringify(projected);if(safe.length>24000)return null;
+  const finish=res=>redactor&&res&&typeof res==='object'&&!res.invalidAutonomousPlan?{...res,args:redactor.restore(res.args)}:res;
   const first=await infer('pos',safe,{scope,agent:true,autonomous:true,system});
-  if(!first?.invalidAutonomousPlan)return first;
-  const retry=JSON.stringify({...view,formatCorrection:'La respuesta anterior no fue un objeto JSON válido. Devuelve exclusivamente un objeto con tool y args, sin texto.'});
+  if(!first?.invalidAutonomousPlan)return finish(first);
+  const retry=JSON.stringify({...projected,formatCorrection:'La respuesta anterior no fue un objeto JSON válido. Devuelve exclusivamente un objeto con tool y args, sin texto.'});
+  if(retry.length>24000)return null;
   const next=await infer('pos',retry,{scope,agent:true,autonomous:true,system});
-  return next?.invalidAutonomousPlan?null:next;
+  return next?.invalidAutonomousPlan?null:finish(next);
  }
  return {classify,extractOrder,planTurn,agentTurn,autonomousTurn,runtimeDecide,autonomousEnabled,composeReply,enabled,status,setEnabled,configure,noteRoute,noteEvent,beginAutonomousTurn,lastFailure:()=>lastFailure};
 }

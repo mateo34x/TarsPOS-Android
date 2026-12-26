@@ -2,47 +2,56 @@
 
 ## Último punto de control
 
-- **Fecha y hora:** 2026-12-26 00:03 UTC
+- **Fecha y hora:** 2026-12-26 00:49 UTC
 - **Rama actual:** `migration/runtime-v27`
-- **Commit base de referencia:** `1874e4723651311bf54f7a3574292393120097d4` (P0-6; base auditada `38d27d2a3daeb8df44836683862bd431e8f819df`)
-- **Fase actual:** P0 — Bloqueantes de operación, dinero, consistencia y privacidad
-- **Tarea actual:** `P0-7` (`GAP 17`) — UI de `verify_transfer`/`proof` (aprobar/rechazar) y `quote` en iOS `OrderDetail` + decisión `DEC-007` sobre visibilidad en Inbox
-- **Estado:** `pendiente de validación real` (código implementado y chequeo estático pasado; compilación Xcode y dispositivo iOS no disponibles en Linux)
+- **Commit base de referencia:** `283bdcf9914311bec10e9c418b7b72d0bbae5756` (P0-7; base auditada `38d27d2a3daeb8df44836683862bd431e8f819df`)
+- **Fase actual:** P0 — Bloqueantes de operación, dinero, consistencia y privacidad (**cerrada en local/simulado; pendiente revisión y validación real**)
+- **Tarea actual:** `P0-8` (`GAP 23`) — Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`
+- **Estado:** `terminado` (pruebas simuladas locales; `P0-7` y `P0-9` quedan `pendiente de validación real`)
 
 ## Archivos modificados en este punto de control
 
-- `ios/Sources/TARSApp.swift`
+- `server/commercial/intelligence.js`
 - `server/qa/runtime-v27-p0-test.js`
+- `server/ACTUALIZACION-TARS-RUNTIME.md`
 - `continuidad/DECISIONES.md`, `continuidad/ESTADO-ACTUAL.md`, `continuidad/PLAN-MIGRACION.md`, `continuidad/RESULTADOS-QA.md`, `continuidad/PENDIENTES.md`
 
 ## Verificaciones y correcciones realizadas
 
-- Se añadieron en `ios/Sources/TARSApp.swift` (`OrderDetail`) las secciones:
-  - `quote` (enlace Maps validado con `abs(lat)<=90 && abs(lng)<=180`, campo numérico `0..99999999`, `ConfirmAction` enviando `action:"quote"`, `expected:"quote"`, `revision`).
-  - `verify_transfer` (`Aprobar transferencia` / `Solicitar otro comprobante` enviando `action:"proof"`, `expected:"verify_transfer"`, `value:"approve"|"reject"`).
-- Se documentó `DEC-007`: los pedidos `verify_transfer` permanecen en `Pedidos → Detalle` (sin mezclar `db.orders` en `draftOrder` de `inboxList`).
-- Se añadió chequeo estático en `server/qa/runtime-v27-p0-test.js`. No reemplaza compilación Xcode ni prueba en iOS físico.
+- Se confirmó que `P0-8` **no** estaba publicado en GitHub (`origin/migration/runtime-v27` estaba en `283bdcf`, P0-7). Se reconstruyó exclusivamente `P0-8` sin repetir `P0-1` a `P0-7`.
+- En `server/commercial/intelligence.js` se agregó `createRuntimeRedactor()` (local por llamada, sin persistencia ni caché) y se integró en `runtimeDecide()` cuando `config()?.redactPersonalData === true`:
+  - Redacta `message.text`, `history[].text`, `state.draft.observations`, `state.pending.question` y `results[].{say,info,error,userSay}` (incluyendo `result` anidado).
+  - Elimina `name`, `recipientName`, `phone`, `recipientPhone` y `address` de `state.draft` antes de enviar al modelo, y recuerda sus valores para enmascararlos si aparecen en el historial o en resultados.
+  - Mantiene redactado el payload en el reintento por JSON inválido (`invalidAutonomousPlan`).
+  - Restaura marcadores `[nombre_N]`, `[telefono_N]`, `[direccion_N]`, `[correo_N]`, `[id_N]`, `[dato_N]` localmente en `plan.args` antes de devolver el plan para preservar `grounded` en `save_info`.
+  - Requiere al menos un dígito en la regex de identificadores de pedido/cita para evitar falsos positivos (p. ej. `"pedido agrega"`).
+  - Cuando `redactPersonalData !== true`, el comportamiento no cambia.
+- Se actualizó la nota de `redactPersonalData` en `server/ACTUALIZACION-TARS-RUNTIME.md`.
+- Se añadieron 3 pruebas permanentes de regresión en `server/qa/runtime-v27-p0-test.js`, comprobando fallo antes del fix (`13 pass / 3 fail`) y éxito después (`16 pass / 0 fail`).
 
 ## Pruebas aprobadas y fallidas (última ejecución)
 
-- **Aprobadas (simuladas/estáticas locales):** `13 / 13` en `qa/runtime-v27-p0-test.js` (incluye chequeo estático de `TARSApp.swift`).
+- **Aprobadas (simuladas/estáticas locales):** `67 / 67` en `node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js qa/tars-brain-test.js` (`duration_ms: 10573.696093`).
+  - `qa/runtime-v27-p0-test.js`: `16 / 16` (incluye 15 simuladas + 1 chequeo estático de `TARSApp.swift`).
+  - `qa/tars-runtime-bridge-test.js`: `26 / 26` (modelo simulado).
+  - `qa/tars-sin-flujo-anterior-test.js`: `5 / 5` (con puntos ciegos documentados en `AUDITORIA.md`).
+  - `qa/mixed-payment-test.js`: `3 / 3`.
+  - `qa/tars-brain-test.js`: `17 / 17`.
 - **Fallidas:** `0`.
-- **Pendientes de validación real:** compilación Swift/Xcode y prueba UI en iOS real para `P0-7`; `qa/websocket-test.js` / `commercial-test.js` #4 (`ws` ausente); Cloudflare AI, Baileys, USB y Android/iOS físicos.
+- **Pendientes de validación real:** Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`) real (incluyendo si el modelo copia correctamente `[nombre_N]`/`[telefono_N]`/`[direccion_N]` con `redactPersonalData: true`), WhatsApp Baileys real, impresora USB física, compilación Xcode e iOS/Android físicos; `qa/websocket-test.js` y `qa/commercial-test.js` #4 (`ws` ausente en este entorno).
 
 ## Comandos ejecutados
 
-- `node --test qa/runtime-v27-p0-test.js` (`13 / 13 pass`)
+- `node --test qa/runtime-v27-p0-test.js` (antes del fix: `13 pass, 3 fail`)
+- `node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js qa/tars-brain-test.js` (después del fix: `67 pass, 0 fail`)
 
 ## Problemas pendientes
 
-- Queda abierto **`P0-8` (`GAP 23` — cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`)** y **`P0-9` (validación real)**.
+- Queda pendiente **`P0-9` (validación real)** y la revisión humana del cierre de **P0** antes de iniciar **P1**.
 
 ## Próxima acción exacta
 
-Iniciar **`P0-8` (`GAP 23` — cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`)**:
-1. Inspeccionar `server/commercial/intelligence.js` (alrededor de `redactNaturalText` y `runtimeDecide`) y `server/commercial/tars-runtime-bridge.js:26-34`.
-2. Diseñar cuidadosamente la redacción reversible o segura para que `config().redactPersonalData === true` **no envíe datos personales sin redactar al modelo** (`view.message.text` y `history`), **sin romper `grounded` (`save_info`) ni el guardado real del pedido** (porque `rt-domain-pos.js` guarda los datos reales desde `message.text`!). Documentar la estrategia en `DECISIONES.md`.
-3. Añadir pruebas permanentes en `server/qa/runtime-v27-p0-test.js`, verificar fallo antes del fix, implementar, probar, actualizar `continuidad/`, commit y push.
+**Detenerse aquí para revisión del cierre de P0.** No iniciar P1 hasta que el usuario revise el informe final de P0 y apruebe avanzar. Validar en entorno real (`P0-9`): Cloudflare Workers AI (con y sin `redactPersonalData: true`), WhatsApp Baileys, impresora USB física, compilación Xcode y dispositivos Android/iOS reales.
 
 ## Resumen de avance P0
 
@@ -55,5 +64,5 @@ Iniciar **`P0-8` (`GAP 23` — cumplimiento de `redactPersonalData` en `intellig
 | P0-5 | GAP 15: Arranque de `sweep()`, `start()`, `repairLegacy()` en `pump()` + `db.next` atómico | terminado (mock) |
 | P0-6 | GAP 8: Sincronía `!poshumano`/`!posretomar`/`changeHuman`/`finishHuman` ↔ `staffTakeover`/`staffRelease` | terminado (mock) |
 | P0-7 | GAP 17 / Paridad iOS: UI `verify_transfer`/`proof` y `quote` en `OrderDetail` + `DEC-007` | pendiente de validación real (Xcode/iOS) |
-| P0-8 | GAP 23: Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()` | pendiente |
+| P0-8 | GAP 23: Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()` (`DEC-008`) | terminado (mock) |
 | P0-9 | Validación real (Cloudflare AI, Baileys, USB, Android/iOS físicos, Xcode) | pendiente de validación real |
