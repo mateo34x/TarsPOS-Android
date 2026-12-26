@@ -3,7 +3,7 @@
 ## Siguiente acción concreta (inmediata)
 
 **Revisión del cierre de P0 y validación real (`P0-9`).**
-No avanzar a **P1** hasta que el usuario revise y apruebe los resultados de P0 (`P0-1` a `P0-8`).
+No avanzar a **P1** hasta que el usuario revise y apruebe los resultados de P0 (`P0-1` a `P0-8-R2`).
 
 ## Cola de tareas P0
 
@@ -15,6 +15,7 @@ No avanzar a **P1** hasta que el usuario revise y apruebe los resultados de P0 (
 6. ~~`P0-6` (`GAP 8`): Sincronización bidireccional `changeHuman()` / `finishHuman()` ↔ `staffTakeover` / `staffRelease`.~~ *(terminado en pruebas simuladas)*
 7. ~~`P0-7` (`GAP 17`, iOS): UI de `verify_transfer`/`proof` y `quote` en `OrderDetail` + `DEC-007`.~~ *(código listo; pendiente de validación real Xcode/iOS)*
 8. ~~`P0-8` / `P0-8-R1` (`GAP 23`): Capa reversible de privacidad (`pii-redactor.js`) sin pérdida de inteligencia conversacional (`DEC-009`).~~ *(terminado en pruebas simuladas `18/18` + `67/67` + `15/15`; `redactPersonalData: false` por defecto; pendiente validar con Cloudflare AI real)*
+   - ~~`P0-8-R2`: incluir el módulo en instaladores y overlay; coincidencias completas Unicode (9/9 pruebas nuevas y 100/100 regresiones).~~ *(QA local; privacidad sigue opt-in; nombres desconocidos sin contexto siguen siendo una limitación)*
 9. **`P0-9` (Real QA):** Validación real con Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys, impresora USB física, compilación Xcode e iOS/Android físicos (`pendiente de validación real`).
 
 ## Cola de fases posteriores (bloqueadas hasta revisión de P0)

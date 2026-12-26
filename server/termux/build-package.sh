@@ -6,7 +6,7 @@ temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
 stage="$temp/TARS-POS-servidor-1.0.0-rc.2"
 mkdir -p "$stage/overlay" "$stage/deps"
-for name in access app-api auth-store business-settings commercial draft-flow draft-store order-interpreter whatsapp-menu emergency-alert index read-model reconnect-policy recovery-store session-guard smart-orders usb-printer; do
+for name in access app-api auth-store business-settings catalog commercial draft-flow draft-store order-change order-interpreter payment whatsapp-menu emergency-alert read-model reconnect-policy recovery-store session-guard smart-orders usb-printer intelligence pii-redactor autonomous-agent autonomous-turn-metrics sqlite-preflight inbound-ledger tool-schemas tars-brain tars-runtime-bridge rt-runtime rt-schema rt-store rt-domain-pos rt-agent index; do
  cp "$here/../commercial/$name.js" "$stage/overlay/"
 done
 cp "$here/../package.json" "$here/../package-lock.json" "$stage/deps/"

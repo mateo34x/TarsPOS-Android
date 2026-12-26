@@ -89,7 +89,7 @@ function createPiiRedactor({catalogWords=new Set()}={}){
  const put=(kind,value)=>{
   const v=String(value??'').trim();
   if(!v)return '';
-  const key=v.toLowerCase();
+  const key=v.normalize('NFC').toLowerCase();
   if(byKey.has(key))return byKey.get(key);
   const token='['+kind+'_'+(++seq)+']';
   vault.set(token,v);
@@ -101,7 +101,8 @@ function createPiiRedactor({catalogWords=new Set()}={}){
   const v=String(value??'').trim();
   if(!v||v.length<2)return;
   const token=put(kind,v);
-  if(!known.some(k=>k.val.toLowerCase()===v.toLowerCase()))known.push({val:v,token});
+  const normalized=v.normalize('NFC');
+  if(!known.some(k=>k.val.toLowerCase()===normalized.toLowerCase()))known.push({val:normalized,token});
  };
 
  const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -212,7 +213,10 @@ function createPiiRedactor({catalogWords=new Set()}={}){
 
   // 1. Valores ya conocidos del borrador actual (de mayor a menor longitud).
   for(const {val,token} of [...known].sort((a,b)=>b.val.length-a.val.length)){
-   text=text.replace(new RegExp(esc(val),'giu'),token);
+   // Match complete known values only. Unicode letters, marks, digits and underscores
+   // delimit words; the underscore also protects previously emitted placeholders.
+   // NFC aligns canonically equivalent accents without conflating different names.
+   text=text.replace(new RegExp('(?<![\\p{L}\\p{M}\\p{N}_])'+esc(val)+'(?![\\p{L}\\p{M}\\p{N}_])','giu'),token);
   }
 
   // 2. Correos electrónicos.

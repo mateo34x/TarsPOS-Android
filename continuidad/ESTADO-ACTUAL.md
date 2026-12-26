@@ -2,52 +2,43 @@
 
 ## Último punto de control
 
-- **Fecha y hora:** 2026-12-26 02:03 UTC
+- **Fecha y hora:** 2026-12-26 02:13 UTC
 - **Rama actual:** `migration/runtime-v27`
-- **Commit base de referencia:** `3b7dd1bec55416b9eee7fc66e02c19f507c1b3cc` (`P0-8`; base auditada `38d27d2a3daeb8df44836683862bd431e8f819df`)
-- **Fase actual:** P0 — Bloqueantes de operación, dinero, consistencia y privacidad (**cerrada en local/simulado; pendiente revisión y validación real**)
-- **Tarea actual:** `P0-8-R1` — Corrección arquitectónica de la capa reversible de privacidad (`server/commercial/pii-redactor.js`) sin pérdida de inteligencia conversacional
-- **Estado:** `terminado` (pruebas simuladas locales; `P0-7` y `P0-9` quedan `pendiente de validación real`; `redactPersonalData` sigue desactivado por defecto)
+- **Commit base de referencia:** `83c22416b3e2de481ceaf88eaa092b5be0ece608` (P0-8-R1; base auditada `38d27d2a3daeb8df44836683862bd431e8f819df`)
+- **Fase actual:** P0 — bloqueantes de operación, dinero, consistencia y privacidad.
+- **Tarea actual:** `P0-8-R2` — corregir la distribución del módulo de privacidad y evitar coincidencias parciales de valores personales conocidos.
+- **Estado:** `terminado` en QA local; `P0-7` y `P0-9` pendientes de validación real. Privacidad sigue desactivada por defecto. No iniciar P1.
 
-## Archivos modificados en este punto de control
+## Archivos modificados
 
-- `server/commercial/pii-redactor.js` *(nuevo módulo desacoplado)*
-- `server/commercial/intelligence.js` *(delega en `pii-redactor.js`, sin lógica voraz en línea)*
-- `server/qa/p0-8-r1-privacy-test.js` *(nueva suite de 18 casos comparando `redactPersonalData=true` vs `false`)*
-- `continuidad/DECISIONES.md`, `continuidad/ESTADO-ACTUAL.md`, `continuidad/PLAN-MIGRACION.md`, `continuidad/RESULTADOS-QA.md`, `continuidad/PENDIENTES.md`
+- `server/commercial/pii-redactor.js`
+- `server/installer/install.sh`, `server/installer/upgrade.sh`
+- `server/termux/build-package.sh` (overlay histórico; cierre de dependencias locales)
+- `server/qa/p0-8-r2-privacy-test.js` (nueva suite; no se modificaron pruebas anteriores)
+- `server/ACTUALIZACION-TARS-RUNTIME.md`
+- `continuidad/ESTADO-ACTUAL.md`, `continuidad/RESULTADOS-QA.md`, `continuidad/PENDIENTES.md`, `continuidad/PLAN-MIGRACION.md`, `continuidad/DECISIONES.md`
 
-## Verificaciones y correcciones realizadas
+## Correcciones y verificación
 
-- Se reprodujeron independientemente los 3 defectos reportados en `3b7dd1b` (más el caso combinado): fuga de `"Laura Gomez"` tras `"soy"`, borrado de `"y quiero dos arroces"` tras `"Me llamo"`, y borrado de `"y pago en efectivo"` tras `"Entregar en Calle 10 #20-30"`.
-- **Causa raíz:** las regex voraces `[^\n,;]+` (heredadas de `redactNaturalText`) asumían que todo dato personal terminaba en coma, punto y coma o salto de línea; además faltaban disparadores naturales (`soy`), soporte de minúsculas y protección contra marcadores desconocidos en `reply.args.text`.
-- **Solución (`DEC-009`):** se extrajo `server/commercial/pii-redactor.js` con escaneo acotado por fronteras de cláusula (`scanNameEnd` y `scanAddressEnd`), preservación de productos del catálogo (`extractCatalogWords`) y precios, detección de coordenadas en texto, y limpieza de marcadores desconocidos en `reply.args.text`. `redactPersonalData` permanece `false` por defecto.
-- La suite `qa/p0-8-r1-privacy-test.js` pasó de `4 pass / 14 fail` (antes del fix) a **`18 pass / 0 fail`** (después del fix).
+- Se contrastó el ZIP del commit base con el árbol Git remoto completo: SHA del árbol `acc63f80a0609219f04dd1aaaca5ddb770b0cde6`, coincidencia exacta. Se comprobó el HEAD remoto antes de editar.
+- Ambos instaladores omitían `pii-redactor.js` y no podían cargar `intelligence.js` aunque la opción de redacción estuviera apagada. Se agregó el módulo a sus listas de copia; el empaquetador histórico de overlay omitía además otras dependencias de `commercial.js`, por lo que se completó su lista de módulos comerciales locales.
+- Los valores conocidos se comparan completos con límites Unicode (letras, marcas, números, guiones bajos), insensibilidad a mayúsculas y normalización NFC. Ejemplo: “Quiero una banana para mañana, Ana.” produce “Quiero una banana para mañana, [nombre_1].” con privacidad activa. El valor original se conserva en memoria para restauración local.
+- No se cambió `intelligence.js`, ninguna herramienta ni lógica conversacional, las apps, la configuración por defecto, los workflows, `feature/tars-brain` ni PR #9.
+- Se ejecutaron los scripts reales de preparación y actualización en carpetas temporales, con datos/sesión falsos y dependencias externas npm/supervisor simulados; se ejecutó `runtime.cjs --check` real y se cargaron módulos del árbol instalado. En upgrade se comprobó igualdad byte a byte de negocio, pedidos y credenciales sintéticas; no es una actualización en Termux físico.
 
-## Pruebas aprobadas y fallidas (última ejecución)
+## Pruebas y comandos
 
-- **Batería principal (`85 / 85 pass`, `0 fail`, `duration_ms: 11526.595904`):**
-  - `qa/p0-8-r1-privacy-test.js`: `18 / 18`
-  - `qa/runtime-v27-p0-test.js`: `16 / 16`
-  - `qa/tars-runtime-bridge-test.js`: `26 / 26`
-  - `qa/tars-sin-flujo-anterior-test.js`: `5 / 5` *(con puntos ciegos documentados en `AUDITORIA.md`)*
-  - `qa/mixed-payment-test.js`: `3 / 3`
-  - `qa/tars-brain-test.js`: `17 / 17`
-- **Pruebas comerciales adicionales (`15 / 15 pass`, `0 fail`, `duration_ms: 2152.229068`):**
-  - `qa/hardening-test.js`, `qa/session-guard-test.js`, `qa/reconnect-policy-test.js`, `qa/chat-regression-test.js`.
-- **Fallidas:** `0`.
-- **Pendientes de validación real (`P0-9`):** Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`) con `redactPersonalData: false` y `true`, WhatsApp Baileys, impresora USB física, compilación Xcode y dispositivos Android/iOS reales; `qa/websocket-test.js` y `qa/commercial-test.js` #4 (`ws` ausente).
+Desde la raíz del repositorio, Node.js v24.24.0:
 
-## Comandos ejecutados
+- `node --test server/qa/p0-8-r2-privacy-test.js`: antes 1/9, 8 fallos reproducidos; después **9/9**.
+- `node --test server/qa/{p0-8-r1-privacy-test.js,runtime-v27-p0-test.js,tars-runtime-bridge-test.js,tars-sin-flujo-anterior-test.js,mixed-payment-test.js,tars-brain-test.js,hardening-test.js,session-guard-test.js,reconnect-policy-test.js,chat-regression-test.js}`: **100/100**.
+- `node --test server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs server/qa/installer-resume-test.cjs`: **64/64**.
+- `node --test server/qa/commercial-test.js server/qa/websocket-test.js`: **174/176**, dos fallos conocidos por dependencia `ws` ausente, no se alteraron pruebas ni lockfiles.
+- `node --check` sobre los dos JS nuevos/modificados, `bash -n` sobre los tres scripts modificados y `git diff --check`: aprobados.
+- Total posterior al fix: **347 aprobadas / 349 ejecutadas; 2 fallidas por falta de ws**.
 
-- `node --test qa/p0-8-r1-privacy-test.js` (antes del fix: `4 pass, 14 fail`)
-- `node --test qa/p0-8-r1-privacy-test.js qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js qa/tars-brain-test.js` (`85 pass, 0 fail`)
-- `node --test qa/hardening-test.js qa/session-guard-test.js qa/reconnect-policy-test.js qa/chat-regression-test.js` (`15 pass, 0 fail`)
+## Problemas pendientes y próxima acción
 
-## Problemas pendientes
-
-- Limitaciones inherentes de redacción local determinista documentadas (nombres totalmente sin contexto/etiqueta, referencias informales sin nomenclatura vial).
-- Pendiente revisión del usuario y validación real (`P0-9`). No avanzar a P1.
-
-## Próxima acción exacta
-
-**Esperar revisión del usuario sobre `P0-8-R1` y el cierre de P0.** No iniciar P1 ni activar `redactPersonalData` por defecto hasta validar con Cloudflare Workers AI y WhatsApp real.
+- La redacción local es heurística, no anonimización garantizada. Nombre nuevo sin etiqueta ni contexto (p. ej. “Laura Gomez”), variantes sin tilde cuando el nombre conocido tiene tilde, direcciones informales y homónimos comerciales siguen siendo limitaciones. No activar por defecto.
+- P0-9: validar con Cloudflare Workers AI y WhatsApp reales, privacidad apagada primero y luego activada en escenario ficticio controlado; validar dispositivos Android/iOS, Xcode, impresora USB y Termux real. Resolver dependencia `ws` para repetir las dos pruebas pendientes.
+- **Esperar aprobación del usuario sobre P0-8-R2 y decidir validación real. No avanzar a P1, fusionar ni desplegar.**

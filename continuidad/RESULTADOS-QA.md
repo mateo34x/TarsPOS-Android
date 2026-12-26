@@ -143,3 +143,27 @@
 
 
 
+---
+
+## 2026-12-26 02:13 UTC — P0-8-R2 (distribución y coincidencias completas)
+
+- **Base:** `83c22416b3e2de481ceaf88eaa092b5be0ece608`. ZIP contrastado con GitHub por SHA del árbol Git: `acc63f80a0609219f04dd1aaaca5ddb770b0cde6`, coincidencia exacta. Linux / Node.js v24.24.0.
+- **Antes:** `node --test server/qa/p0-8-r2-privacy-test.js`: 9 pruebas, 1 aprobada, 8 fallidas. Reprodujo corrupción de palabras (`b[nombre_1]na`, `mañ[nombre_1]`), coincidencias parciales, acentos no normalizados y `MODULE_NOT_FOUND: ./pii-redactor` en ambos instaladores; overlay sin módulo.
+- **Después:** misma suite 9/9, 0 fallos, 8327 ms. Incluye comparación del payload de `runtimeDecide` con privacidad true, false y ausente. Los instaladores Bash y `runtime.cjs --check` se ejecutaron sobre rutas y datos temporales reales; npm/pino/Baileys/supervisor son simulados. Se verificó conservación de negocio, pedidos y credenciales sintéticas al actualizar, carga de módulos locales y resolución transitiva de referencias locales en las tres distribuciones (excluye `index.js` histórico del overlay, dependiente del árbol del bot anterior).
+- **Batería principal**:
+  ```bash
+  node --test server/qa/{p0-8-r1-privacy-test.js,runtime-v27-p0-test.js,tars-runtime-bridge-test.js,tars-sin-flujo-anterior-test.js,mixed-payment-test.js,tars-brain-test.js,hardening-test.js,session-guard-test.js,reconnect-policy-test.js,chat-regression-test.js}
+  ```
+  100/100, 0 fallos.
+- **Batería adicional Intelligence/contrato/instalador**:
+  ```bash
+  node --test server/commercial/intelligence-test.cjs server/qa/autonomous-contract-test.cjs server/qa/installer-resume-test.cjs
+  ```
+  64/64, 0 fallos.
+- **Comercial y WebSocket**:
+  ```bash
+  node --test server/qa/commercial-test.js server/qa/websocket-test.js
+  ```
+  174/176: 2 fallos por `Cannot find module 'ws'` (commercial-test.js:202 y websocket-test.js). No instaladas dependencias externas ni modificados lockfiles o pruebas existentes.
+- **Sintaxis:** `node --check server/commercial/pii-redactor.js`, `node --check server/qa/p0-8-r2-privacy-test.js`, `bash -n` individual de install.sh, upgrade.sh y build-package.sh; `git diff --check`: OK.
+- **Total después del fix:** 347/349, 2 pendientes por dependencia ausente. No se ejecutó una llamada a Cloudflare AI, WhatsApp real, despliegue ni prueba en el dispositivo. P0-9 pendiente; P1 bloqueada.

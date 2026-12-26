@@ -45,6 +45,11 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Archivos modificados: `server/commercial/pii-redactor.js`, `server/commercial/intelligence.js`, `server/ACTUALIZACION-TARS-RUNTIME.md`, `server/qa/runtime-v27-p0-test.js`, `server/qa/p0-8-r1-privacy-test.js`.
   - Alcance: Capa de privacidad reversible desacoplada con escaneo acotado por fronteras de cláusula (`scanNameEnd`/`scanAddressEnd`), preservación de productos, precios, pagos y contexto comercial, protección de campos distintos de `message.text`, reintentos redactados y limpieza de marcadores desconocidos en `reply.args.text` (`DEC-009`).
 
+- [x] **P0-8-R2 — Corregir la distribución del módulo y coincidencias parciales de datos conocidos** *(terminado en QA local; pendiente validación real)*
+  - `install.sh prepare`, `upgrade.sh` y `termux/build-package.sh`: distribuir `pii-redactor.js` y asegurar el cierre de dependencias comerciales locales.
+  - `pii-redactor.js`: límites Unicode completos, NFC de valores conocidos y preservación de texto con privacidad apagada. No activar por defecto ni clasificar nombres sueltos sin contexto.
+  - Prueba permanente: `server/qa/p0-8-r2-privacy-test.js` (9/9; instaladores reales sobre datos sintéticos con dependencias externas y supervisor simulados).
+
 - [ ] **P0-9 — Batería de validación real (externa, bloqueada en este VM)**
   - Cloudflare Workers AI real (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys real, impresora USB física, compilación Xcode e iOS/Android físicos.
   - Estado esperado al cerrar P0 local: `pendiente de validación real`.
