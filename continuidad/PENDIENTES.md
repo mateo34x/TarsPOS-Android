@@ -2,10 +2,11 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-6` (`GAP 8` — sincronización bidireccional `!poshumano` / `!posretomar` / `changeHuman` / `finishHuman` ↔ `staffTakeover` / `staffRelease`):**
-1. Revisar `server/commercial/commercial.js:1017-1025,1128-1134,1704` y `server/commercial/tars-runtime-bridge.js`.
-2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `!poshumano` (debe marcar `ch.mode='human'` de inmediato y frenar `sweep()`) y `!posretomar` / `finishHuman` (debe volver a `ch.mode='bot'` de inmediato).
-3. Verificar fallo, implementar fix, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
+**`P0-7` (`GAP 17` — Paridad iOS para `verify_transfer`/`proof` y `quote` en `OrderDetail` + visibilidad Inbox):**
+1. Revisar `ios/Sources/TARSApp.swift` y `app/src/main/java/com/tars/pos/MainActivity.java:346`.
+2. Revisar `server/commercial/commercial.js:899-919` (`inboxList`).
+3. Añadir soporte `verify_transfer`/`proof` (aprobar/rechazar) y `quote` en iOS `OrderDetail`, y verificar visibilidad de `verify_transfer` en Inbox (o documentar decisión en `DECISIONES.md`).
+4. Actualizar `continuidad/`, commit y push a `migration/runtime-v27` (aclarando que compilación Xcode es `pendiente de validación real`).
 
 ## Cola de tareas P0
 
@@ -14,7 +15,7 @@
 3. ~~`P0-3` (`GAP 7`): Inbox huérfano tras `claim` + `draftQuote`.~~ *(terminado en pruebas simuladas)*
 4. ~~`P0-4` (`GAP 6`, `GAP 20`): Sincronía RT↔POS de domicilio compartido y exclusión de `settleShared`.~~ *(terminado en pruebas simuladas)*
 5. ~~`P0-5` (`GAP 15`): Arranque de `sweep()`, `start()`, `repairLegacy()` en `pump()` + `db.next` atómico sin colisiones.~~ *(terminado en pruebas simuladas)*
-6. **`P0-6` (`GAP 8`):** Sincronización bidireccional `changeHuman()` / `finishHuman()` (`!poshumano`, `!posretomar`, `close`) ↔ `runtime.staffTakeover` / `runtime.staffRelease`.
+6. ~~`P0-6` (`GAP 8`): Sincronización bidireccional `changeHuman()` / `finishHuman()` ↔ `staffTakeover` / `staffRelease`.~~ *(terminado en pruebas simuladas)*
 7. **`P0-7` (`GAP 17`, iOS):** UI de `verify_transfer`/`proof` y `quote` en `ios/Sources/TARSApp.swift` (`OrderDetail`) + decisión/ajuste de visibilidad de `verify_transfer` en Inbox.
 8. **`P0-8` (`GAP 23`):** Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`.
 9. **`P0-9` (Real QA):** Validación real con Cloudflare Workers AI, Baileys, USB, Android/iOS físicos y compilación Xcode (`pendiente de validación real`).

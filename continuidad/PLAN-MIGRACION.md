@@ -32,7 +32,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`.
   - Alcance: Garantizar que `ensureRuntime()` + `start()` + `repairLegacy()` se ejecuten al inicializar POS y en `pump()` independientemente de si hay pedidos registrados en `orders.json`. Revisar atomicidad de `db.next` en `newOrderId()`.
 
-- [ ] **P0-6 — Sincronización bidireccional de atención humana (`GAP 8`, ítems #26 y #43)**
+- [x] **P0-6 — Sincronización bidireccional de atención humana (`GAP 8`, ítems #26 y #43)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/commercial.js`, `server/commercial/tars-runtime-bridge.js`.
   - Alcance: Sincronizar `changeHuman()` y `finishHuman()` (incluyendo `!poshumano`, `!posretomar`, `close`) con `runtime.staffTakeover(chat)` y `runtime.staffRelease(chat)` en `runtime-state.json` de inmediato.
 

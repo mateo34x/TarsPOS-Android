@@ -314,3 +314,32 @@ test('P0-5 (GAP 15): newOrderId evita colisiones si orders.json quedó atrás re
  assert.ok(dbAfter.orders['0002'],'Debía asignar #0002 sin colisionar con #0001 presente en runtime-state.json');
  assert.equal(dbAfter.next,3,'db.next debía quedar persistido en 3');
 });
+
+// ── P0-6 (GAP 8): sincronía !poshumano / !posretomar / finishHuman <-> runtime-state.json ─────────────────────────
+test('P0-6 (GAP 8): !poshumano marca mode=human de inmediato (evita sweep) y !posretomar devuelve mode=bot',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]],
+  'quiero un arroz mediano':[['save_info',{items:[{i:1,q:1}],quotes:{items:'un arroz mediano'}}]]
+ });
+ await f.say(pos,'quiero un arroz personal para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos,'sí');
+ await f.say(pos,'quiero un arroz mediano');
+ const rtPath=path.join(f.root,'runtime-state.json');
+ // El encargado activa atención humana con !poshumano
+ await f.ownerSay(pos,'!poshumano 0001');
+ let st=JSON.parse(fs.readFileSync(rtPath,'utf8'));
+ assert.equal(st.chats[customer].mode,'human','!poshumano debía marcar mode=human en runtime-state.json');
+ assert.equal(st.chats[customer].posHuman,true);
+ // Envejecer el borrador > 6 min y ejecutar tick: NO debe enviar recordatorio mientras atiende humano
+ st.chats[customer].lastAt=Date.now()-6*60*1000;
+ fs.writeFileSync(rtPath,JSON.stringify(st),{mode:0o600});
+ const before=f.allTo(customer).length;
+ await pos.tick(f.socket);
+ assert.equal(f.allTo(customer).length,before,'sweep() no debía enviar recordatorio durante atención humana');
+ // El encargado devuelve el control con !posretomar
+ await f.ownerSay(pos,'!posretomar 0001');
+ st=JSON.parse(fs.readFileSync(rtPath,'utf8'));
+ assert.equal(st.chats[customer].mode,'bot','!posretomar debía devolver mode=bot de inmediato en runtime-state.json');
+ assert.equal(st.chats[customer].posHuman,false);
+});

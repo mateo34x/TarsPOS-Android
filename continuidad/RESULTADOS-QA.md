@@ -75,6 +75,17 @@
   - `tests`: `42`, `pass`: `42`, `fail`: `0`, `duration_ms`: `6804.278201`.
   - Nota: pruebas con modelo simulado (`scripted`).
 
+---
+
+## 2026-12-26 00:02 UTC — P0-6 (`GAP 8`: `!poshumano` / `!posretomar` / `changeHuman` / `finishHuman`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `12`, `pass`: `11`, `fail`: `1` (`!poshumano` dejaba `mode='bot'` en `runtime-state.json`).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js`):
+  - `tests`: `43`, `pass`: `43`, `fail`: `0`, `duration_ms`: `7225.620992`.
+  - Nota: pruebas con modelo simulado (`scripted`).
+
+
 
 
 

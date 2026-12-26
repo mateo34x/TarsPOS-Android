@@ -302,7 +302,15 @@ function createBridge(api){
   timer=setInterval(async()=>{try{if(!lastSock||!runtime)return;await runtime.sweep();}catch(e){console.warn('[TARS runtime] recordatorio:',e.message);}},60000);
   timer.unref?.();
  }
+ function setHuman(chat,active){
+  if(!chat)return;
+  ensureRuntime();
+  const ch=store.chat(chat);
+  if(active){if(ch.mode!=='human')runtime.staffTakeover(chat);ch.posHuman=true;}
+  else{runtime.staffRelease(chat);ch.posHuman=false;}
+  store.save();
+ }
  function stop(){if(timer){clearInterval(timer);timer=null;}}
- return {turn,pump,staffTake,staffQuote,unsupported,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
+ return {turn,pump,staffTake,staffQuote,setHuman,unsupported,stop,adopt,store,runtime:()=>ensureRuntime(),inspect:chat=>ensureRuntime().inspect(chat)};
 }
 module.exports={createBridge,engineOn};
