@@ -18,7 +18,13 @@ function createBridge(api){
  let repaired=false;
  const als=new AsyncLocalStorage();
  const store=createStore({file:path.join(api.dir,'runtime-state.json')});
- store.newOrderId=()=>String(api.db.next++).padStart(4,'0');   // un solo número de pedido para cliente, POS y apps
+ store.newOrderId=()=>{
+  const maxId=Math.max(0,...Object.keys(api.db.orders||{}).map(Number).filter(Number.isSafeInteger),...Object.keys(store.orders()).map(Number).filter(Number.isSafeInteger));
+  const next=Math.max(Number.isSafeInteger(api.db.next)?api.db.next:1,maxId+1);
+  api.db.next=next+1;
+  api.save();
+  return String(next).padStart(4,'0');
+ };   // un solo número de pedido para cliente, POS y apps
  let runtime=null,domain=null,signature='',lastSock=null,timer=null;
  const clean=v=>String(v??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,80);
 
@@ -128,9 +134,22 @@ function createBridge(api){
   if(posChanged)api.save();
   if(out.length){store.save();await announce(chatFilter,out);}
  }
- async function pump(s){if(s)lastSock=s;if(!runtime){if(!Object.values(api.db.orders||{}).some(o=>o.engine==='runtime'&&!o.test))return;ensureRuntime();}await syncOrders(null);}
+ async function pump(s){
+  if(s)lastSock=s;
+  if(!runtime){
+   const hasPosOrders=Object.values(api.db.orders||{}).some(o=>o.engine==='runtime'&&!o.test);
+   const hasRtState=Object.values(store.data().chats||{}).some(c=>c&&(c.draft||c.pending||c.payChange||c.mode==='human'));
+   if(!hasPosOrders&&!hasRtState&&!engineOn())return;
+   ensureRuntime();
+  }
+  start();
+  if(!repaired){repaired=true;try{repairLegacy();}catch(e){console.warn('[TARS runtime] reparación:',e.message);}}
+  await syncOrders(null);
+  if(lastSock&&api.db.enabled!==false&&api.service().open!==false)await runtime.sweep();
+ }
  async function posToRuntime(chat){await syncOrders(chat);}
  async function register(s,chat,ro,m,alias){
+  const nId=Number(ro.id);if(Number.isSafeInteger(nId)&&api.db.next<=nId)api.db.next=nId+1;
   const ch=store.chat(chat),proofSaved=ch.posProof||null;
   const o={id:ro.id,chat,whatsappAlias:alias||null,name:clean(m?.pushName)||'Cliente',test:false,source:'whatsapp',engine:'runtime',
    createdAt:ro.createdAt||Date.now(),customerAcceptedAt:ro.createdAt||Date.now(),confirmedAt:Date.now(),stage:ro.payment==='cash'?'confirmed':'verify_transfer',

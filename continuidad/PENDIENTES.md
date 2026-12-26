@@ -2,9 +2,9 @@
 
 ## Siguiente acción concreta (inmediata)
 
-**`P0-5` (`GAP 15` — arranque de `sweep()`, `start()` y `repairLegacy()` tras reinicio sin pedidos registrados + atomicidad `db.next`):**
-1. Revisar `server/commercial/tars-runtime-bridge.js:20-21,109,157-165,201,236-240` y `server/commercial/commercial.js:2282`.
-2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo reinicio con borrador abierto (y 0 pedidos en `orders.json`) y atomicidad de `db.next`.
+**`P0-6` (`GAP 8` — sincronización bidireccional `!poshumano` / `!posretomar` / `changeHuman` / `finishHuman` ↔ `staffTakeover` / `staffRelease`):**
+1. Revisar `server/commercial/commercial.js:1017-1025,1128-1134,1704` y `server/commercial/tars-runtime-bridge.js`.
+2. Añadir pruebas en `server/qa/runtime-v27-p0-test.js` reproduciendo `!poshumano` (debe marcar `ch.mode='human'` de inmediato y frenar `sweep()`) y `!posretomar` / `finishHuman` (debe volver a `ch.mode='bot'` de inmediato).
 3. Verificar fallo, implementar fix, ejecutar pruebas, actualizar `continuidad/`, commit y push a `migration/runtime-v27`.
 
 ## Cola de tareas P0
@@ -13,7 +13,7 @@
 2. ~~`P0-2` (`GAP 3b` / `GAP 19`): Cambio de pago `cash → transfer/mixed`, `!pospago` mixto y rechazo sin handoff.~~ *(terminado en pruebas simuladas)*
 3. ~~`P0-3` (`GAP 7`): Inbox huérfano tras `claim` + `draftQuote`.~~ *(terminado en pruebas simuladas)*
 4. ~~`P0-4` (`GAP 6`, `GAP 20`): Sincronía RT↔POS de domicilio compartido y exclusión de `settleShared`.~~ *(terminado en pruebas simuladas)*
-5. **`P0-5` (`GAP 15`):** Arranque de `sweep()`, `start()`, `repairLegacy()` en inicialización POS / `pump()` sin pedidos registrados; revisar atomicidad de `db.next`.
+5. ~~`P0-5` (`GAP 15`): Arranque de `sweep()`, `start()`, `repairLegacy()` en `pump()` + `db.next` atómico sin colisiones.~~ *(terminado en pruebas simuladas)*
 6. **`P0-6` (`GAP 8`):** Sincronización bidireccional `changeHuman()` / `finishHuman()` (`!poshumano`, `!posretomar`, `close`) ↔ `runtime.staffTakeover` / `runtime.staffRelease`.
 7. **`P0-7` (`GAP 17`, iOS):** UI de `verify_transfer`/`proof` y `quote` en `ios/Sources/TARSApp.swift` (`OrderDetail`) + decisión/ajuste de visibilidad de `verify_transfer` en Inbox.
 8. **`P0-8` (`GAP 23`):** Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()`.

@@ -270,3 +270,47 @@ test('P0-4 (GAP 20): settleShared no muta pedidos runtime por transferencia; run
  const notices=f.allTo(customer).filter(x=>/salió a reparto sin el pedido #0002/i.test(x));
  assert.equal(notices.length,1,'Debe haber un solo aviso al cliente por el cobro de domicilio separado');
 });
+
+// ── P0-5 (GAP 15): arranque de sweep()/repairLegacy() tras reinicio y atomicidad db.next ──────────────────────────
+test('P0-5 (GAP 15): tras reinicio con borrador abierto (>5 min) y 0 pedidos registrados, tick/pump envía recordatorio',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal':[['save_info',{items:[{i:0,q:1}],quotes:{items:'un arroz personal'}}]]
+ });
+ await f.say(pos,'quiero un arroz personal');
+ assert.equal(Object.keys(f.read().orders||{}).length,0);
+ // Envejecer el borrador > 6 minutos y simular reinicio completo del POS (nueva instancia createPOS)
+ const rtPath=path.join(f.root,'runtime-state.json');
+ const st=JSON.parse(fs.readFileSync(rtPath,'utf8'));
+ st.chats[customer].lastAt=Date.now()-6*60*1000;
+ fs.writeFileSync(rtPath,JSON.stringify(st),{mode:0o600});
+ const before=f.allTo(customer).length;
+ const pos2=f.make({intelligence:scripted({}).intelligence});
+ await pos2.tick(f.socket);
+ const after=JSON.parse(fs.readFileSync(rtPath,'utf8'));
+ assert.equal(after.chats[customer].draft.reminded,true,'El recordatorio debía enviarse tras reiniciar aunque no haya pedidos en orders.json');
+ assert.equal(f.allTo(customer).length,before+1);
+});
+
+test('P0-5 (GAP 15): newOrderId evita colisiones si orders.json quedó atrás respecto a runtime-state.json y persiste db.next',async t=>{
+ const {f,pos}=await start(t,{
+  'quiero un arroz personal para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:0,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz personal'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]]
+ });
+ await f.say(pos,'quiero un arroz personal para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos,'sí');
+ // Simular que orders.json perdió el último pedido y db.next volvió atrás (corte antes de save)
+ const db=f.read();
+ delete db.orders['0001'];
+ db.next=1;
+ f.write(db);
+ const pos2=f.make({intelligence:scripted({
+  'quiero un arroz mediano para recoger, efectivo, Mateo 3107996853':[['save_info',{items:[{i:1,q:1}],delivery:'pickup',payment:'cash',name:'Mateo',phone:'3107996853',quotes:{items:'un arroz mediano'}}]],
+  'sí':[['answer_proposal',{decision:'accept'}]]
+ }).intelligence});
+ await pos2.appAction(f.socket,{action:'enabled',value:true},false,'qa');
+ await f.say(pos2,'quiero un arroz mediano para recoger, efectivo, Mateo 3107996853');
+ await f.say(pos2,'sí');
+ const dbAfter=f.read();
+ assert.ok(dbAfter.orders['0002'],'Debía asignar #0002 sin colisionar con #0001 presente en runtime-state.json');
+ assert.equal(dbAfter.next,3,'db.next debía quedar persistido en 3');
+});

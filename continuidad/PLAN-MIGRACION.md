@@ -28,7 +28,7 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`, `server/commercial/rt-domain-pos.js`.
   - Alcance: Unificar dueño del cobro compartido; sincronizar RT→POS en `pump()` (incluyendo `joinedWith`, `deliveryFee`, `extraCash`, `payment`, `transferAmount`) y excluir `o.engine==='runtime'` de `settleShared()`.
 
-- [ ] **P0-5 — Arranque de `sweep()`, `start()` y `repairLegacy()` tras reinicio (`GAP 15`, ítems #31 y #39)**
+- [x] **P0-5 — Arranque de `sweep()`, `start()` y `repairLegacy()` tras reinicio (`GAP 15`, ítems #31 y #39)** *(terminado en pruebas simuladas; pendiente validación real)*
   - Archivos previstos: `server/commercial/tars-runtime-bridge.js`, `server/commercial/commercial.js`.
   - Alcance: Garantizar que `ensureRuntime()` + `start()` + `repairLegacy()` se ejecuten al inicializar POS y en `pump()` independientemente de si hay pedidos registrados en `orders.json`. Revisar atomicidad de `db.next` en `newOrderId()`.
 

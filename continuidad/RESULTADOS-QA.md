@@ -65,6 +65,17 @@
   - `tests`: `57`, `pass`: `57`, `fail`: `0`, `duration_ms`: `8344.638164`.
   - Nota: primera ejecución post-fix dio 56/57 por regex de test demasiado amplia (`sale por separado` aparecía también en resumen y confirmación de comprobante); se ajustó la regex únicamente al aviso de despacho separado (`salió a reparto sin el pedido #0002`). Pruebas con modelo simulado.
 
+---
+
+## 2026-12-26 00:01 UTC — P0-5 (`GAP 15`: `sweep()`, `repairLegacy()`, `start()` y `db.next`)
+
+- **Antes del fix** (`node --test qa/runtime-v27-p0-test.js`):
+  - `tests`: `11`, `pass`: `9`, `fail`: `2` (`draft.reminded === undefined` tras reinicio sin pedidos; `Persistencia no confirmada` / `Consecutivo inválido` al recuperar pedido con `orders.json` atrasado).
+- **Después del fix** (`node --test qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js`):
+  - `tests`: `42`, `pass`: `42`, `fail`: `0`, `duration_ms`: `6804.278201`.
+  - Nota: pruebas con modelo simulado (`scripted`).
+
+
 
 
 
