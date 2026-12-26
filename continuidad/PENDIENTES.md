@@ -14,7 +14,7 @@ No avanzar a **P1** hasta que el usuario revise y apruebe los resultados de P0 (
 5. ~~`P0-5` (`GAP 15`): Arranque de `sweep()`, `start()`, `repairLegacy()` en `pump()` + `db.next` atómico sin colisiones.~~ *(terminado en pruebas simuladas)*
 6. ~~`P0-6` (`GAP 8`): Sincronización bidireccional `changeHuman()` / `finishHuman()` ↔ `staffTakeover` / `staffRelease`.~~ *(terminado en pruebas simuladas)*
 7. ~~`P0-7` (`GAP 17`, iOS): UI de `verify_transfer`/`proof` y `quote` en `OrderDetail` + `DEC-007`.~~ *(código listo; pendiente de validación real Xcode/iOS)*
-8. ~~`P0-8` (`GAP 23`): Cumplimiento de `redactPersonalData` en `intelligence.runtimeDecide()` (`DEC-008`).~~ *(terminado en pruebas simuladas; pendiente validar seguimiento de tokens con Cloudflare AI real)*
+8. ~~`P0-8` / `P0-8-R1` (`GAP 23`): Capa reversible de privacidad (`pii-redactor.js`) sin pérdida de inteligencia conversacional (`DEC-009`).~~ *(terminado en pruebas simuladas `18/18` + `67/67` + `15/15`; `redactPersonalData: false` por defecto; pendiente validar con Cloudflare AI real)*
 9. **`P0-9` (Real QA):** Validación real con Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys, impresora USB física, compilación Xcode e iOS/Android físicos (`pendiente de validación real`).
 
 ## Cola de fases posteriores (bloqueadas hasta revisión de P0)

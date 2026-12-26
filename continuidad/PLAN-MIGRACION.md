@@ -41,9 +41,9 @@ Cada tarea sigue el ciclo: identificar archivos → crear prueba que reproduzca 
   - Alcance: Permitir aprobar/rechazar comprobantes (`verify_transfer`/`proof`) y cotizar `quote` desde `OrderDetail` en iOS; evaluar y documentar/ajustar visibilidad de `verify_transfer` en Inbox para ambas apps sin romper flujos existentes.
   - Nota: en este entorno Linux no hay Xcode/`swiftc` para compilar iOS ni dispositivo físico; la validación de compilación y UI real quedará marcada como `pendiente de validación real`.
 
-- [x] **P0-8 — Cumplimiento de `redactPersonalData` en Runtime v27 (`GAP 23`, ítem #42)** *(terminado en pruebas simuladas; pendiente validación real con Cloudflare AI)*
-  - Archivos modificados: `server/commercial/intelligence.js`, `server/ACTUALIZACION-TARS-RUNTIME.md`, `server/qa/runtime-v27-p0-test.js`.
-  - Alcance: Cuando `config().redactPersonalData === true`, `createRuntimeRedactor()` redacta `message.text`, `history`, `state.draft` (elimina `name`/`phone`/`address` y redacta `observations`), `state.pending.question`, `results` y el reintento por JSON inválido en `runtimeDecide()`, y restaura localmente los marcadores en `plan.args` para preservar `grounded`/`save_info` (`DEC-008`).
+- [x] **P0-8 / P0-8-R1 — Cumplimiento de `redactPersonalData` sin pérdida de inteligencia conversacional (`GAP 23`, ítem #42)** *(terminado en pruebas simuladas; `redactPersonalData: false` por defecto; pendiente validación real con Cloudflare AI)*
+  - Archivos modificados: `server/commercial/pii-redactor.js`, `server/commercial/intelligence.js`, `server/ACTUALIZACION-TARS-RUNTIME.md`, `server/qa/runtime-v27-p0-test.js`, `server/qa/p0-8-r1-privacy-test.js`.
+  - Alcance: Capa de privacidad reversible desacoplada con escaneo acotado por fronteras de cláusula (`scanNameEnd`/`scanAddressEnd`), preservación de productos, precios, pagos y contexto comercial, protección de campos distintos de `message.text`, reintentos redactados y limpieza de marcadores desconocidos en `reply.args.text` (`DEC-009`).
 
 - [ ] **P0-9 — Batería de validación real (externa, bloqueada en este VM)**
   - Cloudflare Workers AI real (`@cf/google/gemma-4-26b-a4b-it`), WhatsApp Baileys real, impresora USB física, compilación Xcode e iOS/Android físicos.

@@ -113,6 +113,30 @@
   - **Nota sobre primera ejecución intermedia:** dio `66 / 67` porque el test de flujo completo omitía el producto/cita `quotes.items` y usaba `chat` en vez de `chatId` en `rt.handle()`. Al depurarlo también se detectó y corrigió un falso positivo en la regex de IDs (`"pedido agrega"`), exigiendo al menos un dígito en el identificador.
 - **Alcance real:** Pruebas con `fetcher` y modelos simulados (`scripted`). Queda **`pendiente de validación real`** verificar con Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`) que el modelo respete los marcadores `[nombre_N]`/`[telefono_N]`/`[direccion_N]`, además de Baileys, USB, Xcode y dispositivos Android/iOS reales.
 
+---
+
+## 2026-12-26 02:02 UTC — P0-8-R1 (Corrección arquitectónica: `server/commercial/pii-redactor.js`)
+
+- **Reproducción independiente de los 3 casos reportados (sobre `3b7dd1b`):**
+  - Caso 1: `"Hola soy Laura Gomez y quiero dos arroces"` → `"Hola soy Laura Gomez y quiero dos arroces"` (fuga de nombre).
+  - Caso 2: `"Me llamo Laura Gomez y quiero dos arroces"` → `"Me llamo [nombre_1]"` (pérdida de productos).
+  - Caso 3: `"Entregar en Calle 10 #20-30 y pago en efectivo"` → `"Entregar en [direccion_1]"` (pérdida del método de pago).
+- **Antes del fix** (`node --test qa/p0-8-r1-privacy-test.js`):
+  - `tests`: `18`, `pass`: `4`, `fail`: `14`, `duration_ms`: `255.825125`.
+- **Después del fix (batería principal):**
+  ```bash
+  node --test qa/p0-8-r1-privacy-test.js qa/runtime-v27-p0-test.js qa/tars-runtime-bridge-test.js qa/tars-sin-flujo-anterior-test.js qa/mixed-payment-test.js qa/tars-brain-test.js
+  ```
+  - `tests`: `85`, `pass`: `85`, `fail`: `0`, `skipped`: `0`, `duration_ms`: `11526.595904`.
+  - Desglose: `p0-8-r1-privacy-test.js` (`18/18`), `runtime-v27-p0-test.js` (`16/16`), `tars-runtime-bridge-test.js` (`26/26`), `tars-sin-flujo-anterior-test.js` (`5/5`), `mixed-payment-test.js` (`3/3`), `tars-brain-test.js` (`17/17`).
+- **Después del fix (pruebas comerciales adicionales):**
+  ```bash
+  node --test qa/hardening-test.js qa/session-guard-test.js qa/reconnect-policy-test.js qa/chat-regression-test.js
+  ```
+  - `tests`: `15`, `pass`: `15`, `fail`: `0`, `skipped`: `0`, `duration_ms`: `2152.229068`.
+- **Nota sobre primera ejecución intermedia de R1:** dio `17/18` porque `"Pedro"` en `"Me llamo Pedro Ruiz"` coincidía con `"Arroz Don Pedro"` del catálogo; se habilitó `allowCatalog=true` únicamente tras disparadores explícitos de nombre personal (`me llamo`, `soy`, `nombre:`, etc.), manteniendo protección del catálogo en posiciones ambiguas (`para ...`).
+- **Alcance real:** Pruebas locales simuladas (`scripted`). Validación definitiva con Cloudflare Workers AI y WhatsApp Baileys real permanece **`pendiente de validación real`**.
+
 
 
 
