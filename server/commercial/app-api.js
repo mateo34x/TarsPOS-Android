@@ -86,6 +86,7 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         if (route === '/api/delivery-settings' && commercial.deliverySettings) return send(200,commercial.deliverySettings());
         if (route === '/api/whatsapp-menu') return send(200,commercial.menuSettings());
         if (route === '/api/payment-proof') return send(200,commercial.readProof(url.searchParams.get('id'),test));
+        if (route === '/api/catalog-photo' && commercial.readCatalogPhoto) return send(200,commercial.readCatalogPhoto(url.searchParams.get('index'),url.searchParams.get('id')));
         if (route === '/api/emergency-alert') return send(200,{...commercial.emergencyStatus(),online:!test && !!getSocket()});
         if (route === '/api/session-health') return send(200,test ? {state:'test'} : {...sessionHealth(),printerMode:commercial.printerMode?.()});
         if (route !== '/api/dashboard') return send(404,{error:'Ruta no disponible'});

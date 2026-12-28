@@ -333,6 +333,49 @@ function readProof(id,test){
  const stat=fs.statSync(file,{throwIfNoEntry:false});if(!stat?.isFile()||stat.size>MAX_PROOF)throw Error('Comprobante no disponible');
  return {mime:o.proof.mime,data:fs.readFileSync(file).toString('base64')};
 }
+// Catalogue photos reuse the proof storage and Base64 transport; never enter PRODUCTS or the agent.
+function catalogPhotoIds(){
+ const photos=db.catalogPhotos;
+ if(!DYNAMIC||!photos||typeof photos!=='object'||Array.isArray(photos))return {};
+ return Object.fromEntries(db.catalog.slots.flatMap((slot,index)=>{
+  const id=photos[index];
+  return slot.active&&typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)?[[index,id]]:[];
+ }));
+}
+function readCatalogPhoto(index,id){
+ assertWritable();
+ if(!DYNAMIC||typeof index!=='string'||!/^\d{1,3}$/.test(index)||typeof id!=='string'||!/^([a-f0-9]{64})$/.test(id)||catalogPhotoIds()[Number(index)]!==id)throw Error('Foto de producto no disponible');
+ const filename=path.join(dir,'catalog-photos',id+'.image');
+ const stat=fs.statSync(filename,{throwIfNoEntry:false});
+ if(!stat?.isFile()||stat.size>1024*1024)throw Error('Foto de producto no disponible');
+ const bytes=fs.readFileSync(filename);
+ if(createHash('sha256').update(bytes).digest('hex')!==id)throw Error('Foto de producto no disponible');
+ const data=bytes.toString('base64');
+ const {mime}=require('./whatsapp-menu').decodeImage(data);
+ return {mime,data};
+}
+function nextCatalogPhotos(a,next){
+ const before=db.catalogPhotos&&typeof db.catalogPhotos==='object'&&!Array.isArray(db.catalogPhotos)?db.catalogPhotos:{};
+ if(a.operation==='delete'){
+  if(Object.hasOwn(a,'photo'))throw Error('No se admite foto al retirar un producto');
+  return before;
+ }
+ let id=a.operation==='edit'?before[a.index]:null;
+ if(Object.hasOwn(a,'photo')){
+  if(a.photo===null)id=null;
+  else{
+   const {bytes}=require('./whatsapp-menu').decodeImage(a.photo);
+   if(bytes.length>1024*1024)throw Error('Foto mayor a 1 MiB');
+   id=createHash('sha256').update(bytes).digest('hex');
+   const folder=path.join(dir,'catalog-photos');fs.mkdirSync(folder,{recursive:true,mode:0o700});
+   // Store the immutable file before committing its reference alongside the new catalogue revision.
+   require('./recovery-store').atomic(path.join(folder,id+'.image'),bytes);
+  }
+ }
+ const photos={...before};
+ if(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id))photos[next.slots.length-1]=id;
+ return photos;
+}
 const draftTimers=()=>db.draftTimers??={};
 // ── Domicilio compartido ──────────────────────────────────────────────────────────────────────────────────────────
 // Un pedido a domicilio pendiente en una dirección es la "ancla" y paga el domicilio; los siguientes a la misma dirección
@@ -2164,7 +2207,7 @@ function appPage(options){
  const key=JSON.stringify([readModel.dayKey(Date.now()),options]);
  if(dashboardCache.has(key))return dashboardCache.get(key);
  const page=readModel.build(db,options,{project:projectOrder,total,deliveryMode,allowed,role,products:PRODUCTS.map(p=>({...p})),address:profile().address,service});
- if(DYNAMIC)Object.assign(page,{catalogRevision:db.catalog.revision,businessName:profile().name,printerMode:printerMode()});
+ if(DYNAMIC)Object.assign(page,{catalogRevision:db.catalog.revision,businessName:profile().name,printerMode:printerMode(),catalogPhotoSupport:true,catalogPhotos:catalogPhotoIds()});
  if(dashboardCache.size>=32)dashboardCache.delete(dashboardCache.keys().next().value);
  dashboardCache.set(key,page);
  return page;
@@ -2182,7 +2225,9 @@ async function appAction(s,a,test,actor){
   if(!DYNAMIC)fail('Catálogo editable no disponible en este servidor');
   const next=catalog.change(db.catalog,a);
   if(!next.slots.some(p=>p.active)&&Object.values(db.whatsappDrafts||{}).some(o=>!['confirmed','cancelled'].includes(o.stage)))fail('Resuelve las solicitudes abiertas antes de retirar el último producto');
-  db.catalog=next;if(!next.slots.some(p=>p.active))db.enabled=false;
+  assertWritable();
+  const photos=nextCatalogPhotos(a,next);
+  db.catalog=next;db.catalogPhotos=photos;if(!next.slots.some(p=>p.active))db.enabled=false;
   save();PRODUCTS.splice(0,PRODUCTS.length,...next.slots);
   return 'Catálogo actualizado. Los pedidos anteriores conservan sus precios.';
  }
@@ -2275,7 +2320,7 @@ return {
   await print(Buffer.concat([Buffer.from([27,64]),Buffer.from('TARS POS\nPRUEBA USB - SIN VENTA\n'+new Date().toISOString()+'\n\n'),Buffer.from([29,86,0])]),{kind:'test'});
   return 'Datos de prueba enviados por USB. Comprueba el papel.';
  }:undefined,
- parseItems:parseCatalogItems,printerMode,readProof,menuSettings:()=>({...whatsappMenu.view(),catalogText:menu()}), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
+ parseItems:parseCatalogItems,printerMode,readProof,readCatalogPhoto,menuSettings:()=>({...whatsappMenu.view(),catalogText:menu()}), updateMenu:(a,authorize)=>serial(()=>{authorize?.();return whatsappMenu.update(a);}),
  emergencyStatus, updateEmergency:(a,authorize)=>serial(()=>{authorize?.();return updateEmergency(a);}),
  inboxContact,inboxList, inboxAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return inboxAction(s,a,test,actor);}),
  appSnapshot,appPage,appAction:(s,a,test,actor,authorize)=>serial(()=>{authorize?.();return appAction(s,a,test,actor);}),

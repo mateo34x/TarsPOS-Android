@@ -17,7 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static com.tars.pos.TarsDesign.*;
 
-/** Native catalogue: authoritative server slots, with optional private device-only photos. */
+/** Native catalogue: authoritative server slots, with optional photos stored by the authenticated POS server. */
 final class ProductCatalogView {
     static final int PICK=6104;
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
@@ -27,14 +27,17 @@ final class ProductCatalogView {
     private static final String UP="M7 17H5C0 17 0 10 5 9C7 1 17 1 19 9C24 10 24 17 19 17H17 M12 21V10L8 14M12 10L16 14";
     final MainActivity a;
     final FrameLayout host;
-    final SharedPreferences prefs;
+    private static final ExecutorService DOWNLOADS=Executors.newFixedThreadPool(3);
+    private final android.util.LruCache<String,Bitmap> photoCache=new android.util.LruCache<String,Bitmap>(16*1024*1024){
+        @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
+    };
+    private static final int MAX_PHOTO=1024*1024;
     final View fab;
     Editor editor;
     boolean visible;
     int d(int n){return a.dp(n);}
     ProductCatalogView(MainActivity activity){
         a=activity;
-        prefs=a.getSharedPreferences("catalog-photo-map-v1",Context.MODE_PRIVATE);
         host=new FrameLayout(a);
         host.addView(a.scroll,new FrameLayout.LayoutParams(-1,-1));
         fab=glyph("M3 12H21M12 3V21",ON_ACCENT,28,2.3f);
@@ -46,14 +49,34 @@ final class ProductCatalogView {
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(d(56),d(56),Gravity.BOTTOM|Gravity.RIGHT);
         lp.setMargins(0,0,d(16),d(16));host.addView(fab,lp);
     }
-    // Identity includes the immutable slot and its contents; no key or host is stored in plain text.
-    String photoKey(MainActivity.ApiSession session,int slot,String name,long price){
-        return CatalogIdentity.photoKey(session.host,session.pin,session.key,slot,name,price);
+    boolean photoSupport(){return a.data!=null&&a.data.optBoolean("catalogPhotoSupport");}
+    String photoFor(int slot){
+        JSONObject photos=a.data==null?null:a.data.optJSONObject("catalogPhotos");
+        String id=photos==null?"":photos.optString(String.valueOf(slot),"");
+        return id.matches("[a-f0-9]{64}")?id:"";
     }
-    String photoFor(int slot,JSONObject item){
-        if(item==null)return "";
-        String file=prefs.getString(photoKey(a.apiSession(),slot,item.optString("name"),item.optLong("price")),"");
-        return file.matches("product-[0-9a-f-]{36}\\.jpg")&&a.getFileStreamPath(file).exists()?file:"";
+    // The ID is versioned by the server. Cache only decoded thumbnails in memory.
+    void loadRemote(ImageView v,MainActivity.ApiSession session,int index,String id,int size){
+        String key=CatalogIdentity.photoKey(session.host,session.pin,session.key,index,id,size);
+        v.setTag(key);
+        Bitmap cached=photoCache.get(key);
+        if(cached!=null){v.setImageBitmap(cached);return;}
+        DOWNLOADS.execute(()->{
+            try{
+                JSONObject result=a.request("catalog-photo",null,session,"&index="+index+"&id="+id,null);
+                byte[] bytes=android.util.Base64.decode(result.getString("data"),android.util.Base64.DEFAULT);
+                String mime=result.getString("mime");
+                if(bytes.length>MAX_PHOTO||!("image/jpeg".equals(mime)||"image/png".equals(mime)))return;
+                BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
+                if(o.outWidth<=0||o.outHeight<=0||o.outWidth>4096||o.outHeight>4096)return;
+                o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>size*2)o.inSampleSize*=2;
+                o.inJustDecodeBounds=false;Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
+                if(bitmap==null)return;
+                photoCache.put(key,bitmap);
+                v.post(()->{if(a.current(session)&&key.equals(v.getTag()))v.setImageBitmap(bitmap);});
+            }catch(Exception ignored){/* Placeholder remains; next refresh can retry. */}
+        });
     }
     void toast(String message){Toast.makeText(a,message,Toast.LENGTH_SHORT).show();}
     void update(int y){
@@ -91,7 +114,7 @@ final class ProductCatalogView {
         int cols=width<340 || scale>1.22f ? 1:2;
         int space=(width-32-(cols-1)*10)/cols;
         a.body.setPadding(d(16),0,d(16),d(92));
-        a.body.addView(a.text("Catálogo compartido · Caja y WhatsApp. Fotos solo en este dispositivo.",13,MUTED,false));
+        a.body.addView(a.text(photoSupport()?"Catálogo compartido · Caja y WhatsApp. Fotos sincronizadas por el servidor.":"Catálogo compartido · Actualiza el servidor para sincronizar fotos.",13,MUTED,false));
         LinearLayout row=null;
         int n=0;
         for(int i=0;i<ps.length();i++){
@@ -119,9 +142,9 @@ final class ProductCatalogView {
         FrameLayout media=new FrameLayout(a);
         media.setBackground(a.bg(ACCENT_SURFACE,15));media.setClipToOutline(true);
         media.addView(glyph(FOOD,ACCENT,76,1));
-        String file=photoFor(index,p);
+        String file=photoFor(index);
         if(!file.isEmpty()){
-            ImageView image=image();media.addView(image);load(image,file,400);
+            ImageView image=image();media.addView(image);loadRemote(image,a.apiSession(),index,file,400);
         }
         panel.addView(media,-1,d(Math.min(215,width-18)));
         String title=p.optString("name");
@@ -157,7 +180,7 @@ final class ProductCatalogView {
     void load(ImageView v,String file,int size){
         v.setTag(file);
         IO.execute(()->{
-            String path=new File(a.getFilesDir(),file).getPath();
+            String path=new File(a.getCacheDir(),file).getPath();
             BitmapFactory.Options o=new BitmapFactory.Options();
             o.inJustDecodeBounds=true;BitmapFactory.decodeFile(path,o);
             o.inJustDecodeBounds=false;o.inSampleSize=Math.max(1,o.outWidth/size);
@@ -165,7 +188,7 @@ final class ProductCatalogView {
             v.post(()->{if(file.equals(v.getTag()))v.setImageBitmap(b);});
         });
     }
-    void discard(String file){if(!file.isEmpty())a.deleteFile(file);}
+    void discard(String file){if(!file.isEmpty())new File(a.getCacheDir(),file).delete();}
     void open(int index,JSONObject item){
         if(editor==null && a.dashboardAuthenticated && a.data!=null && a.data.has("catalogRevision")){
             editor=new Editor(index,item);editor.show();
@@ -177,7 +200,7 @@ final class ProductCatalogView {
         final JSONObject product;
         final MainActivity.ApiSession session;
         final long revision;
-        final int nextSlot;
+        final boolean supportsPhoto;
         final BottomSheetDialog dialog=new BottomSheetDialog(a);
         final LinearLayout form=a.vertical();
         final FrameLayout media=new FrameLayout(a);
@@ -185,10 +208,10 @@ final class ProductCatalogView {
         final TextView save=a.text("Guardar cambios",16,ON_ACCENT,true);
         EditText name,price;
         String original,current;
-        boolean loading,saved,submitting;
+        boolean loading,saved,submitting,removed;
         Editor(int i,JSONObject p){
             index=i;product=p;session=a.apiSession();revision=a.data.optLong("catalogRevision");
-            nextSlot=a.arr("products").length();original=current=photoFor(i,p);
+            supportsPhoto=photoSupport();original=photoFor(i);current="";
         }
         TextView center(String s,int size,int color){
             TextView t=a.text(s,size,color,true);t.setGravity(Gravity.CENTER);return t;
@@ -211,11 +234,11 @@ final class ProductCatalogView {
             TextView heading=center(index<0?"Añadir producto":"Editar producto",20,INK);
             heading.setPadding(0,0,0,d(16));form.addView(heading);
             media.setClipToOutline(true);media.setBackground(a.bg(0xff2a2639,19));
-            media.setOnClickListener(v->{if(!loading&&!submitting)a.pickCatalogPhoto();});
+            media.setOnClickListener(v->{if(!supportsPhoto){toast("Actualiza el servidor para sincronizar fotos");return;}if(!loading&&!submitting)a.pickCatalogPhoto();});
             media.setOnDragListener((v,event)->{
                 if(event.getAction()==DragEvent.ACTION_DRAG_STARTED)
-                    return !loading && !submitting && event.getClipDescription()!=null && event.getClipDescription().hasMimeType("image/*");
-                if(event.getAction()==DragEvent.ACTION_DROP && !loading && !submitting){
+                    return supportsPhoto && !loading && !submitting && event.getClipDescription()!=null && event.getClipDescription().hasMimeType("image/*");
+                if(event.getAction()==DragEvent.ACTION_DROP && supportsPhoto && !loading && !submitting){
                     Uri u=event.getClipData().getItemAt(0).getUri();
                     if(u==null || !"content".equals(u.getScheme()))return false;
                     read(u,Build.VERSION.SDK_INT>=24?a.requestDragAndDropPermissions(event):null);
@@ -255,7 +278,7 @@ final class ProductCatalogView {
             viewport.addView(form);panel.addView(viewport);
             dialog.setContentView(panel);
             dialog.setOnDismissListener(v->{
-                if(!saved && !submitting && !original.equals(current))discard(current);
+                if(!submitting)discard(current);
                 editor=null;
             });
             dialog.getBehavior().setSkipCollapsed(true);
@@ -266,21 +289,24 @@ final class ProductCatalogView {
         }
         void preview(){
             media.removeAllViews();
-            if(current.isEmpty()){
+            if(current.isEmpty()&&(original.isEmpty()||removed)){
                 GradientDrawable drop=a.bg(0xff2a2639,19);drop.setStroke(d(1),0xff9884c8,d(4),d(4));media.setBackground(drop);
                 LinearLayout empty=a.vertical();empty.setGravity(Gravity.CENTER);
                 empty.addView(glyph(UP,ACCENT,42,1.4f),-1,d(48));
                 empty.addView(center("Añadir foto del producto",15,ACCENT));
-                empty.addView(center("Toca para elegir o arrastra una foto aquí",12,MUTED));
+                empty.addView(center(supportsPhoto?"Toca para elegir o arrastra una foto aquí":"Actualiza el servidor para activar las fotos",12,MUTED));
                 media.addView(empty);media.setContentDescription("Añadir foto");
             }else{
-                ImageView image=image();media.addView(image);load(image,current,960);
+                ImageView image=image();media.addView(image);if(!current.isEmpty())load(image,current,960);else loadRemote(image,session,index,original,960);
                 LinearLayout change=new LinearLayout(a);change.setBackground(a.bg(0xee191720,18));
                 change.setPadding(d(12),d(4),d(12),d(4));change.setGravity(Gravity.CENTER_VERTICAL);
                 change.addView(glyph(EDIT,ACCENT,16,2),d(20),d(20));
                 change.addView(center(" Cambiar foto",13,INK));
                 FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.RIGHT);
                 lp.setMargins(0,0,d(10),d(10));media.addView(change,lp);media.setContentDescription("Cambiar foto");
+                TextView remove=center("Quitar foto",13,INK);remove.setBackground(a.bg(0xee191720,12));remove.setPadding(d(10),d(6),d(10),d(6));
+                FrameLayout.LayoutParams left=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);left.setMargins(d(8),d(8),0,0);media.addView(remove,left);
+                remove.setOnClickListener(v->{if(!loading&&!submitting){discard(current);current="";removed=true;preview();}});
             }
         }
         Bitmap decode(Uri uri)throws IOException{
@@ -298,21 +324,30 @@ final class ProductCatalogView {
             try(InputStream in=a.getContentResolver().openInputStream(uri)){return BitmapFactory.decodeStream(in,null,opts);}
         }
         void read(Uri uri,Object grant){
-            if(loading || saved || submitting || !"content".equals(uri.getScheme()))return;
+            if(!supportsPhoto || loading || saved || submitting || !"content".equals(uri.getScheme()))return;
             loading=true;save.setEnabled(false);save.setText("Cargando foto…");
             IO.execute(()->{
                 String file="product-"+UUID.randomUUID()+".jpg";
-                try(FileOutputStream out=a.openFileOutput(file,Context.MODE_PRIVATE)){
+                try(FileOutputStream out=new FileOutputStream(new File(a.getCacheDir(),file))){
                     Bitmap b=decode(uri);
-                    if(b==null || !b.compress(Bitmap.CompressFormat.JPEG,90,out))throw new IOException();
+                    if(b==null)throw new IOException();
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    try{
+                        for(int quality=85;quality>=25;quality-=15){
+                            bytes.reset();if(!b.compress(Bitmap.CompressFormat.JPEG,quality,bytes))throw new IOException();
+                            if(bytes.size()<=MAX_PHOTO)break;
+                        }
+                        if(bytes.size()==0||bytes.size()>MAX_PHOTO)throw new IOException("Foto demasiado grande");
+                        bytes.writeTo(out);
+                    }finally{b.recycle();}
                 }catch(Exception e){discard(file);}
                 finally{if(Build.VERSION.SDK_INT>=24 && grant!=null)((DragAndDropPermissions)grant).release();}
                 a.runOnUiThread(()->{
                     if(editor!=this || !dialog.isShowing()){discard(file);return;}
                     loading=false;save.setEnabled(true);save.setText("Guardar cambios");
-                    if(!a.getFileStreamPath(file).exists()){toast("No se pudo leer la foto");return;}
-                    if(!current.equals(original))discard(current);
-                    current=file;preview();
+                    if(!new File(a.getCacheDir(),file).exists()){toast("No se pudo leer la foto");return;}
+                    discard(current);
+                    current=file;removed=false;preview();
                 });
             });
         }
@@ -327,25 +362,29 @@ final class ProductCatalogView {
                 toast("El catálogo cambió. Cierra y vuelve a abrir el producto.");return;
             }
             final long amount=value;
+            final JSONObject payload=a.obj("action","catalog","operation",index<0?"add":"edit","index",index,
+                "revision",revision,"name",title,"price",amount);
+            try{
+                if(!current.isEmpty()){
+                    try(InputStream in=new FileInputStream(new File(a.getCacheDir(),current))){
+                        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+                        while((n=in.read(buffer))!=-1){if(out.size()+n>MAX_PHOTO)throw new IOException("Foto demasiado grande");out.write(buffer,0,n);}
+                        payload.put("photo",android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP));
+                    }
+                }else if(removed)payload.put("photo",JSONObject.NULL);
+            }catch(Exception e){toast("No se pudo preparar la foto");return;}
             submitting=true;save.setEnabled(false);media.setEnabled(false);save.setText("Guardando…");
             dialog.setCancelable(false);dialog.getBehavior().setDraggable(false);
-            a.catalogAction(a.obj("action","catalog","operation",index<0?"add":"edit","index",index,
-                "revision",revision,"name",title,"price",amount),session,ok->{
+            a.catalogAction(payload,session,ok->{
                 submitting=false;
                 if(!ok){
                     if(editor==this && dialog.isShowing()){
                         save.setEnabled(true);media.setEnabled(true);save.setText("Guardar cambios");
                         dialog.setCancelable(true);dialog.getBehavior().setDraggable(true);
-                    }else if(!original.equals(current))discard(current);
+                    }else discard(current);
                     return;
                 }
-                saved=true;
-                // Server allocates the next append-only slot under the exact revision.
-                // Retain the old photo mapping for the historical slot; do not mutate order history.
-                if(!current.isEmpty()&&!prefs.edit().putString(photoKey(session,nextSlot,title,amount),current).commit()){
-                    toast("Producto guardado; no se pudo guardar la foto local");
-                    if(!current.equals(original))discard(current);
-                }
+                saved=true;discard(current);current="";
                 if(editor==this && dialog.isShowing())success();
             });
         }
