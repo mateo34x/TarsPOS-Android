@@ -66,3 +66,20 @@ rechazo de imágenes inválidas/grandes, aislamiento y revocación.
 No se modificaron las pruebas de Runtime ni los comprobantes. La prueba estática
 de fotografía del prototipo anterior se actualizó expresamente al contrato remoto.
 El APK requiere compilación y QA Android antes de instalarlo en un dispositivo.
+
+### Confirmación de compilación y QA (28/12/2026)
+
+- Commit compilado: `bbefdd2a1d8d5b622afeb9dc518e8f744175e5d4`.
+- Workflow existente Build Android APK #497: https://github.com/mateo34x/TarsPOS-Android/actions/runs/52404124963
+- Job APK: éxito, 21/21 pasos. Servidor, instalador, impresora, Gradle,
+  verificación de metadatos/firma y subida de artefactos pasaron.
+- Suite general local: `npm test --prefix server` (usando ws 8.23.2 ya instalado,
+  versión exacta de package-lock): seis comprobaciones iniciales y 205/205 tests.
+- Android: 22/22 unit tests; lint 0 errores, 83 advertencias (no se ocultan).
+- APK debug verificado: 7 437 466 bytes, SHA-256
+  `71d703e15b75c977db51bb581a220a64b5decfa62a0c84a7597b6200ccbfdccd`.
+- Artefactos: APK ID 18094753167; informes ID 18094943029; ambos hashes
+  de los ZIP coinciden con GitHub. La firma se verificó en CI.
+- Estado: compilación y QA automatizada aprobadas. Pendiente prueba en Android
+  físico por Wi-Fi y acceso remoto, con servidor de pruebas de esta misma rama.
+  No se desplegó, fusionó, reinició ni actualizó el servidor del usuario.
