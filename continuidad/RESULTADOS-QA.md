@@ -167,3 +167,23 @@
   174/176: 2 fallos por `Cannot find module 'ws'` (commercial-test.js:202 y websocket-test.js). No instaladas dependencias externas ni modificados lockfiles o pruebas existentes.
 - **Sintaxis:** `node --check server/commercial/pii-redactor.js`, `node --check server/qa/p0-8-r2-privacy-test.js`, `bash -n` individual de install.sh, upgrade.sh y build-package.sh; `git diff --check`: OK.
 - **Total después del fix:** 347/349, 2 pendientes por dependencia ausente. No se ejecutó una llamada a Cloudflare AI, WhatsApp real, despliegue ni prueba en el dispositivo. P0-9 pendiente; P1 bloqueada.
+
+---
+
+## 2026-12-28 00:43 (Colombia, UTC-5) — Cliente recurrente: conservar los datos del pedido nuevo
+
+- **Base:** `c9c7ca99348c2f38695cf42205f8177ac3a38586`, rama `migration/runtime-v27`, árbol Git `c4af55ca813f814f72e704ea6931339bf5b50836` (copia local íntegra verificada contra GitHub).
+- **Parche:** `TARS-Runtime-migration-recurrente-datos.patch`. `git apply --check`: OK; `git apply`: OK (solo `server/commercial/rt-domain-pos.js`, 34 inserciones, 9 eliminaciones).
+- **Cambio:** `start_new_order` guarda los datos explícitos del nuevo pedido con las validaciones de `save_info`; la propuesta `reuse_data` conserva los campos ya proporcionados y ofrece datos anteriores para completar los faltantes. `answer_proposal` admite cambiar un campo de la propuesta sin perder los demás.
+- **Sintaxis:** `node --check server/commercial/rt-domain-pos.js`: OK (Node.js v24.24.0).
+
+### Batería solicitada (desde la raíz)
+
+```bash
+node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anterior-test.js server/qa/runtime-v27-p0-test.js
+```
+
+- **Resultado:** 47/47 aprobadas, 0 fallidas, 0 omitidas, 0 canceladas; duration_ms: 295.70843.
+- Desglose: puente Runtime 26/26; guardia flujo anterior 5/5; regresiones P0 16/16.
+- **Verificación adicional directa del dominio (datos sintéticos, sin añadir ni modificar archivos de pruebas):** 3/3: pedido completo conserva nombre, teléfono, entrega, dirección, pago, monto mixto y observaciones sin propuesta de reutilización; pedido parcial solo ofrece teléfono y entrega y conserva nombre/pago al aceptar; cambio de nombre reutiliza los demás campos.
+- No se modificaron pruebas existentes. Las verificaciones son locales/simuladas, no una validación con Cloudflare Workers AI, WhatsApp real o dispositivos. No se activa la privacidad, no se modifica `feature/tars-brain`, no se fusiona ni despliega ni se inicia P1.

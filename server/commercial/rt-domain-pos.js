@@ -225,6 +225,16 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  };
  const quoted=(q,text)=>typeof q==='string'&&norm(q).length>=2&&(' '+norm(text)+' ').includes(' '+norm(q)+' ');
 
+ // Aplica al borrador los datos del pedido anterior SOLO en lo que el cliente aún no dio; fields limita qué datos se ofrecieron; skip es el que quiere cambiar.
+ function applyBase(ctx,nd,base,fields,skip){
+  const want=f=>(!fields||fields.includes(f))&&f!==skip;
+  if(want('name')&&!nd.name&&base.name)nd.name=base.name;
+  if(want('phone')&&!nd.phone&&base.phone)nd.phone=base.phone;
+  if(want('delivery')&&!nd.delivery&&base.delivery)nd.delivery=base.delivery;
+  if(nd.delivery==='delivery'&&!nd.address&&base.address&&(want('address')||want('delivery'))&&skip!=='address')nd.address=base.address;
+  if(want('payment')&&!nd.payment&&base.payment)nd.payment=base.payment;
+  if(nd.delivery==='delivery'&&nd.address&&nd.address===base.address&&!nd.quote&&base.deliveryFee!==undefined)nd.quote=priceDelivery(ctx,nd,base.chargeFee??base.deliveryFee);
+ }
  const tools={
   save_info:{description:'Guarda TODO lo que el cliente dio en este mensaje (una o varias líneas, cualquier orden). items es el carrito completo deseado. name, phone y address se copian tal como los escribió el cliente (la dirección no incluye teléfono ni nombre). Para cambiar items agrega quotes.items con las palabras del cliente. Omite lo que no dijo.',
    schema:{type:'object',additionalProperties:false,properties:{
@@ -277,8 +287,8 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     chat.draft=next;chat.pending=null;advance(ctx);
     return {ok:true,saved,changed,info:'Guardado: '+saved.join(', ')};
    }},
-  answer_proposal:{description:'El cliente responde a la propuesta pendiente (state.pending). accept = está de acuerdo; reject = no está de acuerdo sin dar un cambio; change = quiere cambiar algo (luego usa save_info). Cualquier forma de decirlo.',
-   schema:{type:'object',required:['decision'],additionalProperties:false,properties:{decision:{type:'string',enum:['accept','reject','change']}}},
+  answer_proposal:{description:'El cliente responde a la propuesta pendiente (state.pending). accept = está de acuerdo; reject = no está de acuerdo sin dar un cambio; change = quiere cambiar algo (luego usa save_info). Si la propuesta ofrece reutilizar datos del pedido anterior y el cliente dice cuál dato quiere cambiar ("cambia el nombre", "otra dirección") usa decision change con field = ese dato, aunque no haya dado aún el valor nuevo. Cualquier forma de decirlo.',
+   schema:{type:'object',required:['decision'],additionalProperties:false,properties:{decision:{type:'string',enum:['accept','reject','change']},field:{type:'string',enum:['name','phone','delivery','address','payment']}}},
    run(ctx,args){
     const {chat,message}=ctx,p=chat.pending,d=chat.draft;
     if(!p)return {ok:false,error:'No hay una propuesta pendiente.'};
@@ -304,8 +314,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
      if(p.kind==='reuse_data'){
       const base=ctx.store.orders()[p.orderId],nd=chat.draft;chat.pending=null;
       if(!base||!nd)return {ok:false,error:'No hay solicitud nueva para completar.'};
-      nd.name=base.name;nd.phone=base.phone;nd.delivery=base.delivery;nd.address=base.address||null;nd.payment=base.payment;
-      if(base.delivery==='delivery'&&base.address&&base.deliveryFee!==undefined)nd.quote=priceDelivery(ctx,nd,base.chargeFee??base.deliveryFee);
+      applyBase(ctx,nd,base,p.fields);
       nd.revision++;advance(ctx);
       return {ok:true,info:'Datos del pedido anterior aplicados al pedido nuevo.'};
      }
@@ -330,7 +339,11 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     }
     if(p.kind==='stuck'){chat.draft=null;chat.pending=null;return {ok:true,terminal:true,say:'Listo, cancelé tu solicitud y no quedó ningún cobro. Cuando quieras pedir de nuevo, escríbeme.'};}
     chat.pending=null;
-    if(p.kind==='reuse_data')return {ok:true,info:'El cliente quiere datos nuevos: pídele solo lo que falte.'};
+    if(p.kind==='reuse_data'){
+     const base=ctx.store.orders()[p.orderId];
+     if(args.decision==='change'&&args.field&&base&&d){applyBase(ctx,d,base,p.fields,args.field);d.revision++;advance(ctx);return {ok:true,info:'Se mantuvieron los demás datos del pedido anterior; solo falta '+args.field+'. Termina el turno con reply.'};}
+     return {ok:true,info:'El cliente quiere datos nuevos: pídele solo lo que falte.'};
+    }
     if(p.kind==='resume'){
      const nd=newDraft();if(d){nd.name=d.name;nd.phone=d.phone;}chat.draft=nd;
      return {ok:true,terminal:true,appendPrompt:true,say:'Listo, empecemos una orden nueva.'+(nd.name||nd.phone?' Conservé tu '+[nd.name&&'nombre',nd.phone&&'teléfono'].filter(Boolean).join(' y ')+'.':'')};
@@ -378,8 +391,8 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     const base='Estoy aquí solo para ayudarte a tomar tu pedido; este no es un chat para conversar.';
     return {ok:true,terminal:true,appendPrompt:true,say:open_?base:base+' '+invitation()};
    }},
-  start_new_order:{description:'El cliente quiere AÑADIR otro producto después de que su pedido ya fue confirmado/registrado (no hay state.draft). Crea un pedido NUEVO solo con los productos nuevos (items = únicamente lo que acaba de pedir, con quotes.items) y ofrece reutilizar nombre, teléfono, dirección y pago del pedido anterior.',
-   schema:{type:'object',required:['items'],additionalProperties:false,properties:{items:{type:'array',minItems:1,maxItems:20,items:{type:'object',required:['i','q'],additionalProperties:false,properties:{i:{type:'integer',minimum:0,maximum:99},q:{type:'integer',minimum:1,maximum:30}}}},orderId:{type:'string',maxLength:12},quotes:{type:'object',additionalProperties:false,properties:{items:{type:'string',maxLength:200}}}}},
+  start_new_order:{description:'El cliente quiere AÑADIR otro producto después de que su pedido ya fue confirmado/registrado (no hay state.draft). Crea un pedido NUEVO solo con los productos nuevos (items = únicamente lo que acaba de pedir, con quotes.items). Si ese mismo mensaje trae además nombre, teléfono, entrega, dirección, pago u observaciones, inclúyelos aquí (name, phone, delivery, address, payment, transferAmount, observations): se usan tal cual. Solo para lo que el cliente NO dijo se ofrece reutilizar los datos del pedido anterior.',
+   schema:{type:'object',required:['items'],additionalProperties:false,properties:{items:{type:'array',minItems:1,maxItems:20,items:{type:'object',required:['i','q'],additionalProperties:false,properties:{i:{type:'integer',minimum:0,maximum:99},q:{type:'integer',minimum:1,maximum:30}}}},orderId:{type:'string',maxLength:12},delivery:{type:'string',enum:['pickup','delivery']},name:{type:'string',maxLength:120},phone:{type:'string',maxLength:30},address:{type:'string',maxLength:240},payment:{type:'string',enum:['cash','transfer','mixed']},transferAmount:{type:'integer',minimum:1,maximum:10000000},observations:{type:'string',maxLength:240},quotes:{type:'object',additionalProperties:false,properties:{items:{type:'string',maxLength:200},transferAmount:{type:'string',maxLength:80}}}}},
    run(ctx,args){
     const {chat,store,message}=ctx,text=message.text||'';
     if(!open())return {ok:true,terminal:true,say:closedText()+' Puedes consultar el menú, el horario o el estado de tus pedidos.'};
@@ -390,8 +403,20 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     if(new Set(args.items.map(x=>x.i)).size!==args.items.length||args.items.some(x=>!byId.has(x.i)))return {ok:false,error:'Producto inválido. Catálogo: '+catalog.map(p=>p.id+'='+p.name).join(', ')};
     if(!quoted(args.quotes?.items,text))return {ok:false,error:'Incluye quotes.items con las palabras exactas del cliente.'};
     const nd=newDraft();nd.items=args.items.map(({i,q})=>({i,q}));nd.revision=1;nd.reuseFrom=base.id;chat.draft=nd;
-    const live=!['delivered','cancelled'].includes(base.status),lines=nd.items.map(x=>'• '+x.q+' x '+byId.get(x.i).name).join('\n');
-    chat.pending={kind:'reuse_data',orderId:base.id,text:(live?'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.':'¡Con gusto! Anoto tu pedido nuevo:\n'+lines)+'\n\n'+(live?'¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:':'La última vez lo pediste así. ¿Usamos los mismos datos?')+'\n• Nombre: '+base.name+'\n• Teléfono: '+base.phone+'\n• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto')+'\n• Pago: '+PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1)+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
+    // Lo que el cliente ya dijo en este mismo mensaje se guarda tal cual (con las mismas validaciones de save_info).
+    const extra={};for(const k of ['name','phone','delivery','address','payment','transferAmount','observations'])if(args[k]!==undefined)extra[k]=args[k];
+    if(Object.keys(extra).length){
+     const r=tools.save_info.run(ctx,{...extra,...(args.quotes?.transferAmount?{quotes:{transferAmount:args.quotes.transferAmount}}:{})});
+     if(!r.ok){chat.draft=null;return r;}
+    }
+    const cur=chat.draft,live=!['delivered','cancelled'].includes(base.status),lines=nd.items.map(x=>'• '+x.q+' x '+byId.get(x.i).name).join('\n');
+    const offer=[];
+    if(!cur.name&&base.name)offer.push('name');if(!cur.phone&&base.phone)offer.push('phone');
+    if(!cur.delivery&&base.delivery)offer.push('delivery');if(!cur.payment&&base.payment)offer.push('payment');
+    if(!offer.length){advance(ctx);return {ok:true,saved:['items',...Object.keys(extra)],info:'Pedido nuevo creado con los datos que dio el cliente.'+(live?' El pedido #'+base.id+' no se modifica.':'')};}
+    const L={name:'• Nombre: '+base.name,phone:'• Teléfono: '+base.phone,delivery:'• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto'),payment:'• Pago: '+(base.payment?PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1):'')};
+    const partial=offer.length<4;
+    chat.pending={kind:'reuse_data',orderId:base.id,fields:offer,text:(live?'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.':'¡Con gusto! Anoto tu pedido nuevo:\n'+lines)+'\n\n'+(partial?'Para lo que falta, la última vez fue:':(live?'¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:':'La última vez lo pediste así. ¿Usamos los mismos datos?'))+'\n'+offer.map(k=>L[k]).join('\n')+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
     return {ok:true,terminal:true,proposal:true,say:chat.pending.text};
    }},
   change_location:{description:'El cliente quiere cambiar la UBICACIÓN o dirección de entrega de su solicitud abierta (state.draft con entrega a domicilio), aunque ya tenga domicilio cotizado o resumen. Descarta la cotización y le pide la nueva ubicación de WhatsApp para cotizar de nuevo. address solo si el cliente escribió la nueva dirección. Para un pedido YA registrado usa request_order_change.',
