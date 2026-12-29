@@ -221,3 +221,11 @@ node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anter
   ```
 - `bash server/installer/upgrade-integrity-test.sh`: OK (respaldo privado, integridad y detección de alteración deliberada). `node --test server/qa/installer-resume-test.cjs server/installer/readiness-test.cjs`: **4/4**. Total Node: 122/122; no se alteraron pruebas.
 - El instalador existente verifica respaldo y restaura el código anterior si falla; pruebas locales/simuladas, no actualización en Termux real. Mantener `TARS_ENGINE=runtime`, `TARS_NO_LEGACY=1` y `redactPersonalData=false` en el dispositivo. Pendientes: pruebas reales con WhatsApp, modelo, caja y escaneo QR, así como siete pruebas opcionales no recibidas. Sin fusiones ni despliegues.
+
+---
+
+## 2026-12-29 (Colombia) — Inicio: últimos tres pedidos pendientes
+
+- Rama `integration/android-lab04-real`, base `39b9ed9730729092723b38c888aa103a2428b19f`. Android 1.0.17 (48). Se quita la cuadrícula Administración de Inicio, se conserva acceso desde Pedidos/Ajustes y se agrega sección condicional de hasta tres pedidos registrados, ordenados por creación descendente. Incluye confirmados pendientes/preparando y verificación de transferencia; excluye despachados (incluido listo para recoger), entregados, cancelados y solicitudes sin registrar. Modo real/prueba separado; actualización por sondeo existente de 4 s.
+- `read-model.js` agrega solo `recentOrders` cuando `filter=none`; no modifica datos, transiciones, métricas, paginación ni contratos de Runtime v27. Requiere actualizar servidor para mostrar los pedidos en el nuevo Inicio. APK anterior ignora el nuevo campo, APK nueva no falla cuando falta el campo.
+- `node --test app/qa/home-recent-orders-test.cjs`: antes 0/3, después 3/3. Batería combinada previa de 118 pruebas más 3 nuevas: 121/121. `node --check server/commercial/read-model.js` y `git diff --check`: OK. Sin modificar pruebas anteriores. Pendiente compilación y prueba visual/física Android.
