@@ -38,6 +38,7 @@ async function readBody(req, limit) {
 
 function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHealth=()=>({state:'unavailable'})}) {
   access.read(root);
+  const paymentAccounts = require('./payment-accounts').open(root);
   if (!allowedPeer(host)) throw Error('La API requiere loopback o una IP de Tailscale');
   const authenticate = req => access.identify(root,req.headers.authorization);
   const admin = req => authenticate(req)?.role === 'admin';
@@ -76,6 +77,23 @@ function start({commercial,getSocket,root,host='127.0.0.1',port=8766,sessionHeal
         }
         if(typeof data.enabled!=='boolean')return send(400,{error:'Estado inválido'});
         try{ai.setEnabled(data.enabled);return send(200,ai.status(kind));}catch(e){return send(400,{error:e.message});}
+      }
+      if (route === '/api/payment-accounts') {
+        if (req.method === 'GET') {
+          const bank=url.searchParams.get('bank'),result=paymentAccounts.view(bank);
+          // Test sales never expose a real payment destination or QR.
+          return send(200,test&&bank!==null?{...result,configured:!!result.image,holder:'',account:'',image:null,previewOnly:true}:result);
+        }
+        if (req.method !== 'POST') return send(405,{error:'Método inválido'});
+        if (test) return send(400,{error:'Configura las cuentas desde modo real'});
+        if (pending >= 32) return send(503,{error:'Servidor ocupado'});
+        pending++;
+        try {
+          const data=await readBody(req,1430000);
+          const current=authenticate(req);
+          if(!current||current.role!=='admin'||current.name!==actor.name)return send(401,{error:'Acceso revocado'});
+          return send(200,paymentAccounts.update(data));
+        } finally { pending--; }
       }
       if (req.method === 'GET') {
         if (route === '/api/inbox') {
