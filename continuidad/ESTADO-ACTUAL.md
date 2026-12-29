@@ -1,6 +1,21 @@
 # Estado Actual — Migración TARS POS a Runtime v27
 
-## Último punto de control
+## Último punto de control — 2026-12-29 (Colombia): integración Lab 04/05
+
+- Rama `integration/android-lab04-real`, base `af43d1b79a87cb1878d105019301e3bed6f4d411`, correcciones Runtime v27 de `8a0d78579ec39fab78c878b417e198f2b41d957a` portadas sin fusiones.
+- Código modificado exclusivamente: `server/commercial/rt-domain-pos.js` y `rt-runtime.js`; mismos hashes que en la rama de migración. Documentación de continuidad actualizada. Apps y servidor de cobros QR/catálogo intactos.
+- Estado: terminado en QA local. 118/118 pruebas combinadas, 4/4 adicionales de arranque y reanudación; integridad de respaldo OK. Detalles en `RESULTADOS-QA.md`.
+- Próximo paso: usuario puede actualizar vía `server/installer/upgrade.sh` conservando la sesión y datos; comprobar configuración y probar WhatsApp/modelo y caja en dispositivo real. Android 1.0.16 no requiere recompilar. Privacidad sigue desactivada por defecto. No desplegar ni avanzar P1.
+
+## Punto de control de migración — 2026-12-29 (Colombia)
+
+- Rama: `migration/runtime-v27`, base publicada `d8a591edff889423c0f86ada1ad6c884ee868106` (cliente recurrente).
+- Tarea: aplicar exclusivamente `TARS-Runtime-migration-correcciones-28dic-sobre-recurrente.patch` (cambio de pago, ubicación, nombres de productos, dirección, recogida, avisos y reutilización de teléfono).
+- Estado: parche aplicado sin conflictos; sintaxis correcta; 47/47 pruebas solicitadas y 109/109 en batería ampliada, sin editar pruebas. Detalle en `continuidad/RESULTADOS-QA.md`.
+- Pendiente: ejecutar las siete pruebas opcionales cuando se disponga de su archivo, validar con modelo/WhatsApp reales y continuar P0-9 según aprobación. La detección de tamaño depende del catálogo; «yo paso» y «queda en» dependen de la instrucción al modelo.
+- Sin cambios de configuración de privacidad, apps ni otras ramas. No fusionar ni desplegar; P1 no iniciada.
+
+## Punto de control anterior — P0-8-R2
 
 - **Fecha y hora:** 2026-12-26 02:13 UTC
 - **Rama actual:** `migration/runtime-v27`

@@ -62,7 +62,7 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   return keep.join(' ').trim()||null;
  }
  function setHuman(chat,by){chat.mode='human';chat.humanBy=by;chat.humanAt=now();chat.noticeAt=0;stats.handoffs++;}
- function ackText(saved){return saved.length?'Anoté '+[...new Set(saved.map(k=>LABEL[k]||k))].join(', ')+'.':'';}
+ function ackText(saved,d){const cart=d&&d.items&&d.items.length?d.items.map(x=>x.q+' x '+(domain.catalog.find(p=>p.id===x.i)?.name||'producto')).join(' y '):null;return saved.length?'Anoté '+[...new Set(saved.map(k=>k==='items'&&cart?cart:(LABEL[k]||k)))].join(', ')+'.':'';}
 
  async function process(chatId,{id,text='',media=null,meta=null}){
   const chat=store.chat(chatId);stats.turns++;
@@ -182,7 +182,7 @@ function createRuntime({agent,domain,store=createStore(),transport={send:async()
   else{
    const askedByModel=chat.draft&&/\b(me falt\w*|falt\w*|necesito|comp[aá]rteme|env[ií]ame|dame|dime|cu[eé]ntame|indícame|indicame)\b/i.test(agentText||'');   // el sistema ya pregunta lo que falta: no se repite con las palabras del modelo
    const draftOpen=!!(chat.draft&&domain.incomplete?.(chat.draft));   // si la solicitud está incompleta, el sistema ya pregunta lo que falta: el texto libre del modelo no se suma
-   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':(((askedByModel||draftOpen)?'':agentText)||ackText(saved));
+   const lead=((chat.pending&&!chat.pending.announced)||cp?.mode==='ack'||quick)?'':(((askedByModel||draftOpen)?'':agentText)||ackText(saved,chat.draft));
    if(lead)parts.push(lead);
   }
   if(cp?.mode==='ack')parts.push(cp.text);

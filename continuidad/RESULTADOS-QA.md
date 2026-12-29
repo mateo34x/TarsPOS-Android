@@ -187,3 +187,37 @@ node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anter
 - Desglose: puente Runtime 26/26; guardia flujo anterior 5/5; regresiones P0 16/16.
 - **Verificación adicional directa del dominio (datos sintéticos, sin añadir ni modificar archivos de pruebas):** 3/3: pedido completo conserva nombre, teléfono, entrega, dirección, pago, monto mixto y observaciones sin propuesta de reutilización; pedido parcial solo ofrece teléfono y entrega y conserva nombre/pago al aceptar; cambio de nombre reutiliza los demás campos.
 - No se modificaron pruebas existentes. Las verificaciones son locales/simuladas, no una validación con Cloudflare Workers AI, WhatsApp real o dispositivos. No se activa la privacidad, no se modifica `feature/tars-brain`, no se fusiona ni despliega ni se inicia P1.
+
+---
+
+## 2026-12-29 (Colombia) — Correcciones del chat del 28 de diciembre
+
+- **Rama/base:** `migration/runtime-v27`, `d8a591edff889423c0f86ada1ad6c884ee868106`, con corrección del cliente recurrente incluida. Se verificaron los hashes de los archivos base contra GitHub.
+- **Parche aplicado:** `TARS-Runtime-migration-correcciones-28dic-sobre-recurrente.patch` exclusivamente; no se aplicó el acumulado. `git apply --check` y `git apply`: OK. Solo dos archivos de código: `server/commercial/rt-domain-pos.js` y `server/commercial/rt-runtime.js` (39 inserciones, 13 eliminaciones).
+- **Sintaxis:** `node --check` de ambos archivos, `git diff --check`: OK. Node.js v24.24.0.
+- **Batería solicitada:**
+  ```bash
+  node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anterior-test.js server/qa/runtime-v27-p0-test.js
+  ```
+  **47/47**, 0 fallos, 0 omitidas, 0 canceladas; 1345.518523 ms.
+- **Batería ampliada (incluye la anterior, no se suman los totales):**
+  ```bash
+  node --test server/qa/{tars-runtime-bridge-test.js,tars-sin-flujo-anterior-test.js,runtime-v27-p0-test.js,mixed-payment-test.js,chat-regression-test.js,tars-brain-test.js,hardening-test.js,session-guard-test.js,reconnect-policy-test.js,p0-8-r1-privacy-test.js,p0-8-r2-privacy-test.js}
+  ```
+  **109/109**, 0 fallos, 0 omitidas, 0 canceladas; 10681.369458 ms.
+- Las 114 pruebas y las 7 nuevas mencionadas por el autor del parche no se contabilizan como ejecutadas aquí: no se recibió `tests-migration-28dic.js`. No se añadieron ni modificaron pruebas existentes.
+- Limitaciones: casos de tamaño dependen de la primera palabra del nombre del producto y de la evidencia textual; «yo paso» y la eliminación de «queda en» dependen de la instrucción al modelo (la expresión regular del dominio elimina prefijos pa/pal/para y variantes). Validación con modelo y WhatsApp reales pendiente.
+- No se cambió la configuración de privacidad, las apps, los instaladores ni otras ramas. No se fusiona ni despliega.
+
+---
+
+## 2026-12-29 (Colombia) — Sincronización de Runtime v27 con Lab 04/05
+
+- Rama `integration/android-lab04-real`, base `af43d1b79a87cb1878d105019301e3bed6f4d411`; ancestro común `d8a591edff889423c0f86ada1ad6c884ee868106`. Se aplica solamente el parche incremental publicado en `migration/runtime-v27` (`8a0d78579ec39fab78c878b417e198f2b41d957a`), sin fusionar ramas. `git apply --check`, aplicación, `node --check` de ambos JS y `git diff --check`: OK. Los dos blobs coinciden exactamente con los de migración.
+- Ningún cambio de apps, instaladores, catálogo, imágenes o cuentas QR. Android 1.0.16 (47) sigue siendo compatible; no requiere nueva compilación.
+- **118/118** pruebas, 0 fallos/omitidas/canceladas, 12070.009917 ms:
+  ```bash
+  node --test server/qa/{tars-runtime-bridge-test.js,tars-sin-flujo-anterior-test.js,runtime-v27-p0-test.js,mixed-payment-test.js,chat-regression-test.js,tars-brain-test.js,hardening-test.js,session-guard-test.js,reconnect-policy-test.js,p0-8-r1-privacy-test.js,p0-8-r2-privacy-test.js} server/commercial/{catalog-isolation-test.cjs,catalog-photo-test.cjs,payment-accounts-test.cjs} app/qa/{lab04-contract-test.cjs,lab05-contract-test.cjs}
+  ```
+- `bash server/installer/upgrade-integrity-test.sh`: OK (respaldo privado, integridad y detección de alteración deliberada). `node --test server/qa/installer-resume-test.cjs server/installer/readiness-test.cjs`: **4/4**. Total Node: 122/122; no se alteraron pruebas.
+- El instalador existente verifica respaldo y restaura el código anterior si falla; pruebas locales/simuladas, no actualización en Termux real. Mantener `TARS_ENGINE=runtime`, `TARS_NO_LEGACY=1` y `redactPersonalData=false` en el dispositivo. Pendientes: pruebas reales con WhatsApp, modelo, caja y escaneo QR, así como siete pruebas opcionales no recibidas. Sin fusiones ni despliegues.

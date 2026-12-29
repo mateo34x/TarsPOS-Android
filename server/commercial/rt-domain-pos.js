@@ -127,7 +127,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
    prepare:['preparing',x=>x.status==='received','Solo se prepara un pedido recién recibido','👨‍🍳 Tu pedido #'+o.id+' ya está en preparación.'+(eta?' Tiempo estimado: '+eta+'.':'')],
    dispatch:['dispatched',x=>x.delivery==='delivery','Despachar es solo para domicilios','🛵 Tu pedido #'+o.id+' va en camino.'],
    ready:['ready',x=>x.delivery==='pickup','"Listo para recoger" es solo para pedidos de recogida','✅ Tu pedido #'+o.id+' está listo para recoger.'],
-   deliver:['delivered',()=>true,'',o.delivery==='pickup'?'✅ Pedido #'+o.id+' entregado. ¡Gracias por tu compra!':'📦 Tu pedido #'+o.id+' fue entregado. ¡Gracias por tu compra!']
+   deliver:['delivered',()=>true,'','📦 Tu pedido #'+o.id+' fue entregado. ¡Gracias por tu compra!']
   };
   const r=rules[action];if(!r)return {ok:false,error:'Acción desconocida'};if(!r[1](o))return {ok:false,error:r[2]};
   if(o.status===r[0])return {ok:true};
@@ -221,10 +221,24 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
  const grounded={
   phone:(v,text)=>{const d=String(v).replace(/\D/g,'').replace(/^57(?=\d{10}$)/,'');return /^\d{10}$/.test(d)&&text.replace(/\D/g,'').includes(d)?d:null;},
   name:(v,text)=>{const w=typeof v==='string'?words(v):[],src=new Set(words(text));return w.length&&w.length<=6&&!/\d/.test(v)&&w.every(x=>src.has(x))?v.trim():null;},
-  address:(v,text)=>{const w=typeof v==='string'?words(v):[],src=new Set(words(text));return w.length&&v.length<=240&&!/(?<!\d)3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/.test(v)&&w.every(x=>src.has(x))?v.trim():null;}
+  address:(v,text)=>{const w=typeof v==='string'?words(v):[],src=new Set(words(text));if(!(w.length&&v.length<=240&&!/(?<!\d)3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/.test(v)&&w.every(x=>src.has(x))))return null;const t=v.trim(),c=t.replace(/^(?:(?:es|queda|va|ser[aá]|seria)\s+)?(?:pa'?l|pa|para)\s+(?:el\s+|la\s+)?/i,'').trim();return c.length>=3?c:t;}   // quita muletillas como "es pal" / "pa la"
  };
  const quoted=(q,text)=>typeof q==='string'&&norm(q).length>=2&&(' '+norm(text)+' ').includes(' '+norm(q)+' ');
 
+ // Tamaño sin decir: si hay varias opciones del mismo producto (personal, mediano, grande) y el cliente no dijo cuál, se pregunta en vez de adivinar.
+ function sizeAmbiguity(items,quoteText){
+  const qw=words(quoteText||'');
+  for(const it of items||[]){
+   const p=byId.get(it.i);if(!p)continue;
+   const pw=words(p.name),first=pw[0],fam=catalog.filter(c=>words(c.name)[0]===first);
+   if(fam.length<2)continue;
+   const dist=pw.filter(w=>!fam.every(c=>words(c.name).includes(w)));
+   if(!dist.length)continue;
+   const hit=dist.some(dw=>qw.some(tw=>tw.length>=3&&(tw.startsWith(dw.slice(0,5))||dw.startsWith(tw.slice(0,5)))));
+   if(!hit){const l=fam.map(c=>c.name+' ('+money(c.price)+')');return 'Tenemos '+(l.length>1?l.slice(0,-1).join(', ')+' y '+l[l.length-1]:l[0])+'. ¿De cuál quieres?';}
+  }
+  return null;
+ }
  // Aplica al borrador los datos del pedido anterior SOLO en lo que el cliente aún no dio; fields limita qué datos se ofrecieron; skip es el que quiere cambiar.
  function applyBase(ctx,nd,base,fields,skip){
   const want=f=>(!fields||fields.includes(f))&&f!==skip;
@@ -236,7 +250,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
   if(nd.delivery==='delivery'&&nd.address&&nd.address===base.address&&!nd.quote&&base.deliveryFee!==undefined)nd.quote=priceDelivery(ctx,nd,base.chargeFee??base.deliveryFee);
  }
  const tools={
-  save_info:{description:'Guarda TODO lo que el cliente dio en este mensaje (una o varias líneas, cualquier orden). items es el carrito completo deseado. name, phone y address se copian tal como los escribió el cliente (la dirección no incluye teléfono ni nombre). Para cambiar items agrega quotes.items con las palabras del cliente. Omite lo que no dijo.',
+  save_info:{description:'Guarda TODO lo que el cliente dio en este mensaje (una o varias líneas, cualquier orden). items es el carrito completo deseado. name, phone y address se copian tal como los escribió el cliente (la dirección no incluye teléfono, nombre ni muletillas como "es pa", "mándalo a", "queda en"). delivery es pickup si dice que recoge, pasa o va por el pedido ("yo paso", "paso por él", "lo recojo", "voy por él") y delivery si pide domicilio o envío. Para cambiar items agrega quotes.items con las palabras del cliente. Omite lo que no dijo.',
    schema:{type:'object',additionalProperties:false,properties:{
     items:{type:'array',minItems:1,maxItems:20,items:{type:'object',required:['i','q'],additionalProperties:false,properties:{i:{type:'integer',minimum:0,maximum:99},q:{type:'integer',minimum:1,maximum:30}}}},
     delivery:{type:'string',enum:['pickup','delivery']},name:{type:'string',maxLength:120},phone:{type:'string',maxLength:30},address:{type:'string',maxLength:240},
@@ -252,13 +266,15 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
      const a={payment:args.payment||chat.payChange.payment};if(args.transferAmount!==undefined){a.transferAmount=args.transferAmount;if(args.quotes?.transferAmount)a.quotes={transferAmount:args.quotes.transferAmount};}
      return tools.modify_order.run(ctx,a);
     }
-    const next=d?structuredClone(d):newDraft(),saved=[],changed=[];
+    const next=d?structuredClone(d):newDraft(),saved=[],changed=[];let sizeAsk=null;
     if(args.items!==undefined){
      if(new Set(args.items.map(x=>x.i)).size!==args.items.length||args.items.some(x=>!byId.has(x.i)))return {ok:false,error:'Producto inválido. Catálogo: '+catalog.map(p=>p.id+'='+p.name).join(', ')};
      const canon=a=>JSON.stringify([...a].map(({i,q})=>({i,q})).sort((a,b)=>a.i-b.i));
      if(canon(args.items)!==canon(next.items)){
       if(!quoted(args.quotes?.items,text))return {ok:false,error:'Para cambiar el pedido incluye quotes.items con las palabras exactas del cliente.'};
-      if(next.items.length)changed.push('items');next.items=args.items.map(({i,q})=>({i,q}));saved.push('items');
+      const prevIds=new Set(next.items.map(x=>x.i));
+      sizeAsk=sizeAmbiguity(args.items.filter(x=>!prevIds.has(x.i)),args.quotes.items);
+      if(!sizeAsk){if(next.items.length)changed.push('items');next.items=args.items.map(({i,q})=>({i,q}));saved.push('items');}
      }
     }
     if(args.delivery!==undefined&&args.delivery!==next.delivery){if(next.delivery)changed.push('delivery');next.delivery=args.delivery;saved.push('delivery');if(args.delivery==='pickup'){next.address=null;next.quote=null;}}
@@ -276,6 +292,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     }
     if(args.observations!==undefined){const w=words(args.observations),src=new Set(words(text+' '+(next.observations||'')));if(!w.every(x=>src.has(x)))return {ok:false,error:'Las observaciones deben salir del mensaje del cliente.'};if(args.observations!==next.observations){next.observations=args.observations.trim();saved.push('observations');}}
     if(!saved.length){
+     if(sizeAsk)return {ok:true,terminal:true,say:sizeAsk,saved:[]};
      if(d&&d.editing&&d.editTurn!==ctx.turn){d.editing=false;advance(ctx);return {ok:true,saved:[],info:'Sin cambios: se vuelve a mostrar el resumen para confirmar.'};}
      return {ok:true,info:'No hay datos nuevos para guardar en este mensaje.',saved:[]};
     }
@@ -285,6 +302,7 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     // Solo el monto de una transferencia no obliga a revisar de nuevo el pedido completo.
     if(!saved.every(k=>k==='transferAmount')){next.reviewAccepted=false;next.amountAccepted=false;}
     chat.draft=next;chat.pending=null;advance(ctx);
+    if(sizeAsk)return {ok:true,terminal:true,say:sizeAsk,saved,changed};   // lo demás quedó guardado; solo falta el tamaño
     return {ok:true,saved,changed,info:'Guardado: '+saved.join(', ')};
    }},
   answer_proposal:{description:'El cliente responde a la propuesta pendiente (state.pending). accept = está de acuerdo; reject = no está de acuerdo sin dar un cambio; change = quiere cambiar algo (luego usa save_info). Si la propuesta ofrece reutilizar datos del pedido anterior y el cliente dice cuál dato quiere cambiar ("cambia el nombre", "otra dirección") usa decision change con field = ese dato, aunque no haya dado aún el valor nuevo. Cualquier forma de decirlo.',
@@ -360,7 +378,8 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
    run(ctx,args){
     const {chat,message}=ctx,act=activeOrders(ctx),mt=norm(message.text||'');
     if(!chat.payChange&&(!TOPIC_EVIDENCE.payment.test(mt)||/\bno\b(?:\s+\w+){0,3}\s+(?:cambiar|cambio)\b(?:\s+\w+){0,3}\s+(?:pago|metodo|forma)\b/.test(mt)))return {ok:false,error:'El cliente no pidió cambiar el método de pago en este mensaje. Para agregar o cambiar productos, dirección o entrega de un pedido registrado usa request_order_change.'};
-    if(chat.draft)return {ok:true,terminal:true,appendPrompt:true,say:'Tienes una solicitud abierta. Termínala o cancélala antes de cambiar el pago de un pedido ya registrado.'};
+    // Con una solicitud abierta el cambio de pago se aplica a ESA solicitud (no a un pedido ya registrado).
+    if(chat.draft){const a={payment:args.payment};if(args.transferAmount!==undefined){a.transferAmount=args.transferAmount;if(args.quotes?.transferAmount)a.quotes={transferAmount:args.quotes.transferAmount};}return tools.save_info.run(ctx,a);}
     const o=args.orderId?act.find(x=>Number(x.id)===Number(args.orderId)):(act.length===1?act[0]:null);
     if(!o)return {ok:true,terminal:true,say:act.length?'¿A cuál pedido le cambio el pago? '+act.map(x=>'#'+x.id+' ('+money(x.total)+')').join(' · '):'No tienes pedidos registrados para cambiar.'};
     if(o.payment!=='cash'){chat.payChange=null;chat.pending=null;return {ok:true,terminal:true,handoff:true,say:'Como el pedido #'+o.id+' ya tiene comprobante de pago, un encargado revisará el cambio del método de pago contigo. Tu pedido sigue vigente.'};}
@@ -402,16 +421,19 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     if(!base)return {ok:false,error:'No hay un pedido anterior de este cliente: usa save_info para un pedido nuevo.'};
     if(new Set(args.items.map(x=>x.i)).size!==args.items.length||args.items.some(x=>!byId.has(x.i)))return {ok:false,error:'Producto inválido. Catálogo: '+catalog.map(p=>p.id+'='+p.name).join(', ')};
     if(!quoted(args.quotes?.items,text))return {ok:false,error:'Incluye quotes.items con las palabras exactas del cliente.'};
-    const nd=newDraft();nd.items=args.items.map(({i,q})=>({i,q}));nd.revision=1;nd.reuseFrom=base.id;chat.draft=nd;
+    const sizeAsk=sizeAmbiguity(args.items,args.quotes.items);
+    const nd=newDraft();if(!sizeAsk)nd.items=args.items.map(({i,q})=>({i,q}));nd.revision=1;nd.reuseFrom=base.id;chat.draft=nd;
     // Lo que el cliente ya dijo en este mismo mensaje se guarda tal cual (con las mismas validaciones de save_info).
     const extra={};for(const k of ['name','phone','delivery','address','payment','transferAmount','observations'])if(args[k]!==undefined)extra[k]=args[k];
     if(Object.keys(extra).length){
      const r=tools.save_info.run(ctx,{...extra,...(args.quotes?.transferAmount?{quotes:{transferAmount:args.quotes.transferAmount}}:{})});
      if(!r.ok){chat.draft=null;return r;}
     }
+    if(sizeAsk)return {ok:true,terminal:true,say:sizeAsk,saved:Object.keys(extra)};
     const cur=chat.draft,live=!['delivered','cancelled'].includes(base.status),lines=nd.items.map(x=>'• '+x.q+' x '+byId.get(x.i).name).join('\n');
     const offer=[];
-    if(!cur.name&&base.name)offer.push('name');if(!cur.phone&&base.phone)offer.push('phone');
+    const otherPerson=!!(cur.name&&base.name&&norm(cur.name)!==norm(base.name));   // el teléfono de otra persona no se ofrece
+    if(!cur.name&&base.name)offer.push('name');if(!cur.phone&&base.phone&&!otherPerson)offer.push('phone');
     if(!cur.delivery&&base.delivery)offer.push('delivery');if(!cur.payment&&base.payment)offer.push('payment');
     if(!offer.length){advance(ctx);return {ok:true,saved:['items',...Object.keys(extra)],info:'Pedido nuevo creado con los datos que dio el cliente.'+(live?' El pedido #'+base.id+' no se modifica.':'')};}
     const L={name:'• Nombre: '+base.name,phone:'• Teléfono: '+base.phone,delivery:'• Entrega: '+(base.delivery==='delivery'?'A domicilio ('+base.address+')':'Recoger en el punto'),payment:'• Pago: '+(base.payment?PAYNAME[base.payment][0].toUpperCase()+PAYNAME[base.payment].slice(1):'')};
@@ -419,15 +441,19 @@ function createPosDomain({catalog=DEFAULT_CATALOG,business='el negocio',quote=()
     chat.pending={kind:'reuse_data',orderId:base.id,fields:offer,text:(live?'Lo tomaré como un pedido nuevo: el pedido #'+base.id+' no se modifica y ambos quedan a tu nombre para que los consultes cuando quieras.':'¡Con gusto! Anoto tu pedido nuevo:\n'+lines)+'\n\n'+(partial?'Para lo que falta, la última vez fue:':(live?'¿Mantenemos los mismos datos del pedido anterior? Confirma la dirección y el método de pago:':'La última vez lo pediste así. ¿Usamos los mismos datos?'))+'\n'+offer.map(k=>L[k]).join('\n')+'\n\nResponde *sí* para usarlos tal cual, o dime qué quieres cambiar.',at:now(),announced:false,turn:ctx.turn};
     return {ok:true,terminal:true,proposal:true,say:chat.pending.text};
    }},
-  change_location:{description:'El cliente quiere cambiar la UBICACIÓN o dirección de entrega de su solicitud abierta (state.draft con entrega a domicilio), aunque ya tenga domicilio cotizado o resumen. Descarta la cotización y le pide la nueva ubicación de WhatsApp para cotizar de nuevo. address solo si el cliente escribió la nueva dirección. Para un pedido YA registrado usa request_order_change.',
+  change_location:{description:'El cliente quiere cambiar la UBICACIÓN o dirección de entrega de su solicitud abierta (state.draft con entrega a domicilio), aunque ya tenga domicilio cotizado o resumen. Descarta la cotización y le pide la nueva ubicación de WhatsApp para cotizar de nuevo. address solo si el cliente escribió la nueva dirección, sin muletillas ("es pal", "pa la"). Para un pedido YA registrado usa request_order_change.',
    schema:{type:'object',additionalProperties:false,properties:{address:{type:'string',maxLength:240}}},
    run(ctx,args){
     const {chat}=ctx,d=chat.draft;
     if(!d)return {ok:false,error:'No hay solicitud abierta. Para un pedido ya registrado usa request_order_change.'};
     if(d.delivery!=='delivery')return {ok:true,terminal:true,say:'Tu pedido es para recoger en el punto. Si prefieres que lo llevemos a domicilio, dímelo.'};
     if(d.proof)return {ok:true,terminal:true,handoff:true,say:'Ya recibimos tu comprobante de pago; para cambiar la ubicación de entrega necesito que lo revise un encargado.'};   // sin comprobante aún (transferencia o mixto) se puede cambiar solo
-    const a=typeof args.address==='string'?args.address.trim():'';
-    if(a.length>=5)d.address=a;
+    const a0=typeof args.address==='string'?grounded.address(args.address,ctx.message.text||''):null,a=a0||'';
+    if(d.stage==='need_location'&&!d.quote&&!d.awaitingQuote){
+     if(a.length>=3)d.address=a;
+     return {ok:true,terminal:true,say:(a.length>=3?'Anoté la dirección: '+d.address+'. ':'')+'Sigo esperando tu ubicación desde WhatsApp (📎 → Ubicación) para cotizar de nuevo el domicilio.'};
+    }
+    if(a.length>=3)d.address=a;
     d.quote=null;delete d.awaitingQuote;d.editing=false;d.revision++;d.reviewAccepted=false;d.amountAccepted=false;chat.pending=null;d.stage='need_location';d.promptedStage='need_location:'+d.revision;
     return {ok:true,terminal:true,say:'Listo, cambiamos la ubicación de entrega. Compárteme la nueva ubicación desde WhatsApp (📎 → Ubicación) y cotizo de nuevo el domicilio; el resto de tu pedido se mantiene.'};
    }},
