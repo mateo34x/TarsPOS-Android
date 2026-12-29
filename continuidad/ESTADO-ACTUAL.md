@@ -1,6 +1,14 @@
 # Estado Actual — Migración TARS POS a Runtime v27
 
-## Último punto de control
+## Último punto de control — 2026-12-29 (Colombia)
+
+- Rama: `migration/runtime-v27`, base publicada `d8a591edff889423c0f86ada1ad6c884ee868106` (cliente recurrente).
+- Tarea: aplicar exclusivamente `TARS-Runtime-migration-correcciones-28dic-sobre-recurrente.patch` (cambio de pago, ubicación, nombres de productos, dirección, recogida, avisos y reutilización de teléfono).
+- Estado: parche aplicado sin conflictos; sintaxis correcta; 47/47 pruebas solicitadas y 109/109 en batería ampliada, sin editar pruebas. Detalle en `continuidad/RESULTADOS-QA.md`.
+- Pendiente: ejecutar las siete pruebas opcionales cuando se disponga de su archivo, validar con modelo/WhatsApp reales y continuar P0-9 según aprobación. La detección de tamaño depende del catálogo; «yo paso» y «queda en» dependen de la instrucción al modelo.
+- Sin cambios de configuración de privacidad, apps ni otras ramas. No fusionar ni desplegar; P1 no iniciada.
+
+## Punto de control anterior — P0-8-R2
 
 - **Fecha y hora:** 2026-12-26 02:13 UTC
 - **Rama actual:** `migration/runtime-v27`

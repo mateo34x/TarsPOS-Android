@@ -187,3 +187,24 @@ node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anter
 - Desglose: puente Runtime 26/26; guardia flujo anterior 5/5; regresiones P0 16/16.
 - **Verificación adicional directa del dominio (datos sintéticos, sin añadir ni modificar archivos de pruebas):** 3/3: pedido completo conserva nombre, teléfono, entrega, dirección, pago, monto mixto y observaciones sin propuesta de reutilización; pedido parcial solo ofrece teléfono y entrega y conserva nombre/pago al aceptar; cambio de nombre reutiliza los demás campos.
 - No se modificaron pruebas existentes. Las verificaciones son locales/simuladas, no una validación con Cloudflare Workers AI, WhatsApp real o dispositivos. No se activa la privacidad, no se modifica `feature/tars-brain`, no se fusiona ni despliega ni se inicia P1.
+
+---
+
+## 2026-12-29 (Colombia) — Correcciones del chat del 28 de diciembre
+
+- **Rama/base:** `migration/runtime-v27`, `d8a591edff889423c0f86ada1ad6c884ee868106`, con corrección del cliente recurrente incluida. Se verificaron los hashes de los archivos base contra GitHub.
+- **Parche aplicado:** `TARS-Runtime-migration-correcciones-28dic-sobre-recurrente.patch` exclusivamente; no se aplicó el acumulado. `git apply --check` y `git apply`: OK. Solo dos archivos de código: `server/commercial/rt-domain-pos.js` y `server/commercial/rt-runtime.js` (39 inserciones, 13 eliminaciones).
+- **Sintaxis:** `node --check` de ambos archivos, `git diff --check`: OK. Node.js v24.24.0.
+- **Batería solicitada:**
+  ```bash
+  node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anterior-test.js server/qa/runtime-v27-p0-test.js
+  ```
+  **47/47**, 0 fallos, 0 omitidas, 0 canceladas; 1345.518523 ms.
+- **Batería ampliada (incluye la anterior, no se suman los totales):**
+  ```bash
+  node --test server/qa/{tars-runtime-bridge-test.js,tars-sin-flujo-anterior-test.js,runtime-v27-p0-test.js,mixed-payment-test.js,chat-regression-test.js,tars-brain-test.js,hardening-test.js,session-guard-test.js,reconnect-policy-test.js,p0-8-r1-privacy-test.js,p0-8-r2-privacy-test.js}
+  ```
+  **109/109**, 0 fallos, 0 omitidas, 0 canceladas; 10681.369458 ms.
+- Las 114 pruebas y las 7 nuevas mencionadas por el autor del parche no se contabilizan como ejecutadas aquí: no se recibió `tests-migration-28dic.js`. No se añadieron ni modificaron pruebas existentes.
+- Limitaciones: casos de tamaño dependen de la primera palabra del nombre del producto y de la evidencia textual; «yo paso» y la eliminación de «queda en» dependen de la instrucción al modelo (la expresión regular del dominio elimina prefijos pa/pal/para y variantes). Validación con modelo y WhatsApp reales pendiente.
+- No se cambió la configuración de privacidad, las apps, los instaladores ni otras ramas. No se fusiona ni despliega.
