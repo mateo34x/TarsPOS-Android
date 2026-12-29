@@ -1,12 +1,6 @@
 # Estado Actual — Migración TARS POS a Runtime v27
 
-## Último punto de control — 2026-12-29 (Colombia): Inicio Android
-
-- Rama `integration/android-lab04-real`, base `39b9ed9730729092723b38c888aa103a2428b19f`. Android 1.0.17 (48).
-- Inicio: últimas tres órdenes registradas pendientes, sección oculta sin pedidos, accesos administrativos reubicados sin eliminar acciones. Nuevo campo de lectura `recentOrders`; no se modifica Runtime v27, pagos, Lab 04/05 ni configuración de privacidad.
-- QA local: 121/121 pruebas; pendiente de compilación Android y validación real. Actualizar servidor y APK para visualizar sección dinámica. No desplegar.
-
-## Punto de control anterior — 2026-12-29 (Colombia): integración Lab 04/05
+## Último punto de control — 2026-12-29 (Colombia): integración Lab 04/05
 
 - Rama `integration/android-lab04-real`, base `af43d1b79a87cb1878d105019301e3bed6f4d411`, correcciones Runtime v27 de `8a0d78579ec39fab78c878b417e198f2b41d957a` portadas sin fusiones.
 - Código modificado exclusivamente: `server/commercial/rt-domain-pos.js` y `rt-runtime.js`; mismos hashes que en la rama de migración. Documentación de continuidad actualizada. Apps y servidor de cobros QR/catálogo intactos.
