@@ -221,3 +221,12 @@ node --test server/qa/tars-runtime-bridge-test.js server/qa/tars-sin-flujo-anter
   ```
 - `bash server/installer/upgrade-integrity-test.sh`: OK (respaldo privado, integridad y detección de alteración deliberada). `node --test server/qa/installer-resume-test.cjs server/installer/readiness-test.cjs`: **4/4**. Total Node: 122/122; no se alteraron pruebas.
 - El instalador existente verifica respaldo y restaura el código anterior si falla; pruebas locales/simuladas, no actualización en Termux real. Mantener `TARS_ENGINE=runtime`, `TARS_NO_LEGACY=1` y `redactPersonalData=false` en el dispositivo. Pendientes: pruebas reales con WhatsApp, modelo, caja y escaneo QR, así como siete pruebas opcionales no recibidas. Sin fusiones ni despliegues.
+
+---
+
+## 2026-12-29 (Colombia) — Lab 06 aprobado: Dashboard personalizado
+
+- Rama `integration/android-lab04-real`, base `8b537b570807ef33074a995656a275d9c468adc0` (contenido idéntico a 39b9ed9); Android 1.0.18 (49). Se aplica la aprobación Lab 06 v1.2. UI nativa adaptable, no offsets absolutos. Se conserva acceso al detalle con el objeto completo del servidor y las acciones existentes.
+- `read-model.js`: campo de lectura `recentOrders` para filter=none, hasta tres por creación descendente; incluye confirmados pendientes/preparando y verify_transfer, excluye despachados, entregados, cancelados y solicitudes sin registrar. Aislamiento real/prueba; no cambia paginación, totales ni Runtime.
+- `node --test app/qa/home-recent-orders-test.cjs app/qa/lab06-dashboard-design-test.cjs`: 6/6; pruebas de diseño antes 0/3. Batería ampliada anterior de 118 + 6: **124/124**. `node --check server/commercial/read-model.js`, `git diff --check`, `bash server/installer/upgrade-integrity-test.sh`: OK. Las pruebas de diseño son contratos estáticos, no mediciones de píxeles.
+- Para ver la sección se necesita actualizar servidor y APK. API compatible con apps anteriores; APK nueva tolera campo ausente. Compilación y validación física pendientes. Sin despliegue, sin merge, sin activar privacidad.

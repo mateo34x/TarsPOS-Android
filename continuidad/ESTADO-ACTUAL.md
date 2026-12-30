@@ -1,6 +1,14 @@
 # Estado Actual — Migración TARS POS a Runtime v27
 
-## Último punto de control — 2026-12-29 (Colombia): integración Lab 04/05
+## Último punto de control — 2026-12-29 (Colombia): Lab 06 aprobado
+
+- Rama `integration/android-lab04-real`, base remota `8b537b570807ef33074a995656a275d9c468adc0` (reversión previa a aprobación); Android 1.0.18 (49). La propuesta Lab 06 v1.2 está aprobada por el usuario.
+- Tarea: trasladar el Dashboard personalizado a vistas Android nativas. Total centrado de 50 sp en #F0E7DA, subtotales #E1D8E7, iconos originales, formato uniforme de hasta tres pedidos activos. Se omite el encabezado de operación con opacidad 0 y se ocultan indicadores en Inicio autenticado; permanecen en las demás vistas. Accesos administrativos disponibles en Pedidos/Ajustes, venta en Caja.
+- Archivos: `MainActivity.java`, `app/build.gradle`, dos pruebas de `app/qa`, `server/commercial/read-model.js` y documentos de continuidad. API solo agrega proyección de lectura recentOrders; no modifica persistencia, conversaciones, herramientas ni transición de pedidos. Motor Runtime v27, Lab04/05 y privacidad intactos.
+- QA local: 124/124 pruebas, 0 fallos; las 3 pruebas nuevas de diseño fallaban antes. Integridad del upgrade OK con datos sintéticos. `node --check` y `git diff --check` OK. Pendiente de compilación Android y validación física de UI/WhatsApp. Publicación bloqueada por autorización de GitHub; se conserva parche local.
+- Próxima acción: ejecutar workflow Android autorizado, entregar APK; usuario actualiza servidor con respaldo y prueba Inicio. No desplegar ni fusionar.
+
+## Punto de control anterior — 2026-12-29 (Colombia): integración Lab 04/05
 
 - Rama `integration/android-lab04-real`, base `af43d1b79a87cb1878d105019301e3bed6f4d411`, correcciones Runtime v27 de `8a0d78579ec39fab78c878b417e198f2b41d957a` portadas sin fusiones.
 - Código modificado exclusivamente: `server/commercial/rt-domain-pos.js` y `rt-runtime.js`; mismos hashes que en la rama de migración. Documentación de continuidad actualizada. Apps y servidor de cobros QR/catálogo intactos.

@@ -7,7 +7,7 @@ function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,
  if(!['all','none','pending','kitchen','dispatched','reprint','assign','deliveries','quote','active','finished','requests'].includes(filter))throw Error('Filtro inválido');
  if(!['dashboard','day','history'].includes(view)||!Number.isSafeInteger(offset)||offset<0||offset>1000000||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Paginación inválida');
  const [start,end]=range(day),[todayStart,todayEnd]=range(dayKey(Date.now()));const inRange=(t,a=start,b=end)=>Number.isFinite(t)&&t>=a&&t<b;
- const counts=()=>({sales:0,salesCount:0,posSales:0,whatsappSales:0,cashSales:0,transferSales:0,mixedCashPending:0,cancelled:0,cancelledUnknown:0,units:Array(db.catalog?f.products.length:3).fill(0),otherUnits:0});const report=counts(),today=counts(),eligible=[],queued=[],stateCounts={pending:0,preparing:0,dispatched:0};
+ const counts=()=>({sales:0,salesCount:0,posSales:0,whatsappSales:0,cashSales:0,transferSales:0,mixedCashPending:0,cancelled:0,cancelledUnknown:0,units:Array(db.catalog?f.products.length:3).fill(0),otherUnits:0});const report=counts(),today=counts(),eligible=[],queued=[],recent=[],stateCounts={pending:0,preparing:0,dispatched:0};
  function add(r,o,value){r.sales+=value;r.salesCount++;r[o.source==='pos'?'posSales':'whatsappSales']+=value;const p=split(o,value);r.cashSales+=p.cashAmount;r.transferSales+=p.transferAmount;if(o.payment==='mixed'&&o.source!=='pos'&&!o.cashCollectedAt)r.mixedCashPending+=p.cashAmount;for(const i of o.items||[]){if(i.i>=0&&i.i<r.units.length)r.units[i.i]+=i.q;else r.otherUnits+=i.q;}}
  for(const o of Object.values(db.orders)){
   if(!!o.test!==test)continue;
@@ -16,6 +16,9 @@ function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,
   if(paid&&(inRange(o.confirmedAt)||inRange(o.confirmedAt,todayStart,todayEnd))){const value=f.total(o);if(inRange(o.confirmedAt))add(report,o,value);if(inRange(o.confirmedAt,todayStart,todayEnd))add(today,o,value);}
   const active=o.stage!=='cancelled'&&!(o.stage==='confirmed'&&state==='delivered');const matchesDay=inRange(o.createdAt)||inRange(o.confirmedAt)||inRange(cancelAt);
   const pending=o.stage!=='confirmed'&&o.stage!=='cancelled';const key=o.stage==='confirmed'?state:o.stage;
+  if(filter==='none'&&(o.stage==='verify_transfer'||o.stage==='confirmed'&&['pending','preparing'].includes(state))){
+   recent.push(o);recent.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)||Number(b.id)-Number(a.id));if(recent.length>3)recent.pop();
+  }
   if(pending||key==='pending')stateCounts.pending++;if(key==='preparing')stateCounts.preparing++;if(key==='dispatched')stateCounts.dispatched++;
   const include=({all:true,none:false,pending:pending||key==='pending',kitchen:paid&&['pending','preparing'].includes(state),dispatched:key==='dispatched',reprint:o.stage==='confirmed',assign:o.stage==='confirmed'&&active&&o.delivery==='delivery',deliveries:o.stage==='confirmed'&&active&&!!o.courier,quote:key==='quote',active,finished:key==='cancelled'||key==='delivered'})[filter];
   if(include&&(view==='history'||matchesDay||(view==='dashboard'&&active)))eligible.push(o);
@@ -27,6 +30,6 @@ function build(db,{test,online,view='dashboard',day=dayKey(Date.now()),offset=0,
  eligible.sort(filter==='kitchen'?(a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id):(a,b)=>(b.createdAt||0)-(a.createdAt||0)||Number(b.id)-Number(a.id));queued.sort((a,b)=>(a.confirmedAt||a.createdAt||0)-(b.confirmedAt||b.createdAt||0)||Number(a.id)-Number(b.id));
  const page=eligible.slice(offset,offset+limit);const positions=new Map(page.map(o=>[o.id,null]));for(let i=0;i<queued.length;i++)if(positions.has(queued[i].id))positions.set(queued[i].id,i+1);
  const orders=page.map(o=>({...f.project(o),queuePosition:positions.get(o.id)}));
- return {schema:2,test,online,enabled:!!db.enabled,businessService:f.service(),mode:f.deliveryMode(),...today,report:{day,...report},view,day,offset,limit,filter,stateCounts,matching:eligible.length,nextOffset:offset+limit<eligible.length?offset+limit:null,queueCount:queued.length,orders,staff:f.allowed().map(id=>({id,role:f.role(id)})),products:f.products,address:f.address};
+ return {schema:2,test,online,enabled:!!db.enabled,businessService:f.service(),mode:f.deliveryMode(),...today,report:{day,...report},view,day,offset,limit,filter,stateCounts,matching:eligible.length,nextOffset:offset+limit<eligible.length?offset+limit:null,queueCount:queued.length,orders,...(filter==='none'?{recentOrders:recent.map(f.project)}:{}),staff:f.allowed().map(id=>({id,role:f.role(id)})),products:f.products,address:f.address};
 }
 module.exports={build,dayKey};
